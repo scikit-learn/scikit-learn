@@ -663,7 +663,6 @@ METRICS_NOT_SUPPORTING_ARRAY_API = {
     "paired_distances",
     "pairwise_distances_argmin_min",
     "pairwise_distances_chunked",
-    "top_k_accuracy_score",
 }
 
 
@@ -2641,9 +2640,14 @@ def yield_metric_checker_combinations():
 
         elif name in CONTINUOUS_CLASSIFICATION_METRICS:
             if name not in METRIC_UNDEFINED_BINARY:
+                # `top_k_accuracy_score` is trivially 1.0 for k > 1 on binary
+                # data, which would not exercise the dispatched code paths.
+                binary_metric = (
+                    partial(metric, k=1) if name == "top_k_accuracy_score" else metric
+                )
                 yield (
                     name,
-                    metric,
+                    binary_metric,
                     check_array_api_binary_continuous_classification_metric,
                 )
             if name not in METRIC_UNDEFINED_MULTICLASS:
