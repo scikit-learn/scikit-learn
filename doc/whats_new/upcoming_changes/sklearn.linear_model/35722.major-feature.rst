@@ -1,0 +1,11 @@
+- :class:`linear_model.PoissonRegressor`, :class:`linear_model.GammaRegressor` and
+  :class:`linear_model.TweedieRegressor` have a new parameter `categorical_features`
+  to indicate (ordinal or string encoded) categorical features that are one-hot
+  encoded internally. Without penalty (`alpha=0`), the coefficient of the first level
+  of each categorical feature is fixed to zero. The one-hot encoded matrix is never
+  materialized for the solvers `"newton-cholesky"` and `"newton-cd-gram"`, which saves
+  memory and makes the computation of the Hessian faster. The solvers `"lbfgs"` and
+  `"newton-cg"` hold only the one-hot encoded categorical features as sparse matrix.
+  The new attribute `coef_names_` contains the names of the coefficients and
+  `is_categorical_` indicates the categorical features.
+  By :user:`Christian Lorentzen <lorentzenchr>`. :pr:`35722`.
