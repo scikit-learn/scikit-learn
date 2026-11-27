@@ -42,6 +42,7 @@ from sklearn.metrics import (
     mean_absolute_error,
     mean_absolute_percentage_error,
     mean_gamma_deviance,
+    mean_gaussian_log_loss,
     mean_pinball_loss,
     mean_poisson_deviance,
     mean_squared_error,
@@ -150,12 +151,29 @@ from sklearn.utils.validation import _num_samples, check_random_state
 # properties, e.g. invariance toward several input layout.
 #
 
+
+def unit_std_mean_gaussian_log_loss(
+    y_true, y_pred, *, sample_weight=None, multioutput="uniform_average"
+):
+    """`mean_gaussian_log_loss` with a predictive standard deviation of one.
+
+    The common tests call `metric(y_true, y_pred)`. This wrapper supplies the
+    third argument so that they also cover `mean_gaussian_log_loss`.
+    """
+    # float32 exists on every device, including those without float64.
+    y_std = np.ones(np.shape(y_pred), dtype=np.float32)
+    return mean_gaussian_log_loss(
+        y_true, y_pred, y_std, sample_weight=sample_weight, multioutput=multioutput
+    )
+
+
 REGRESSION_METRICS = {
     "max_error": max_error,
     "mean_absolute_error": mean_absolute_error,
     "mean_squared_error": mean_squared_error,
     "mean_squared_log_error": mean_squared_log_error,
     "mean_pinball_loss": mean_pinball_loss,
+    "unit_std_mean_gaussian_log_loss": unit_std_mean_gaussian_log_loss,
     "median_absolute_error": median_absolute_error,
     "mean_absolute_percentage_error": mean_absolute_percentage_error,
     "explained_variance_score": explained_variance_score,
@@ -569,6 +587,7 @@ MULTIOUTPUT_METRICS = {
     "explained_variance_score",
     "mean_absolute_percentage_error",
     "mean_pinball_loss",
+    "unit_std_mean_gaussian_log_loss",
     "d2_pinball_score",
     "d2_pinball_score_01",
     "d2_pinball_score_09",
@@ -604,6 +623,7 @@ SYMMETRIC_METRICS = {
     "matthews_corrcoef_score",
     "mean_absolute_error",
     "mean_squared_error",
+    "unit_std_mean_gaussian_log_loss",
     "median_absolute_error",
     "max_error",
     # Pinball loss is only symmetric for alpha=0.5 which is the default.
