@@ -95,6 +95,7 @@ from sklearn.preprocessing import LabelBinarizer
 from sklearn.utils import shuffle
 from sklearn.utils._array_api import (
     _atol_for_type,
+    _convert_to_numpy,
     _max_precision_float_dtype,
     array_device,
     get_namespace,
@@ -2682,6 +2683,49 @@ def test_array_api_compliance(
     metric_name, metric, array_namespace, device_name, dtype_name, check_func
 ):
     check_func(metric_name, metric, array_namespace, device_name, dtype_name)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_mean_gaussian_log_loss_array_api_y_std(
+    array_namespace, device_name, dtype_name
+):
+    # The common checks only pass a NumPy `y_std`, so check one in the namespace of
+    # `y_pred` here, including an integer one that must be cast to its dtype.
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    y_true = np.array([[2.0, 0.1], [1.0, 4.0], [0.5, 3.0]], dtype=dtype_name)
+    y_pred = np.array([[0.5, 0.5], [2.0, 2.0], [1.0, 2.5]], dtype=dtype_name)
+    y_std = np.array([[1.0, 2.0], [0.5, 1.0], [2.0, 1.5]], dtype=dtype_name)
+    y_std_int = np.array([[1, 2], [2, 1], [3, 1]])
+    expected = mean_gaussian_log_loss(y_true, y_pred, y_std)
+    expected_int = mean_gaussian_log_loss(y_true, y_pred, y_std_int)
+    expected_raw = mean_gaussian_log_loss(
+        y_true, y_pred, y_std, multioutput="raw_values"
+    )
+
+    y_true_xp = xp.asarray(y_true, device=device)
+    y_pred_xp = xp.asarray(y_pred, device=device)
+    y_std_xp = xp.asarray(y_std, device=device)
+    y_std_int_xp = xp.asarray(y_std_int, device=device)
+    atol = _atol_for_type(dtype_name)
+    with config_context(array_api_dispatch=True):
+        # y_std in the namespace of y_pred, and a NumPy y_std with a non-NumPy y_pred.
+        for y_std_input in [y_std_xp, y_std]:
+            loss = mean_gaussian_log_loss(y_true_xp, y_pred_xp, y_std_input)
+            assert_allclose(loss, expected, atol=atol)
+
+        for y_std_input in [y_std_int_xp, y_std_int]:
+            loss = mean_gaussian_log_loss(y_true_xp, y_pred_xp, y_std_input)
+            assert_allclose(loss, expected_int, atol=atol)
+
+        raw = mean_gaussian_log_loss(
+            y_true_xp, y_pred_xp, y_std_xp, multioutput="raw_values"
+        )
+        assert get_namespace(raw)[0] == get_namespace(y_pred_xp)[0]
+        assert array_device(raw) == array_device(y_pred_xp)
+        assert_allclose(_convert_to_numpy(raw, xp), expected_raw, atol=atol)
 
 
 def _check_output(out_np, out_xp, xp_to, y2_xp, msg=""):

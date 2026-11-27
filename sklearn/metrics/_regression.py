@@ -459,7 +459,7 @@ def mean_gaussian_log_loss(
 
     Read more in the :ref:`User Guide <mean_gaussian_log_loss>`.
 
-    .. versionadded:: 1.10
+    .. versionadded:: 1.11
 
     Parameters
     ----------
@@ -470,8 +470,12 @@ def mean_gaussian_log_loss(
         Predicted mean of the target values.
 
     y_std : array-like of shape (n_samples,) or (n_samples, n_outputs)
-        Predicted standard deviation of the target values. Must be strictly
-        positive.
+        Predicted standard deviation of the target values, as returned by
+        `predict(X, return_std=True)`. This is a standard deviation, not a variance:
+        pass `np.sqrt(var)` if you have a variance. Must be strictly positive. A
+        :class:`~sklearn.gaussian_process.GaussianProcessRegressor` whose kernel
+        has no :class:`~sklearn.gaussian_process.kernels.WhiteKernel` term can
+        return a standard deviation of zero at the training points.
 
     sample_weight : array-like of shape (n_samples,), default=None
         Sample weights.
@@ -495,21 +499,18 @@ def mean_gaussian_log_loss(
         If multioutput is 'uniform_average' or an ndarray of weights, then the
         weighted average of all output losses is returned.
 
-        The loss has no lower bound and can be negative. It depends on the unit
-        of the target: rescaling `y_true`, `y_pred` and `y_std` by `a > 0` adds
-        `log(a)`. Lower values are better.
+        The loss has no lower bound and can be negative. It depends on the unit of
+        the target: rescaling `y_true`, `y_pred` and `y_std` by `a > 0` adds `log(a)`.
 
     References
     ----------
-    .. [1] C. E. Rasmussen and C. K. I. Williams,
-       `Gaussian Processes for Machine Learning
-       <https://gaussianprocess.org/gpml/chapters/RW.pdf>`_,
-       MIT Press, 2006, Section 2.5.
+    .. [1] C. E. Rasmussen and C. K. I. Williams, `Gaussian Processes for Machine
+       Learning <https://gaussianprocess.org/gpml/chapters/RW.pdf>`_, MIT Press,
+       2006, Section 2.5.
 
-    .. [2] A. P. Dawid and P. Sebastiani,
-       `Coherent dispersion criteria for optimal experimental design
-       <https://doi.org/10.1214/aos/1018031101>`_,
-       The Annals of Statistics 27(1), 65-81, 1999.
+    .. [2] A. P. Dawid and P. Sebastiani, `Coherent dispersion criteria for optimal
+       experimental design <https://doi.org/10.1214/aos/1018031101>`_, The Annals
+       of Statistics 27(1), 65-81, 1999.
 
     Examples
     --------
@@ -530,8 +531,8 @@ def mean_gaussian_log_loss(
     1.368...
     """
     xp, _, device = get_namespace_and_device(y_pred)
-    # Validate y_true, y_pred and sample_weight first: the common tests expect
-    # the "inconsistent numbers of samples" message to list exactly these three.
+    # Validate y_true, y_pred and sample_weight with the same checks and error
+    # messages as the other regression metrics. y_std is validated separately below.
     _, y_true, y_pred, sample_weight, multioutput = (
         _check_reg_targets_with_floating_dtype(
             y_true, y_pred, sample_weight, multioutput, xp=xp, device=device
@@ -547,14 +548,17 @@ def mean_gaussian_log_loss(
             "y_pred and y_std have different number of output "
             f"({y_pred.shape[1]}!={y_std.shape[1]})"
         )
-    if xp.any(y_std <= 0):
+    invalid = y_std <= 0
+    if xp.any(invalid):
+        n_invalid = int(xp.sum(xp.astype(invalid, y_std.dtype)))
         raise ValueError(
-            "mean_gaussian_log_loss can only be used on strictly positive y_std."
+            "mean_gaussian_log_loss can only be used on strictly positive y_std, "
+            f"got {n_invalid} value(s) that are zero or negative."
         )
 
     z = (y_true - y_pred) / y_std
-    # log(y_std) instead of 0.5 * log(y_std**2) avoids overflow and underflow
-    # when squaring a very large or very small standard deviation.
+    # For the log term, log(y_std) instead of 0.5 * log(y_std**2) avoids overflow
+    # and underflow when squaring a very large or very small standard deviation.
     loss = 0.5 * math.log(2 * math.pi) + xp.log(y_std) + 0.5 * z**2
     output_errors = _average(loss, weights=sample_weight, axis=0, xp=xp)
 

@@ -8,9 +8,10 @@ from scipy import optimize
 from scipy.special import factorial, xlogy
 from scipy.stats import norm
 
-from sklearn._config import config_context
 from sklearn.dummy import DummyRegressor
 from sklearn.exceptions import UndefinedMetricWarning
+from sklearn.gaussian_process import GaussianProcessRegressor
+from sklearn.gaussian_process.kernels import RBF, WhiteKernel
 from sklearn.metrics import (
     d2_absolute_error_score,
     d2_pinball_score,
@@ -32,15 +33,7 @@ from sklearn.metrics import (
 )
 from sklearn.metrics._regression import _check_reg_targets
 from sklearn.model_selection import GridSearchCV
-from sklearn.utils._array_api import (
-    _atol_for_type,
-    _convert_to_numpy,
-    array_device,
-    get_namespace,
-    yield_namespace_device_dtype_combinations,
-)
 from sklearn.utils._testing import (
-    _array_api_for_tests,
     assert_almost_equal,
     assert_array_almost_equal,
     assert_array_equal,
@@ -682,21 +675,6 @@ def test_mean_gaussian_log_loss_matches_scipy(global_random_seed, n_outputs):
     assert loss == pytest.approx(expected, rel=1e-12)
 
 
-def test_mean_gaussian_log_loss_unit_std(global_random_seed):
-    y_true, y_pred, _ = _gaussian_log_loss_data(global_random_seed, None)
-    loss = mean_gaussian_log_loss(y_true, y_pred, np.ones_like(y_true))
-    expected = 0.5 * math.log(2 * math.pi) + 0.5 * mean_squared_error(y_true, y_pred)
-    assert loss == pytest.approx(expected, rel=1e-12)
-
-
-def test_mean_gaussian_log_loss_dawid_sebastiani(global_random_seed):
-    # 2 * loss - log(2 * pi) is the Dawid-Sebastiani score.
-    y_true, y_pred, y_std = _gaussian_log_loss_data(global_random_seed, None)
-    loss = mean_gaussian_log_loss(y_true, y_pred, y_std)
-    dss = np.mean(((y_true - y_pred) / y_std) ** 2 + 2 * np.log(y_std))
-    assert 2 * loss - math.log(2 * math.pi) == pytest.approx(dss, rel=1e-12)
-
-
 def test_mean_gaussian_log_loss_sample_weight(global_random_seed):
     y_true, y_pred, y_std = _gaussian_log_loss_data(global_random_seed, None)
     rng = np.random.RandomState(global_random_seed)
@@ -800,36 +778,37 @@ def test_mean_gaussian_log_loss_optimal_constant_std(global_random_seed):
         assert mean_gaussian_log_loss(y_true, y_pred, factor * best_std) > best
 
 
-@pytest.mark.parametrize(
-    "array_namespace, device_name, dtype_name",
-    yield_namespace_device_dtype_combinations(),
-)
-def test_mean_gaussian_log_loss_array_api_y_std(
-    array_namespace, device_name, dtype_name
-):
-    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
-    y_true, y_pred, y_std = _gaussian_log_loss_data(0, 2)
-    y_true = y_true.astype(dtype_name)
-    y_pred = y_pred.astype(dtype_name)
-    y_std = y_std.astype(dtype_name)
-    expected = mean_gaussian_log_loss(y_true, y_pred, y_std)
-    expected_raw = mean_gaussian_log_loss(
-        y_true, y_pred, y_std, multioutput="raw_values"
+def test_mean_gaussian_log_loss_y_std_dtype(global_random_seed):
+    # y_std is cast to the dtype of y_pred, so that a float64 or integer y_std does
+    # not upcast the result.
+    y_true, y_pred, y_std = _gaussian_log_loss_data(global_random_seed, 2)
+    y_true = y_true.astype(np.float32)
+    y_pred = y_pred.astype(np.float32)
+    raw = mean_gaussian_log_loss(y_true, y_pred, y_std, multioutput="raw_values")
+    assert raw.dtype == np.float32
+
+    y_std_int = np.array([[1, 2], [2, 1], [3, 1]])
+    raw_int = mean_gaussian_log_loss(
+        y_true[:3], y_pred[:3], y_std_int, multioutput="raw_values"
     )
+    raw_float = mean_gaussian_log_loss(
+        y_true[:3], y_pred[:3], y_std_int.astype(np.float32), multioutput="raw_values"
+    )
+    assert raw_int.dtype == np.float32
+    assert_allclose(raw_int, raw_float)
 
-    y_true_xp = xp.asarray(y_true, device=device)
-    y_pred_xp = xp.asarray(y_pred, device=device)
-    y_std_xp = xp.asarray(y_std, device=device)
-    atol = _atol_for_type(dtype_name)
-    with config_context(array_api_dispatch=True):
-        # y_std in the namespace of y_pred, and a NumPy y_std with a non-NumPy y_pred.
-        for y_std_input in [y_std_xp, y_std]:
-            loss = mean_gaussian_log_loss(y_true_xp, y_pred_xp, y_std_input)
-            assert_allclose(loss, expected, atol=atol)
 
-        raw = mean_gaussian_log_loss(
-            y_true_xp, y_pred_xp, y_std_xp, multioutput="raw_values"
-        )
-        assert get_namespace(raw)[0] == get_namespace(y_pred_xp)[0]
-        assert array_device(raw) == array_device(y_pred_xp)
-        assert_allclose(_convert_to_numpy(raw, xp), expected_raw, atol=atol)
+def test_mean_gaussian_log_loss_gaussian_process_regressor():
+    # Score the output of predict(X, return_std=True) of a model with noisy targets.
+    rng = np.random.RandomState(0)
+    X = rng.uniform(0, 5, size=(40, 1))
+    y = np.sin(X).ravel() + rng.normal(scale=0.3, size=40)
+    gpr = GaussianProcessRegressor(kernel=RBF() + WhiteKernel(), random_state=0)
+    gpr.fit(X[:30], y[:30])
+    y_pred, y_std = gpr.predict(X[30:], return_std=True)
+
+    loss = mean_gaussian_log_loss(y[30:], y_pred, y_std)
+    expected = -norm.logpdf(y[30:], loc=y_pred, scale=y_std).mean()
+    assert loss == pytest.approx(expected, rel=1e-12)
+    assert loss < mean_gaussian_log_loss(y[30:], y_pred, 0.1 * y_std)
+    assert loss < mean_gaussian_log_loss(y[30:], y_pred, 10 * y_std)

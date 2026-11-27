@@ -88,6 +88,7 @@ mean                :ref:`Gamma deviance <mean_tweedie_deviance>`        strictl
 mean                :ref:`Tweedie deviance <mean_tweedie_deviance>`      depends on ``power``  ``predict``, depends on ``power``
 median              :ref:`absolute error <mean_absolute_error>`          all reals             ``predict``, all reals
 quantile            :ref:`pinball loss <pinball_loss>`                   all reals             ``predict``, all reals
+mean, variance      :ref:`Gaussian log loss <mean_gaussian_log_loss>`    all reals             ``predict`` and ``return_std``, all reals and strictly positive
 mode                no consistent one exists                             reals
 ==================  ===================================================  ====================  =================================
 
@@ -3030,17 +3031,24 @@ too small (overconfident predictions) as well as one that is too large
 (underconfident predictions). With a standard deviation of 1 everywhere, it equals
 `0.5 * log(2 * pi) + 0.5 * MSE`.
 
-The loss equals the Dawid-Sebastiani score up to an affine map,
-`DSS = 2 * L - log(2 * pi)`. Both rank models identically. The Dawid-Sebastiani
-score depends on the predictive distribution only through its mean and variance,
-and it is a strictly consistent scoring function for that pair, so the loss is
+The loss `L` defined above is an affine function of the Dawid-Sebastiani score
+(DSS), in the form where lower is better: `DSS = 2 * L - log(2 * pi)`. Both rank
+models identically. The Dawid-Sebastiani score depends on the predictive
+distribution only through its mean and variance, and it is a strictly consistent
+scoring function for that pair on distributions with finite variance, so the loss is
 meaningful without assuming that the predictive distributions are Gaussian
 [Dawid1999]_ [Gneiting2007]_ [Fissler2019]_.
 
-The standard deviation must describe the target including observation noise. For
+The function takes a standard deviation, not a variance, and cannot detect a
+mistake. If you have a variance `var`, pass `np.sqrt(var)`.
+
+When the targets are noisy, the standard deviation must describe the target
+including observation noise. For
 :class:`~sklearn.gaussian_process.GaussianProcessRegressor`, this means that the
-kernel needs a :class:`~sklearn.gaussian_process.kernels.WhiteKernel` term. Noise
-given through the `alpha` parameter is not part of the returned standard deviation.
+kernel needs a :class:`~sklearn.gaussian_process.kernels.WhiteKernel` term. The
+noise variance given through the `alpha` parameter is not included in the returned
+standard deviation. With a scalar `alpha` and the default `normalize_y=False`, pass
+`np.sqrt(y_std**2 + alpha)` to include it.
 
 The mean standardized log loss (MSLL) of [RW2006]_ is the difference between this
 loss and the loss of a trivial model that predicts the mean and the standard
