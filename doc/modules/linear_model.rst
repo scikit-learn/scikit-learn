@@ -1695,16 +1695,17 @@ Usage example::
   because the default scorer :meth:`TweedieRegressor.score` is a function of
   `power` itself.
 
-  :class:`PoissonRegressor`, :class:`GammaRegressor` and :class:`TweedieRegressor`
-  can one-hot encode categorical features internally via the parameter
-  `categorical_features`. This is equivalent to one-hot encoding in a pipeline, but
-  saves memory and time. The solvers `"newton-cholesky"` and `"newton-cd-gram"` never
-  materialize the one-hot encoded features, which speeds up the computation of the
-  Hessian matrix. The solvers `"lbfgs"` and `"newton-cg"` hold only the one-hot
-  encoded categorical features as sparse matrix and leave the other features as they
-  are. For `alpha=0`, the first level of each categorical feature is the reference
-  level whose coefficient is fixed to zero such that the model is identifiable. The
-  names of the coefficients are available in the attribute `coef_names_`.
+  :class:`PoissonRegressor`, :class:`GammaRegressor` and :class:`TweedieRegressor`,
+  as well as :class:`LogisticRegression`, can one-hot encode categorical features
+  internally via the parameter `categorical_features`. This is equivalent to one-hot
+  encoding in a pipeline, but saves memory and time. The solvers `"newton-cholesky"`
+  and `"newton-cd-gram"` never materialize the one-hot encoded features, which speeds
+  up the computation of the Hessian matrix. The solvers `"lbfgs"` and `"newton-cg"`
+  hold only the one-hot encoded categorical features as sparse matrix and leave the
+  other features as they are. For `alpha=0`, the first level of each categorical
+  feature is the reference level whose coefficient is fixed to zero such that the
+  model is identifiable. The names of the coefficients are available in the attribute
+  `coef_names_`.
 
 Stochastic Gradient Descent - SGD
 =================================

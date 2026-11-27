@@ -9,6 +9,8 @@ from sklearn import config_context
 from sklearn.compose import make_column_transformer
 from sklearn.linear_model import (
     GammaRegressor,
+    LogisticRegression,
+    LogisticRegressionCV,
     PoissonRegressor,
     TweedieRegressor,
 )
@@ -19,6 +21,7 @@ from sklearn.utils._testing import (
     assert_allclose,
     skip_if_array_api_compat_not_configured,
 )
+from sklearn.utils.fixes import parse_version, sp_version
 
 SOLVERS = ["lbfgs", "newton-cd", "newton-cd-gram", "newton-cg", "newton-cholesky"]
 ESTIMATORS = [
@@ -223,10 +226,12 @@ def test_categorical_features_input_validation(categorical_data):
 
 
 @skip_if_array_api_compat_not_configured
-def test_categorical_features_array_api_dispatch(categorical_data):
+@pytest.mark.parametrize("Estimator", [PoissonRegressor, LogisticRegression])
+def test_categorical_features_array_api_dispatch(categorical_data, Estimator):
     """Test the error if array API dispatch is enabled, even for numpy arrays."""
     X, y = categorical_data
-    est = PoissonRegressor(categorical_features=[0, 2])
+    y = y > 1
+    est = Estimator(categorical_features=[0, 2])
     msg = "categorical_features is not supported with array API dispatch enabled"
     with config_context(array_api_dispatch=True):
         with pytest.raises(ValueError, match=msg):
@@ -238,7 +243,10 @@ def test_categorical_features_array_api_dispatch(categorical_data):
 
 
 @pytest.mark.parametrize("solver", ["lbfgs", "newton-cg"])
-def test_categorical_features_sparse_products(categorical_data, solver, monkeypatch):
+@pytest.mark.parametrize("Estimator", [PoissonRegressor, LogisticRegression])
+def test_categorical_features_sparse_products(
+    categorical_data, Estimator, solver, monkeypatch
+):
     """Test that solvers that only use products with X use sparse products."""
     calls = []
     use_sparse_products = _DesignMatrix.use_sparse_products
@@ -249,7 +257,7 @@ def test_categorical_features_sparse_products(categorical_data, solver, monkeypa
 
     monkeypatch.setattr(_DesignMatrix, "use_sparse_products", record)
     X, y = categorical_data
-    est = PoissonRegressor(solver=solver, categorical_features=[0, 2]).fit(X, y)
+    est = Estimator(solver=solver, categorical_features=[0, 2]).fit(X, y > 1)
     assert len(calls) == 1
     assert calls[0].blocks[0]._X_sparse is not None
     # Prediction is a single product and does not need it.
@@ -425,3 +433,224 @@ def test_categorical_features_errors(categorical_data):
         PoissonRegressor(categorical_features=["a"]).fit(X, y)
     with pytest.raises(ValueError, match="X has 3 features, but"):
         PoissonRegressor(categorical_features=[0]).fit(X, y).predict(X[:, :3])
+
+
+# LogisticRegression
+# ------------------
+# Order of the coefficients of the pipeline "one-hot encode features 0 and 2, pass
+# through 1 and 3" in terms of coef_ of the estimator with categorical_features, which
+# is in the order of the features: 4 levels of feature 0, feature 1, 3 levels of
+# feature 2, feature 3.
+PIPELINE_ORDER = [0, 1, 2, 3, 5, 6, 7, 4, 8]
+PIPELINE_ORDER_DROP_FIRST = [1, 2, 3, 6, 7, 4, 8]
+
+
+@pytest.fixture(scope="module", params=[2, 3])
+def classification_data(request, categorical_data):
+    """The features of categorical_data with a target of 2 or 3 classes."""
+    X, _ = categorical_data
+    n_classes = request.param
+    rng = np.random.default_rng(0)
+    raw = 0.8 * X[:, 1] + (X[:, 0] == 7) - (X[:, 2] == 1) + rng.logistic(size=len(X))
+    y = np.digitize(raw, np.quantile(raw, np.arange(1, n_classes) / n_classes))
+    return X, y
+
+
+@pytest.mark.parametrize(
+    "solver",
+    ["lbfgs", "newton-cd", "newton-cd-gram", "newton-cg", "newton-cholesky", "saga"],
+)
+@pytest.mark.parametrize("alpha", [1.0, 0.0])
+def test_logistic_categorical_features_equals_one_hot(
+    classification_data, solver, alpha
+):
+    """Internal one-hot encoding is the same as one-hot encoding up front."""
+    X, y = classification_data
+    n_classes = len(np.unique(y))
+    # TODO(scipy 1.17): remove once scipy >= 1.17 is minimal version.
+    if solver == "newton-cd" and n_classes > 2 and sp_version < parse_version("1.17.0"):
+        pytest.skip("newton-cd needs scipy >= 1.17 for sparse multiclass")
+    sw = np.linspace(0.5, 2, X.shape[0])
+    l1_ratio = 0.5 if solver in ("newton-cd", "newton-cd-gram", "saga") else 0.0
+    params = dict(
+        alpha=alpha,
+        l1_ratio=l1_ratio,
+        solver=solver,
+        tol=1e-10,
+        max_iter=20_000,
+        random_state=0,
+    )
+    drop = "first" if alpha == 0 else None
+    ref = make_pipeline(
+        make_column_transformer(
+            (OneHotEncoder(drop=drop, sparse_output=False), [0, 2]),
+            remainder="passthrough",
+        ),
+        LogisticRegression(**params),
+    )
+    ref.fit(X, y, logisticregression__sample_weight=sw)
+    clf = LogisticRegression(**params, categorical_features=[0, 2])
+    clf.fit(X, y, sample_weight=sw)
+
+    assert clf.coef_.shape == (1 if n_classes == 2 else n_classes, 4 + 3 + 2)
+    assert clf.coef_names_.shape == (clf.coef_.shape[1],)
+    assert clf.n_features_in_ == 4
+    assert clf.is_categorical_.tolist() == [True, False, True, False]
+    if alpha == 0:
+        # First levels of feature 0 and 2.
+        assert_allclose(clf.coef_[:, [0, 5]], 0, atol=0)
+        coef = clf.coef_[:, PIPELINE_ORDER_DROP_FIRST]
+    else:
+        coef = clf.coef_[:, PIPELINE_ORDER]
+    # The stochastic solver saga is less precise.
+    rtol, atol = (1e-4, 1e-6) if solver == "saga" else (1e-6, 1e-8)
+    assert_allclose(coef, ref[-1].coef_, rtol=rtol, atol=atol)
+    assert_allclose(clf.intercept_, ref[-1].intercept_, rtol=rtol, atol=atol)
+    assert_allclose(clf.predict_proba(X), ref.predict_proba(X), rtol=rtol, atol=atol)
+    assert_allclose(
+        clf.decision_function(X), ref.decision_function(X), rtol=rtol, atol=atol
+    )
+    np.testing.assert_array_equal(clf.predict(X), ref.predict(X))
+    assert clf.decision_function(X).shape == (
+        (X.shape[0],) if n_classes == 2 else (X.shape[0], n_classes)
+    )
+
+
+# TODO(scipy 1.17): remove once scipy >= 1.17 is minimal version.
+def test_logistic_categorical_features_newton_cd_scipy_below_1_17(
+    classification_data, monkeypatch
+):
+    """Test the error of multiclass newton-cd with scipy < 1.17.
+
+    The solver gets the sparse one-hot encoded matrix, which it supports for
+    n_classes >= 3 only with scipy >= 1.17. The error message must not blame a
+    sparse X that the user never passed.
+    """
+    X, y = classification_data
+    monkeypatch.setattr(
+        "sklearn.linear_model._logistic.sp_version", parse_version("1.16.0")
+    )
+    clf = LogisticRegression(solver="newton-cd", categorical_features=[0, 2])
+    if len(np.unique(y)) == 2:
+        clf.fit(X, y)
+    else:
+        msg = "Solver 'newton-cd' supports categorical_features in a multiclass"
+        with pytest.raises(ValueError, match=msg):
+            clf.fit(X, y)
+
+
+@pytest.mark.parametrize("solver", ["liblinear", "sag"])
+@pytest.mark.filterwarnings("ignore:The solver 'liblinear' was deprecated")
+def test_logistic_categorical_features_other_solvers(classification_data, solver):
+    """Test the remaining solvers, which work on the sparse one-hot encoded matrix."""
+    X, y = classification_data
+    if solver == "liblinear" and len(np.unique(y)) > 2:
+        pytest.skip("liblinear does not support multiclass")
+    params = dict(solver=solver, tol=1e-10, max_iter=20_000, random_state=0)
+    ref = make_pipeline(
+        make_column_transformer(
+            (OneHotEncoder(sparse_output=False), [0, 2]), remainder="passthrough"
+        ),
+        LogisticRegression(**params),
+    ).fit(X, y)
+    clf = LogisticRegression(**params, categorical_features=[0, 2]).fit(X, y)
+    assert_allclose(clf.coef_[:, PIPELINE_ORDER], ref[-1].coef_, rtol=1e-4, atol=1e-6)
+    assert_allclose(clf.predict_proba(X), ref.predict_proba(X), rtol=1e-4, atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "solver", ["lbfgs", "newton-cd-gram", "newton-cg", "newton-cholesky"]
+)
+def test_logistic_categorical_features_do_not_materialize_one_hot(
+    classification_data, solver, monkeypatch
+):
+    """Test which solvers materialize which part of the one-hot encoded matrix."""
+    _forbid_materialization(monkeypatch, solver)
+    X, y = classification_data
+    clf = LogisticRegression(solver=solver, categorical_features=[0, 2]).fit(X, y)
+    assert np.isfinite(clf.coef_).all()
+    clf.predict_proba(X)
+
+
+def test_logistic_categorical_features_no_intercept(classification_data):
+    """Without intercept, the first categorical feature has no reference level."""
+    X, y = classification_data
+    params = dict(alpha=0, fit_intercept=False, tol=1e-10, max_iter=1000)
+    clf = LogisticRegression(categorical_features=[0, 2], **params).fit(X, y)
+    ct = make_column_transformer(
+        (OneHotEncoder(sparse_output=False), [0]),
+        (OneHotEncoder(drop="first", sparse_output=False), [2]),
+        remainder="passthrough",
+    )
+    ref = make_pipeline(ct, LogisticRegression(**params)).fit(X, y)
+    assert_allclose(clf.coef_[:, 5], 0, atol=0)  # first level of feature 2
+    coef = clf.coef_[:, [0, 1, 2, 3, 6, 7, 4, 8]]  # order of the pipeline
+    assert_allclose(coef, ref[-1].coef_, rtol=1e-5, atol=1e-7)
+    assert_allclose(clf.intercept_, 0, atol=0)
+    assert_allclose(clf.predict_proba(X), ref.predict_proba(X), rtol=1e-6)
+
+
+@pytest.mark.parametrize("alphas", [(0.0, 1.0), (1.0, 0.0)])
+def test_logistic_categorical_features_warm_start(classification_data, alphas):
+    """Test warm start, in particular when switching reference levels on and off."""
+    X, y = classification_data
+    params = dict(categorical_features=[0, 2], tol=1e-10, max_iter=1000)
+    params["solver"] = "newton-cholesky"  # more precise than lbfgs
+    clf = LogisticRegression(alpha=alphas[0], warm_start=True, **params).fit(X, y)
+    clf.set_params(alpha=alphas[1]).fit(X, y)
+    ref = LogisticRegression(alpha=alphas[1], **params).fit(X, y)
+    assert_allclose(clf.coef_, ref.coef_, rtol=1e-4, atol=1e-5)
+    assert_allclose(clf.intercept_, ref.intercept_, rtol=1e-4, atol=1e-5)
+
+    clf = LogisticRegression(warm_start=True).fit(X, y)
+    clf.set_params(categorical_features=[0, 2])
+    msg = "With warm_start=True, .* got 9 instead of 4 coefficients"
+    with pytest.raises(ValueError, match=msg):
+        clf.fit(X, y)
+
+
+def test_logistic_categorical_features_dataframe():
+    """Test a dataframe with string categories, "from_dtype" and string classes."""
+    pd = pytest.importorskip("pandas")
+    rng = np.random.default_rng(0)
+    n_samples = 200
+    df = pd.DataFrame(
+        {
+            "color": pd.Categorical(rng.choice(["red", "green", "blue"], n_samples)),
+            "x": rng.standard_normal(n_samples),
+        }
+    )
+    y = np.where(df["x"] + (df["color"] == "red") > 0.5, "yes", "no")
+    clf = LogisticRegression(categorical_features="from_dtype").fit(df, y)
+    assert clf.is_categorical_.tolist() == [True, False]
+    assert list(clf.coef_names_) == ["color_blue", "color_green", "color_red", "x"]
+    assert clf.coef_.shape == (1, 4)
+    assert set(clf.predict(df)) <= {"yes", "no"}
+    assert clf.score(df, y) > 0.7
+    with pytest.raises(ValueError, match="Found unknown categories"):
+        clf.predict(df.assign(color="pink"))
+
+    # Refitting without categorical features forgets them.
+    clf.set_params(categorical_features=None).fit(df[["x"]], y)
+    assert clf.is_categorical_ is None
+    assert clf.coef_.shape == (1, 1)
+    clf.predict(df[["x"]])
+
+
+def test_logistic_categorical_features_sparsify(classification_data):
+    """Test that prediction works with a sparse coef_."""
+    X, y = classification_data
+    clf = LogisticRegression(categorical_features=[0, 2]).fit(X, y)
+    expected = clf.decision_function(X)
+    clf.sparsify()
+    assert sp.issparse(clf.coef_)
+    assert_allclose(clf.decision_function(X), expected)
+
+
+def test_logistic_cv_has_no_categorical_features(classification_data):
+    """LogisticRegressionCV does not support categorical features (yet)."""
+    X, y = classification_data
+    assert "categorical_features" not in LogisticRegressionCV().get_params()
+    clf = LogisticRegressionCV(alphas=3, cv=3, scoring="neg_log_loss").fit(X, y)
+    assert not hasattr(clf, "is_categorical_")
+    assert clf.predict(X).shape == y.shape

@@ -26,6 +26,7 @@ from sklearn.linear_model._base import (
     LinearClassifierMixin,
     SparseCoefMixin,
 )
+from sklearn.linear_model._design_matrix import _CategoricalFeaturesMixin
 from sklearn.linear_model._glm._newton_solver import (
     NewtonCDGramSolver,
     NewtonCDSolver,
@@ -80,6 +81,7 @@ from sklearn.utils.parallel import Parallel, delayed
 from sklearn.utils.validation import (
     _check_method_params,
     _check_sample_weight,
+    _check_y,
     _deprecate_positional_args,
     _num_features,
     _num_samples,
@@ -1108,7 +1110,11 @@ def _log_reg_scoring_path(
 
 
 class LogisticRegression(
-    CallbackSupportMixin, LinearClassifierMixin, SparseCoefMixin, BaseEstimator
+    CallbackSupportMixin,
+    _CategoricalFeaturesMixin,
+    LinearClassifierMixin,
+    SparseCoefMixin,
+    BaseEstimator,
 ):
     """
     Logistic Regression (aka logit, MaxEnt) classifier.
@@ -1349,6 +1355,42 @@ class LogisticRegression(
         initialization, otherwise, just erase the previous solution.
         Useless for liblinear solver. See :term:`the Glossary <warm_start>`.
 
+    categorical_features : array-like of {bool, int, str} of shape (n_features) \
+            or shape (n_categorical_features,), "from_dtype" or None, default=None
+        Indicates the categorical features, which are one-hot encoded internally.
+
+        - None : no feature will be considered categorical.
+        - boolean array-like : boolean mask indicating categorical features.
+        - integer array-like : integer indices indicating categorical features.
+        - str array-like: names of categorical features (assuming the training
+          data has feature names).
+        - `"from_dtype"`: dataframe columns with dtype "Categorical" and "Enum" are
+          considered to be categorical features. The input must be a dataframe
+          supported by narwhals, meaning :func:`narwhals.from_native` must work.
+          This is the case, for instance, for pandas and polars DataFrames.
+
+        The levels of a categorical feature are sorted as in
+        :class:`~sklearn.preprocessing.OrdinalEncoder`. The order of the categories
+        of a dataframe column with a categorical dtype is ignored.
+
+        Without penalty (`alpha=0`), the first level of each categorical feature is
+        the reference level: To avoid collinearity, its coefficient is not estimated
+        but fixed to zero (for `fit_intercept=False`, the first categorical feature
+        has no reference level). As a consequence, `coef_` is not continuous in
+        `alpha` at `alpha=0`, but predictions are. Unknown categories at prediction
+        time raise an error.
+
+        The one-hot encoded features are not materialized for the solvers
+        `"newton-cd-gram"` and `"newton-cholesky"`. The solvers `"lbfgs"` and
+        `"newton-cg"` hold the one-hot encoded categorical features as sparse matrix
+        and leave the other features as they are. The remaining solvers work on a
+        sparse matrix of all features. For this reason, `solver="newton-cd"` needs
+        scipy >= 1.17 for categorical features in a multiclass setting
+        (n_classes >= 3). Categorical features are not supported for array API
+        inputs.
+
+        .. versionadded:: 1.10
+
     Attributes
     ----------
 
@@ -1359,6 +1401,10 @@ class LogisticRegression(
         Coefficients of the features in the decision function.
 
         `coef_` is of shape (1, n_features) when the given problem is binary.
+
+        With `categorical_features`, the coefficients are in the order of the
+        features of `X`, where each categorical feature is replaced by its one-hot
+        encoded levels (sorted), see also `coef_names_`.
 
         By default, it will be created as a dense array, but can be turned to
         sparse (CSR format) through :meth:`sparsify` (which can be beneficial
@@ -1376,6 +1422,22 @@ class LogisticRegression(
 
     solver_ : str
         The actual solver used to fit.
+
+        .. versionadded:: 1.10
+
+    coef_names_ : ndarray of shape (n_features_out,), dtype=object
+        Names of the coefficients in `coef_`. Computed on access, not stored.
+        Without categorical features, this is `feature_names_in_`. One-hot encoded
+        levels of categorical features are named `"<feature>_<level>"`, where
+        features of an input without feature names are called `"x0"`, `"x1"`, ...
+        Only available if `feature_names_in_` is defined or `categorical_features`
+        is used.
+
+        .. versionadded:: 1.10
+
+    is_categorical_ : ndarray of shape (n_features,), dtype=bool, or None
+        Boolean mask for the categorical features. `None` if there are no
+        categorical features.
 
         .. versionadded:: 1.10
 
@@ -1457,6 +1519,7 @@ class LogisticRegression(
         "max_iter": [Interval(Integral, 0, None, closed="left")],
         "verbose": ["verbose"],
         "warm_start": ["boolean"],
+        "categorical_features": ["array-like", StrOptions({"from_dtype"}), None],
     }
 
     def __init__(
@@ -1475,6 +1538,7 @@ class LogisticRegression(
         max_iter=100,
         verbose=0,
         warm_start=False,
+        categorical_features=None,
     ):
         self.alpha = alpha
         self.C = C
@@ -1489,6 +1553,7 @@ class LogisticRegression(
         self.max_iter = max_iter
         self.verbose = verbose
         self.warm_start = warm_start
+        self.categorical_features = categorical_features
 
     # TODO(callbacks): update/remove as more solvers get supported.
     def set_callbacks(self, *callbacks):
@@ -1558,7 +1623,8 @@ class LogisticRegression(
                 msg = "You must set either 'alpha' or the deprecated 'C', but not both."
                 raise ValueError(msg)
 
-        if self.C == np.inf or (self.C == "deprecated" and self.alpha == 0):
+        no_penalty = self.C == np.inf or (self.C == "deprecated" and self.alpha == 0)
+        if no_penalty:
             l1_ratio = 0
         else:
             l1_ratio = self.l1_ratio
@@ -1578,6 +1644,16 @@ class LogisticRegression(
             )
             intercept_scaling = self.intercept_scaling
 
+        xp, _, device = get_namespace_and_device(X)
+        X = self._check_categorical_features(X)
+        if self.is_categorical_ is not None:
+            # X is encoded before the choice of the solver, because this choice
+            # depends on the number of columns of the design matrix. Without penalty,
+            # the first level of each categorical feature is the reference level.
+            X = self._preprocess_X(X, reset=True, use_reference_levels=no_penalty)
+            y = _check_y(y, estimator=self)
+            check_consistent_length(X, y)
+
         # Suppress TypeError from _num_features and _num_samples, validate_data
         # will later raise the right/better error.
         try:
@@ -1593,19 +1669,25 @@ class LogisticRegression(
             n_samples=n_samples,
             dual=self.dual,
         )
-        xp, _, device = get_namespace_and_device(X)
         sample_weight = move_to(sample_weight, xp=xp, device=device)
 
-        X, y = validate_data(
-            self,
-            X,
-            y,
-            accept_sparse="csc" if self.solver_ == "newton-cd" else "csr",
-            dtype=[xp.float64, xp.float32],
-            order="F" if self.solver_ == "newton-cd" else "C",
-            accept_large_sparse=self.solver_
-            not in ("liblinear", "newton-cd", "sag", "saga"),
-        )
+        if self.is_categorical_ is None:
+            X, y = validate_data(
+                self,
+                X,
+                y,
+                accept_sparse="csc" if self.solver_ == "newton-cd" else "csr",
+                dtype=[xp.float64, xp.float32],
+                order="F" if self.solver_ == "newton-cd" else "C",
+                accept_large_sparse=self.solver_
+                not in ("liblinear", "newton-cd", "sag", "saga"),
+            )
+        elif self.solver_ in ("liblinear", "newton-cd", "sag", "saga"):
+            # These solvers need a real matrix.
+            X = X.tosparse("csc" if self.solver_ == "newton-cd" else "csr")
+        elif self.solver_ in ("lbfgs", "newton-cg"):
+            # These solvers only use products with X, and many of them.
+            X.use_sparse_products()
         check_classification_targets(y)
         le = LabelEncoder().fit(y)
         self.classes_ = le.classes_
@@ -1651,6 +1733,12 @@ class LogisticRegression(
         if self.solver_ == "newton-cd" and n_classes >= 3 and sparse.issparse(X):
             # TODO(scipy 1.17): remove once scipy >= 1.17 is minimal version.
             if sp_version < parse_version("1.17.0"):
+                if self.is_categorical_ is not None:
+                    # X is sparse because of the one-hot encoding.
+                    raise ValueError(
+                        "Solver 'newton-cd' supports categorical_features in a "
+                        "multiclass setting (n_classes >= 3) only with scipy >= 1.17."
+                    )
                 raise ValueError(
                     "Solver 'newton-cd' supports sparse X in a multiclass setting "
                     "(n_classes >= 3) only with scipy >= 1.17."
@@ -1698,6 +1786,15 @@ class LogisticRegression(
             warm_start_coef = None
         if warm_start_coef is not None:
             warm_start_coef = move_to(warm_start_coef, xp=np, device="cpu")
+            if self.is_categorical_ is not None:
+                if warm_start_coef.shape[1] != self._n_coef:
+                    raise ValueError(
+                        "With warm_start=True, X must lead to the same number of "
+                        "coefficients as in the previous call to fit; got "
+                        f"{self._n_coef} instead of {warm_start_coef.shape[1]} "
+                        "coefficients."
+                    )
+                warm_start_coef = self._coef_of_design_matrix(warm_start_coef)
             if self.fit_intercept:
                 intercept_np = move_to(self.intercept_, xp=np, device="cpu")
                 warm_start_coef = np.concatenate(
@@ -1749,6 +1846,11 @@ class LogisticRegression(
             else:
                 self.intercept_ = xp.zeros(n_classes, dtype=X.dtype, device=device)
 
+        if self.is_categorical_ is not None:
+            # coef_ is in the order of the features of X. The coefficients of
+            # reference levels are zero.
+            self.coef_ = self._coef_from_design_matrix(self.coef_)
+
         callback_ctx.call_on_fit_task_end(
             estimator=self,
             X=X,
@@ -1758,6 +1860,33 @@ class LogisticRegression(
         )
 
         return self
+
+    def decision_function(self, X):
+        """
+        Predict confidence scores for samples.
+
+        The confidence score for a sample is proportional to the signed
+        distance of that sample to the hyperplane.
+
+        Parameters
+        ----------
+        X : {array-like, sparse matrix} of shape (n_samples, n_features)
+            The data matrix for which we want to get the confidence scores.
+
+        Returns
+        -------
+        scores : ndarray of shape (n_samples,) or (n_samples, n_classes)
+            Confidence scores per `(n_samples, n_classes)` combination. In the
+            binary case, confidence score for `self.classes_[1]` where >0 means
+            this class would be predicted.
+        """
+        if getattr(self, "is_categorical_", None) is None:
+            return super().decision_function(X)
+        check_is_fitted(self)
+        X = self._preprocess_X(X, reset=False)
+        coef = self.coef_.toarray() if sparse.issparse(self.coef_) else self.coef_
+        scores = X @ self._coef_of_design_matrix(coef).T + self.intercept_
+        return scores[:, 0] if scores.shape[1] == 1 else scores
 
     def predict_proba(self, X):
         """
@@ -2232,7 +2361,7 @@ class LogisticRegressionCV(LogisticRegression, LinearClassifierMixin, BaseEstima
     __metadata_request__score = {"sample_weight": metadata_routing.UNUSED}
     _parameter_constraints: dict = {**LogisticRegression._parameter_constraints}
 
-    for param in ["C", "alpha", "warm_start", "l1_ratio"]:
+    for param in ["C", "alpha", "warm_start", "l1_ratio", "categorical_features"]:
         _parameter_constraints.pop(param)
 
     _parameter_constraints.update(
