@@ -84,6 +84,19 @@ def test_get_mask_preserves_unrelated_type_error_before_pandas_na():
         _get_mask(X, np.nan)
 
 
+def test_get_mask_preserves_type_error_from_pandas_na_comparison():
+    pd = pytest.importorskip("pandas")
+
+    class ReturnsPandasNA:
+        def __ne__(self, other):
+            return pd.NA
+
+    X = np.array([[ReturnsPandasNA()]], dtype=object)
+
+    with pytest.raises(TypeError, match="boolean value of NA is ambiguous"):
+        _get_mask(X, np.nan)
+
+
 def test_get_mask_pandas_na_error_before_unrelated_type_error():
     pd = pytest.importorskip("pandas")
 
