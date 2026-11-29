@@ -137,6 +137,29 @@ def test_imputation_deletion_warning_feature_names(strategy):
         imputer.transform(X)
 
 
+def test_imputation_pandas_na_ambiguous_error():
+    pd = pytest.importorskip("pandas")
+    X = pd.DataFrame([["A"], ["B"], [np.nan]], dtype="string")
+    err_msg = (
+        "Cannot use np.nan as the missing value marker when the input contains "
+        "pandas.NA. For SimpleImputer, set missing_values=pd.NA instead."
+    )
+
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
+        SimpleImputer(strategy="most_frequent").fit(X)
+
+
+def test_imputation_pandas_na_missing_values():
+    pd = pytest.importorskip("pandas")
+    X = pd.DataFrame([["A"], ["B"], [np.nan]], dtype="string")
+    imputer = SimpleImputer(strategy="most_frequent", missing_values=pd.NA)
+
+    X_imputed = imputer.fit_transform(X)
+
+    assert_array_equal(imputer.statistics_, np.array(["A"], dtype=object))
+    assert_array_equal(X_imputed, np.array([["A"], ["B"], ["A"]], dtype=object))
+
+
 @pytest.mark.parametrize("strategy", ["mean", "median", "most_frequent", "constant"])
 @pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
 def test_imputation_error_sparse_0(strategy, csc_container):

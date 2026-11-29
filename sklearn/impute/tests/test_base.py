@@ -60,6 +60,17 @@ def test_base_imputer_not_fit(data):
         imputer.fit_transform(data)
 
 
+def test_get_mask_preserves_unrelated_type_error():
+    class TypeErrorOnCompare:
+        def __ne__(self, other):
+            raise TypeError("comparison failed")
+
+    X = np.array([[TypeErrorOnCompare()]], dtype=object)
+
+    with pytest.raises(TypeError, match="comparison failed"):
+        _get_mask(X, np.nan)
+
+
 def test_base_imputer_not_transform(data):
     imputer = NoTransformIndicatorImputer(add_indicator=True)
     err_msg = (
