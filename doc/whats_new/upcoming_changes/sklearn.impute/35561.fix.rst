@@ -1,0 +1,4 @@
+- :class:`impute.SimpleImputer` now raises a clearer error when
+  ``missing_values=np.nan`` is used with data containing ``pandas.NA``,
+  directing users to set ``missing_values=pd.NA`` instead.
+  By :user:`shuhuNB515`.
