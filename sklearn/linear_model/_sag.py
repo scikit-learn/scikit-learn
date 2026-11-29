@@ -37,7 +37,9 @@ def _build_alias_tables(sample_weight, dtype):
     n_samples = sample_weight.shape[0]
     total_weight = float(sample_weight.sum())
     # Mean of scaled_prob is 1, as required by Vose's algorithm.
-    scaled_prob = (sample_weight.astype(np.float64, copy=False) / total_weight) * n_samples
+    scaled_prob = (
+        sample_weight.astype(np.float64, copy=False) / total_weight
+    ) * n_samples
 
     alias_index = np.arange(n_samples, dtype=np.int32)
     prob_threshold = np.empty(n_samples, dtype=np.float64)
@@ -379,9 +381,7 @@ def sag_solver(
     # Using a threshold also keeps existing tight tests and the random_state
     # stream unchanged for nearly-uniform weights.
     positive = sample_weight[sample_weight > 0]
-    weight_skew = (
-        float(positive.max() / positive.mean()) if positive.size else 1.0
-    )
+    weight_skew = float(positive.max() / positive.mean()) if positive.size else 1.0
     use_weighted_sampling = weight_skew > 8.0
     if use_weighted_sampling:
         alias_index, prob_threshold = _build_alias_tables(sample_weight, X.dtype)

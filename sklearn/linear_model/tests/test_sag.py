@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 from sklearn.base import clone
-from sklearn.exceptions import ConvergenceWarning
 from sklearn.datasets import load_iris, make_blobs, make_classification
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.linear_model._sag import get_auto_step_size
 from sklearn.multiclass import OneVsRestClassifier
@@ -891,7 +891,6 @@ def test_sag_sample_weight_scale_invariance(solver, Estimator, scale):
     assert_array_equal(scaled.n_iter_, unscaled.n_iter_)
 
 
-
 @pytest.mark.parametrize("solver", ["sag", "saga"])
 @pytest.mark.parametrize("Estimator", [LogisticRegression, Ridge])
 def test_sag_integer_sample_weight_matches_repeated_rows(
@@ -972,9 +971,9 @@ def test_sag_converges_with_heavy_tailed_sample_weight(solver, Estimator):
     assert np.all(n_iter < params["max_iter"])
 
     exact_solver = "cholesky" if Estimator is Ridge else "newton-cholesky"
-    reference = Estimator(
-        solver=exact_solver, alpha=params["alpha"], tol=1e-12
-    ).fit(X, y, sample_weight=sample_weight)
+    reference = Estimator(solver=exact_solver, alpha=params["alpha"], tol=1e-12).fit(
+        X, y, sample_weight=sample_weight
+    )
     assert_allclose(est.coef_, reference.coef_, rtol=5e-2, atol=5e-2)
 
 
@@ -1028,15 +1027,11 @@ def test_saga_l1_sample_weight_matches_collapsed_duplicates():
     nz = sample_weight != 0
     X1, y1, sample_weight = X1[nz], y1[nz], sample_weight[nz]
 
-    params = dict(
-        solver="saga", l1_ratio=1, alpha=1, max_iter=100, random_state=0
-    )
+    params = dict(solver="saga", l1_ratio=1, alpha=1, max_iter=100, random_state=0)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ConvergenceWarning)
         unweighted = LogisticRegression(**params).fit(X, y)
-        weighted = LogisticRegression(**params).fit(
-            X1, y1, sample_weight=sample_weight
-        )
+        weighted = LogisticRegression(**params).fit(X1, y1, sample_weight=sample_weight)
 
     assert not any(issubclass(w.category, ConvergenceWarning) for w in caught)
     assert np.all(np.atleast_1d(unweighted.n_iter_) < params["max_iter"])
