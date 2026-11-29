@@ -31,19 +31,31 @@ def _get_dense_mask(X, value_to_mask):
             # np.isnan does not work on object dtypes.
             try:
                 Xt = _object_dtype_isnan(X)
-            except TypeError:
+            except TypeError as exc:
                 with suppress(ImportError):
                     import pandas
 
                     pandas_na = getattr(pandas, "NA", None)
-                    if pandas_na is not None and any(
-                        value is pandas_na for value in X.flat
-                    ):
-                        raise ValueError(
-                            "Cannot use np.nan as the missing value marker when the "
-                            "input contains pandas.NA. For SimpleImputer, set "
-                            "missing_values=pd.NA instead."
-                        ) from None
+                    if pandas_na is not None:
+                        pandas_na_bool = type(pandas_na).__bool__
+                        # Avoid replaying potentially stateful object comparisons.
+                        tb = exc.__traceback__
+                        while tb is not None:
+                            if (
+                                tb.tb_frame.f_globals.get("__name__")
+                                == pandas_na_bool.__module__
+                                and tb.tb_frame.f_code.co_name.rsplit(".", 1)[-1]
+                                == pandas_na_bool.__name__
+                            ):
+                                if any(value is pandas_na for value in X.flat):
+                                    raise ValueError(
+                                        "Cannot use np.nan as the missing value "
+                                        "marker when the input contains pandas.NA. "
+                                        "Use pandas.NA as the missing value marker "
+                                        "instead."
+                                    ) from None
+                                break
+                            tb = tb.tb_next
                 raise
     else:
         Xt = X == value_to_mask

@@ -142,7 +142,7 @@ def test_imputation_pandas_na_ambiguous_error():
     X = pd.DataFrame([["A"], ["B"], [np.nan]], dtype="string")
     err_msg = (
         "Cannot use np.nan as the missing value marker when the input contains "
-        "pandas.NA. For SimpleImputer, set missing_values=pd.NA instead."
+        "pandas.NA. Use pandas.NA as the missing value marker instead."
     )
 
     with pytest.raises(ValueError, match=re.escape(err_msg)):
