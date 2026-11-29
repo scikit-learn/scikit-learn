@@ -23,7 +23,7 @@ from sklearn.utils._testing import (
     assert_array_equal,
 )
 from sklearn.utils.extmath import row_norms
-from sklearn.utils.fixes import CSR_CONTAINERS
+from sklearn.utils.fixes import CSR_CONTAINERS, _sparse_random_array
 
 iris = load_iris()
 
@@ -990,9 +990,10 @@ def test_saga_l1_sample_weight_matches_collapsed_duplicates():
     rng = np.random.default_rng(0)
     n_samples, n_features = 20_000, 200
     # Same sparse binary design as the issue example, just smaller.
+    # Use the SciPy-version shim so this works on sklearn's minimum SciPy.
     density = 176_517 / (141_948 * 238)
     pos_rate = 10_330 / 141_948
-    X = sp.random_array(
+    X = _sparse_random_array(
         (n_samples, n_features),
         density=density,
         format="csr",
