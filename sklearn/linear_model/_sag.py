@@ -10,9 +10,68 @@ import numpy as np
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model._base import make_dataset
 from sklearn.linear_model._sag_fast import sag32, sag64
-from sklearn.utils import check_array
+from sklearn.utils import check_array, check_random_state
 from sklearn.utils.extmath import row_norms
 from sklearn.utils.validation import _check_sample_weight
+
+
+def _build_alias_tables(sample_weight, dtype):
+    """Build Walker-Vose alias tables for sampling proportional to weights.
+
+    SAG/SAGA draw one sample per inner iteration. A uniform draw ignores
+    ``sample_weight`` when choosing the row and only uses it to scale that
+    row's gradient, which has high variance when the weights are heavy-tailed
+    and is the remaining cause of non-convergence in issue #21305.
+
+    Because the weights are fixed for a solver run, an O(n_samples) alias
+    table lets each iteration draw index ``i`` with probability proportional
+    to ``sample_weight[i]`` in O(1).
+
+    Returns
+    -------
+    alias_index : ndarray of shape (n_samples,), dtype=np.int32
+    prob_threshold : ndarray of shape (n_samples,), dtype=dtype
+        Draw a bucket ``b`` uniformly, then return ``b`` with probability
+        ``prob_threshold[b]`` and ``alias_index[b]`` otherwise.
+    """
+    n_samples = sample_weight.shape[0]
+    total_weight = float(sample_weight.sum())
+    # Mean of scaled_prob is 1, as required by Vose's algorithm.
+    scaled_prob = (sample_weight.astype(np.float64, copy=False) / total_weight) * n_samples
+
+    alias_index = np.arange(n_samples, dtype=np.int32)
+    prob_threshold = np.empty(n_samples, dtype=np.float64)
+
+    small = [i for i in range(n_samples) if scaled_prob[i] < 1.0]
+    large = [i for i in range(n_samples) if scaled_prob[i] >= 1.0]
+
+    while small and large:
+        s = small.pop()
+        l = large.pop()
+        prob_threshold[s] = scaled_prob[s]
+        alias_index[s] = l
+        scaled_prob[l] = scaled_prob[l] + scaled_prob[s] - 1.0
+        if scaled_prob[l] < 1.0:
+            small.append(l)
+        else:
+            large.append(l)
+
+    # Leftover buckets differ from 1 only by floating-point error.
+    for i in large:
+        prob_threshold[i] = 1.0
+    for i in small:
+        prob_threshold[i] = 1.0
+
+    # Zero-weight rows must never be drawn. If a zero-weight bucket is left
+    # unpaired when ``large`` is empty, the leftover handling above would
+    # set its threshold to 1 and the alias draw could return it.
+    zero = sample_weight == 0
+    if np.any(zero):
+        fallback = int(np.argmax(sample_weight))
+        alias_index[zero] = fallback
+        prob_threshold[zero] = 0.0
+
+    return alias_index, prob_threshold.astype(dtype, copy=False)
 
 
 def get_auto_step_size(
@@ -300,9 +359,53 @@ def sag_solver(
     # The loss of sample i, sample_weight[i] * loss_i, has a gradient Lipschitz
     # constant proportional to sample_weight[i] * ||(x_i, 1)||^2, where the 1 accounts
     # for the intercept.
-    max_squared_sum = np.max(
-        sample_weight * (row_norms(X, squared=True) + int(fit_intercept))
+    squared_norm = row_norms(X, squared=True) + int(fit_intercept)
+    max_squared_sum = np.max(sample_weight * squared_norm)
+
+    # When weights are not uniform, draw rows with probability proportional
+    # to their weight (alias method). Uniform weights keep the historical
+    # path, including the random_state stream. See issue #21305.
+    #
+    # Under this sampling, SAGA's usual "direct" variance-reduction term is
+    # not applied: with a single gradient-memory slot per unique row, that
+    # term is unstable when a few weights are very large (it diverges on
+    # the example in gh-21305). The average of stored gradients (SAG) plus
+    # the SAGA proximal operator for L1 remains well-behaved, and the
+    # automatic step size can use a Lipschitz bound that is no longer
+    # inflated by max(weight).
+    # Mildly uneven weights already work with uniform sampling (after #35417).
+    # Importance sampling is reserved for heavy tails, where max(weight)/mean
+    # is large enough that the uniform-draw step size would be crushed.
+    # Using a threshold also keeps existing tight tests and the random_state
+    # stream unchanged for nearly-uniform weights.
+    positive = sample_weight[sample_weight > 0]
+    weight_skew = (
+        float(positive.max() / positive.mean()) if positive.size else 1.0
     )
+    use_weighted_sampling = weight_skew > 8.0
+    if use_weighted_sampling:
+        alias_index, prob_threshold = _build_alias_tables(sample_weight, X.dtype)
+        alias_seed = check_random_state(random_state).randint(
+            1, np.iinfo(np.int32).max, dtype=np.int32
+        )
+        # The stored gradients already include sample_weight, but rows are
+        # drawn with probability proportional to that weight, so the relevant
+        # Lipschitz bounds are max(||x_i||^2) and mean_i sample_weight[i] *
+        # ||x_i||^2, not max(sample_weight * ||x||^2). The latter is what made
+        # the automatic step size too small in #21305. A modest 1.5 factor is
+        # applied for SAG (which uses a step of 1/L) so the iterate-change
+        # stopping rule at typical tolerances still reaches a tight neighborhood
+        # of the optimum; SAGA already uses a smaller 1/(2L+mu n) step.
+        lipschitz = max(
+            float(np.max(squared_norm)),
+            float(np.mean(sample_weight * squared_norm)),
+        )
+        max_squared_sum = lipschitz if is_saga else 1.5 * lipschitz
+    else:
+        alias_index = np.zeros(1, dtype=np.int32)
+        prob_threshold = np.zeros(1, dtype=X.dtype)
+        alias_seed = 1
+
     step_size = get_auto_step_size(
         max_squared_sum,
         alpha_scaled,
@@ -338,6 +441,10 @@ def sag_solver(
         intercept_sum_gradient,
         intercept_decay,
         is_saga,
+        use_weighted_sampling,
+        alias_index,
+        prob_threshold,
+        alias_seed,
         verbose,
     )
 

@@ -3,11 +3,13 @@
 
 import math
 import re
+import warnings
 
 import numpy as np
 import pytest
 
 from sklearn.base import clone
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.datasets import load_iris, make_blobs, make_classification
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.linear_model._sag import get_auto_step_size
@@ -887,3 +889,179 @@ def test_sag_sample_weight_scale_invariance(solver, Estimator, scale):
     assert_allclose(scaled.coef_, reference.coef_, rtol=1e-5)
     assert_allclose(scaled.intercept_, reference.intercept_, rtol=1e-5, atol=1e-7)
     assert_array_equal(scaled.n_iter_, unscaled.n_iter_)
+
+
+
+@pytest.mark.parametrize("solver", ["sag", "saga"])
+@pytest.mark.parametrize("Estimator", [LogisticRegression, Ridge])
+def test_sag_integer_sample_weight_matches_repeated_rows(
+    solver, Estimator, global_random_seed
+):
+    """Integer sample_weight must match the same rows repeated that many times.
+
+    Non-regression test for gh-21305: SAG/SAGA used to draw rows uniformly and
+    only scale the gradient by sample_weight, so a weighted fit was not
+    equivalent to expanding duplicate rows and often failed to converge.
+    """
+    rng = np.random.RandomState(global_random_seed)
+    n_samples, n_features = 40, 5
+    X = rng.randn(n_samples, n_features)
+    true_coef = rng.randn(n_features)
+    if Estimator is LogisticRegression:
+        y = (X @ true_coef + 0.1 * rng.randn(n_samples) > 0).astype(int)
+    else:
+        y = X @ true_coef + 0.1 * rng.randn(n_samples)
+    sample_weight = rng.randint(1, 5, size=n_samples)
+    X_rep = np.repeat(X, sample_weight, axis=0)
+    y_rep = np.repeat(y, sample_weight)
+
+    params = dict(
+        solver=solver,
+        alpha=0.1 * n_samples,
+        tol=1e-8,
+        max_iter=2000,
+        random_state=0,
+    )
+    est_weighted = Estimator(**params).fit(X, y, sample_weight=sample_weight)
+    est_repeated = Estimator(**params).fit(X_rep, y_rep)
+
+    assert np.all(np.atleast_1d(est_weighted.n_iter_) < params["max_iter"])
+    assert np.all(np.atleast_1d(est_repeated.n_iter_) < params["max_iter"])
+    assert_allclose(est_weighted.coef_, est_repeated.coef_, rtol=2e-3, atol=2e-3)
+    assert_allclose(
+        est_weighted.intercept_, est_repeated.intercept_, rtol=2e-3, atol=2e-3
+    )
+
+
+@pytest.mark.parametrize("solver", ["sag", "saga"])
+@pytest.mark.parametrize("Estimator", [LogisticRegression, Ridge])
+def test_sag_converges_with_heavy_tailed_sample_weight(solver, Estimator):
+    """Heavy-tailed weights must still converge and match an exact solver.
+
+    After #35417 the step size shrinks with max(weight) / mean(weight), so a
+    problem with a few very large weights could hit max_iter. Drawing rows
+    proportional to their weight restores a usable step size.
+
+    Non-regression test for gh-21305.
+    """
+    rng = np.random.RandomState(0)
+    n_samples, n_features = 400, 8
+    X = rng.randn(n_samples, n_features)
+    true_coef = rng.randn(n_features)
+    if Estimator is LogisticRegression:
+        y = (X @ true_coef + 0.1 * rng.randn(n_samples) > 0).astype(int)
+    else:
+        y = X @ true_coef + 0.1 * rng.randn(n_samples)
+    sample_weight = np.ones(n_samples)
+    sample_weight[:5] = 2000
+
+    params = dict(
+        solver=solver,
+        alpha=1.0 * n_samples,
+        tol=1e-4,
+        max_iter=200,
+        random_state=0,
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ConvergenceWarning)
+        est = Estimator(**params).fit(X, y, sample_weight=sample_weight)
+
+    assert not any(issubclass(w.category, ConvergenceWarning) for w in caught)
+    # n_iter_ is an array for LogisticRegression and an int for Ridge.
+    n_iter = np.atleast_1d(est.n_iter_)
+    assert np.all(n_iter < params["max_iter"])
+
+    exact_solver = "cholesky" if Estimator is Ridge else "newton-cholesky"
+    reference = Estimator(
+        solver=exact_solver, alpha=params["alpha"], tol=1e-12
+    ).fit(X, y, sample_weight=sample_weight)
+    assert_allclose(est.coef_, reference.coef_, rtol=5e-2, atol=5e-2)
+
+
+def test_saga_l1_sample_weight_matches_collapsed_duplicates():
+    """SAGA + L1 with sample_weight must match the unweighted expanded problem.
+
+    This is a downsized version of the example in gh-21305 (comment by
+    Christian Lorentzen, 27 Nov 2026): collapsing identical sparse rows into
+    integer counts used to prevent the weighted fit from converging within
+    max_iter=100, while the original unweighted problem converged easily.
+    """
+    import scipy.sparse as sp
+
+    rng = np.random.default_rng(0)
+    n_samples, n_features = 20_000, 200
+    # Same sparse binary design as the issue example, just smaller.
+    density = 176_517 / (141_948 * 238)
+    pos_rate = 10_330 / 141_948
+    X = sp.random_array(
+        (n_samples, n_features),
+        density=density,
+        format="csr",
+        rng=rng,
+        data_sampler=lambda size: np.ones(size),
+    )
+    y = (rng.random(n_samples) < pos_rate).astype(np.float64)
+
+    # Collapse identical rows; each unique pattern appears twice (label 0 and 1)
+    # with weights equal to the number of original rows of that pattern and label.
+    X = sp.csr_array(X)
+    X.sum_duplicates()
+    X.eliminate_zeros()
+    keys = np.empty(X.shape[0], dtype=object)
+    for i in range(X.shape[0]):
+        s = slice(X.indptr[i], X.indptr[i + 1])
+        keys[i] = (X.indices[s].tobytes(), X.data[s].tobytes())
+    ids = {}
+    inv = np.fromiter(
+        (ids.setdefault(k, len(ids)) for k in keys), dtype=np.intp, count=len(keys)
+    )
+    first = np.empty(len(ids), dtype=np.intp)
+    first[inv[::-1]] = np.arange(len(inv))[::-1]
+    A = sp.csr_array(
+        (np.ones(X.shape[0], dtype=X.dtype), (np.arange(X.shape[0]), inv)),
+        shape=(X.shape[0], len(ids)),
+    )
+    U = X[first]
+    X1 = sp.vstack([U, U], format="csr")
+    y1 = np.concatenate([np.ones(U.shape[0]), np.zeros(U.shape[0])])
+    sample_weight = np.concatenate([y @ A, (1 - y) @ A])
+    nz = sample_weight != 0
+    X1, y1, sample_weight = X1[nz], y1[nz], sample_weight[nz]
+
+    params = dict(
+        solver="saga", l1_ratio=1, alpha=1, max_iter=100, random_state=0
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ConvergenceWarning)
+        unweighted = LogisticRegression(**params).fit(X, y)
+        weighted = LogisticRegression(**params).fit(
+            X1, y1, sample_weight=sample_weight
+        )
+
+    assert not any(issubclass(w.category, ConvergenceWarning) for w in caught)
+    assert np.all(np.atleast_1d(unweighted.n_iter_) < params["max_iter"])
+    assert np.all(np.atleast_1d(weighted.n_iter_) < params["max_iter"])
+    assert_allclose(unweighted.coef_, weighted.coef_, rtol=2e-2, atol=2e-2)
+
+
+def test_build_alias_tables_matches_weights_and_skips_zeros():
+    """Alias tables must follow the weights and never return a zero-weight row."""
+    from sklearn.linear_model._sag import _build_alias_tables
+
+    rng = np.random.RandomState(0)
+    sample_weight = np.array([0.0, 0.0, 1.0, 3.0, 10.0, 0.0], dtype=np.float64)
+    alias_index, prob_threshold = _build_alias_tables(sample_weight, np.float64)
+    n = sample_weight.shape[0]
+    # Draw with the same rule as _sample_alias_index in _sag_fast.
+    n_draws = 200_000
+    buckets = rng.randint(0, n, size=n_draws)
+    u = rng.rand(n_draws)
+    use_alias = u >= prob_threshold[buckets]
+    idx = buckets.copy()
+    idx[use_alias] = alias_index[buckets[use_alias]]
+    counts = np.bincount(idx, minlength=n)
+    assert counts[sample_weight == 0].sum() == 0
+    expected = sample_weight / sample_weight.sum()
+    freq = counts / n_draws
+    pos = sample_weight > 0
+    assert_allclose(freq[pos], expected[pos], atol=0.01)
