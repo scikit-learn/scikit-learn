@@ -272,9 +272,9 @@ def test_spline_transformer_periodic_linear_regression(bias, intercept):
     assert_allclose(predictions[0:100], predictions[100:200], rtol=1e-3)
 
 
-def test_spline_transformer_periodic_vs_scipy():
+def test_spline_transformer_periodic_vs_scipy(global_dtype):
     """Test that B-Spline with extrapolate="periodic" matches scipy"""
-    X = np.linspace(-2, 3.5, 10)[:, None]
+    X = np.linspace(-2, 3.5, 10, dtype=global_dtype)[:, None]
     degree = 2
 
     # Use periodic extrapolation in SplineTransformer
@@ -287,7 +287,8 @@ def test_spline_transformer_periodic_vs_scipy():
     coef = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 1.0]])
     spl = BSpline(np.arange(-3, 4), coef, degree, "periodic")
     Xspl = spl(X[:, 0])
-    assert_allclose(Xt, Xspl)
+    assert Xt.dtype == global_dtype
+    assert_allclose_dtype(Xt, Xspl)
 
 
 def test_spline_transformer_periodic_splines_periodicity():
