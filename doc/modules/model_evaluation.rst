@@ -939,9 +939,9 @@ Precision, recall and F-measures
 ---------------------------------
 
 Intuitively, `precision
-<https://en.wikipedia.org/wiki/Precision_and_recall#Precision>`_ is the ability
+<https://en.wikipedia.org/wiki/Precision_and_recall#Definition>`_ is the ability
 of the classifier not to label as positive a sample that is negative, and
-`recall <https://en.wikipedia.org/wiki/Precision_and_recall#Recall>`_ is the
+`recall <https://en.wikipedia.org/wiki/Precision_and_recall#Definition>`_ is the
 ability of the classifier to find all the positive samples.
 
 The  `F-measure <https://en.wikipedia.org/wiki/F1_score>`_
@@ -2870,7 +2870,7 @@ Mean Poisson, Gamma, and Tweedie deviances
 ------------------------------------------
 The :func:`mean_tweedie_deviance` function computes the `mean Tweedie
 deviance error
-<https://en.wikipedia.org/wiki/Tweedie_distribution#The_Tweedie_deviance>`_
+<https://en.wikipedia.org/wiki/Tweedie_distribution#Tweedie_deviance>`_
 with a ``power`` parameter (:math:`p`). This is a metric that elicits
 predicted expectation values of regression targets.
 
