@@ -81,13 +81,13 @@ def _average_binary_score(
     check_consistent_length(y_true_encoded, y_score, sample_weight)
     y_true_encoded = check_array(y_true_encoded)
     y_score = check_array(y_score)
-    y_true_encoded, sample_weight = move_to(
-        y_true_encoded, sample_weight, xp=xp, device=device
-    )
     if sample_weight is not None:
         sample_weight = _check_sample_weight(
             sample_weight, y_score, force_float_dtype=False
         )
+    y_true_encoded, sample_weight = move_to(
+        y_true_encoded, sample_weight, xp=xp, device=device
+    )
 
     not_average_axis = 1
     score_weight = sample_weight
