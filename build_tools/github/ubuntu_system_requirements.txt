@@ -2,7 +2,7 @@
 # following script to centralize the configuration for CI builds:
 # build_tools/update_environments_and_lock_files.py
 cython!=3.2.6,!=3.2.7,!=3.2.8,!=3.2.9
-joblib==1.4.0  # min
+joblib
 narwhals==2.0.1  # min
 threadpoolctl==3.5.0  # min
 pytest

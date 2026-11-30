@@ -473,7 +473,6 @@ build_metadata_list = [
             "meson-python",
         ],
         "package_constraints": {
-            "joblib": "min",
             "narwhals": "min",
             "threadpoolctl": "min",
         },
