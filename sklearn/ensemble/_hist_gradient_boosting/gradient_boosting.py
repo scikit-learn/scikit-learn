@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import itertools
+import math
 from abc import ABC, abstractmethod
 from contextlib import contextmanager, nullcontext, suppress
 from functools import partial
@@ -41,7 +42,10 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import FunctionTransformer, LabelEncoder, OrdinalEncoder
 from sklearn.utils import check_random_state, compute_sample_weight, resample
 from sklearn.utils._missing import is_scalar_nan
-from sklearn.utils._openmp_helpers import _openmp_effective_n_threads
+from sklearn.utils._openmp_helpers import (
+    _openmp_effective_n_threads,
+    _openmp_uses_active_wait,
+)
 from sklearn.utils._param_validation import Interval, RealNotInt, StrOptions
 from sklearn.utils.multiclass import check_classification_targets
 from sklearn.utils.validation import (
@@ -53,6 +57,24 @@ from sklearn.utils.validation import (
     check_consistent_length,
     check_is_fitted,
     validate_data,
+)
+
+# Maximum number of threads of a `fit` call, by n_samples * n_features. Each
+# parallel region costs more with more threads, so the work per region only pays
+# for a few threads on small problems. Without active wait, idle threads sleep
+# between regions and waking them up is much more costly.
+_MAX_N_THREADS_ACTIVE_WAIT = (
+    (200_000, 4),
+    (5_000_000, 8),
+    (50_000_000, 16),
+    (75_000_000, 32),
+    (math.inf, 64),
+)
+_MAX_N_THREADS_PASSIVE_WAIT = (
+    (2_000_000, 1),
+    (20_000_000, 4),
+    (75_000_000, 8),
+    (math.inf, 16),
 )
 
 _LOSSES = _LOSSES.copy()
@@ -414,12 +436,15 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         sample_weight : array-like of shape (n_samples,) default=None
             Weights of training data.
 
-            .. versionadded:: 0.23
-
         X_val : array-like of shape (n_val, n_features)
             Additional sample of features for validation used in early stopping.
-            In a `Pipeline`, `X_val` can be transformed the same way as `X` with
-            `Pipeline(..., transform_input=["X_val"])`.
+
+            To pass `X_val` through a :class:`~pipeline.Pipeline`, enable metadata
+            routing. The pipeline then transforms `X_val` like `X` by default (see
+            `transform_input`). Enable auto-requests as well if you want `X_val`,
+            `y_val` and `sample_weight_val` requested without `set_fit_request`. See
+            :ref:`metadata_routing_auto_request_user` and
+            :ref:`sphx_glr_auto_examples_compose_plot_metadata_routing_validation_set.py`.
 
             .. versionadded:: 1.7
 
@@ -523,7 +548,7 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
 
         # `_openmp_effective_n_threads` is used to take cgroups CPU quotes
         # into account when determine the maximum number of threads to use.
-        n_threads = _openmp_effective_n_threads()
+        max_n_threads = _openmp_effective_n_threads()
 
         if isinstance(self.loss, str):
             self._loss = self._get_loss(sample_weight=sample_weight)
@@ -531,7 +556,7 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
             self._loss = self.loss
 
         if self.early_stopping == "auto":
-            self.do_early_stopping_ = n_samples > 10_000
+            self.do_early_stopping_ = n_samples > 10_000 or validation_data_provided
         else:
             self.do_early_stopping_ = self.early_stopping
 
@@ -598,7 +623,7 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
             is_categorical=self._is_categorical_remapped,
             known_categories=known_categories,
             random_state=self._random_seed,
-            n_threads=n_threads,
+            max_n_threads=max_n_threads,
         )
         X_binned_train = self._bin_data(
             X_train, sample_weight_train, is_training_data=True
@@ -610,6 +635,17 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         else:
             X_binned_val = None
 
+        n_samples, n_features = X_binned_train.shape
+
+        n_threads = self._get_heuristic_optimal_n_threads(
+            max_n_threads,
+            n_samples,
+            n_features,
+        )
+        # Only matters with several threads, in which case the heuristic above
+        # already ran the (cached) detection.
+        active_wait = n_threads > 1 and _openmp_uses_active_wait()
+
         # Uses binned data to check for missing values
         has_missing_values = (
             (X_binned_train == self._bin_mapper.missing_values_bin_idx_)
@@ -620,7 +656,6 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         if self.verbose:
             print("Fitting gradient boosted rounds:")
 
-        n_samples = X_binned_train.shape[0]
         scoring_is_predefined_string = self.scoring in _SCORERS
         need_raw_predictions_val = X_binned_val is not None and (
             scoring_is_predefined_string or self.scoring == "loss"
@@ -771,6 +806,12 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
 
             begin_at_stage = self.n_iter_
 
+        # Allocate arrays only once for reuse in every boosting round. They are used in
+        # Splitter, passed to it via TreeGrower.
+        partition_buffer = np.empty(n_samples, dtype=np.uint32)
+        left_indices_buffer = np.empty(n_samples, dtype=np.uint32)
+        right_indices_buffer = np.empty(n_samples, dtype=np.uint32)
+
         # initialize gradients and hessians (empty arrays).
         # shape = (n_samples, n_trees_per_iteration).
         gradient, hessian = self._loss.init_gradient_and_hessian(
@@ -837,6 +878,10 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
                     rng=self._feature_subsample_rng,
                     shrinkage=self.learning_rate,
                     n_threads=n_threads,
+                    active_wait=active_wait,
+                    partition_buffer=partition_buffer,
+                    left_indices_buffer=left_indices_buffer,
+                    right_indices_buffer=right_indices_buffer,
                 )
                 grower.grow()
 
@@ -954,6 +999,73 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         self.validation_score_ = np.asarray(self.validation_score_)
         del self._in_fit  # hard delete so we're sure it can't be used anymore
         return self
+
+    @staticmethod
+    def _get_heuristic_optimal_n_threads(max_n_threads, n_samples, n_features):
+        """Number of threads for all the OpenMP parallel regions of `fit`.
+
+        A `fit` call uses the same thread count in all its parallel regions
+        (gradients and hessians, histograms, split finding, sample partitioning,
+        raw predictions updates): changing it from one region to the next has
+        been observed to be much slower. A single value must therefore suit both
+        feature-wise regions (e.g. building histograms) and sample-wise regions
+        (e.g. partitioning samples after a split).
+
+        Using the maximum number of available threads regardless of the size of
+        the workload can be counter-productive: parallelizing over very few
+        features or samples adds thread-management overhead that outweighs the
+        benefit. This caps ``max_n_threads`` based on the size of the data, then
+        balances it against ``n_features`` (so that threads are not left idle or
+        unevenly loaded) and ``n_samples``.
+
+        Within that fixed thread count, `Splitter.split_indices` and
+        `Splitter.find_node_split` still run serially when the workload of the
+        node at hand is too small, a cheap per-node decision.
+        """
+        n_values = n_samples * n_features
+
+        # For very small problems, multi-threading is always counter-productive.
+        # Checked before calling _openmp_uses_active_wait, which spawns a
+        # subprocess on its first call.
+        if max_n_threads == 1 or n_values <= 20_000:
+            return 1
+
+        active_wait = _openmp_uses_active_wait()
+        max_n_threads_by_size = (
+            _MAX_N_THREADS_ACTIVE_WAIT if active_wait else _MAX_N_THREADS_PASSIVE_WAIT
+        )
+        max_n_threads = min(
+            max_n_threads,
+            next(cap for limit, cap in max_n_threads_by_size if n_values <= limit),
+        )
+
+        # This two-step formula minimizes the number of threads while
+        # preserving the maximum number of features processed by each thread
+        # under a static schedule. That makes feature-wise parallel regions
+        # faster: the maximum workload per thread stays the same but there are
+        # fewer threads to coordinate.
+
+        # 1) First, compute the maximum number of features a thread would
+        # process if we were to use max_n_threads threads.
+        n_features_per_thread = math.ceil(n_features / max_n_threads)
+
+        # 2) Then, derive how many threads are actually needed to cover
+        # n_features with that many features per thread. This can intentionally
+        # be lower than min(n_features, max_n_threads), avoiding threads with
+        # little to no work.
+        n_threads_for_features = math.ceil(n_features / n_features_per_thread)
+
+        if not active_wait:
+            return n_threads_for_features
+
+        # Very empirical: more samples warrant more threads when
+        # sample-wise parallel regions start to dominate which could be the
+        # case on datasets with small number of features but very large
+        # numbers of data points.
+        n_threads_for_samples = min(0.1 * math.pow(n_samples, 1 / 3), max_n_threads)
+        heuristic_n_threads = max(n_threads_for_features, n_threads_for_samples)
+
+        return round(heuristic_n_threads)
 
     def _is_fitted(self):
         return len(getattr(self, "_predictors", [])) > 0
@@ -1355,6 +1467,22 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         check_is_fitted(self)
         return len(self._predictors)
 
+    def get_metadata_routing(self):
+        """Get metadata routing of this object.
+
+        Please check :ref:`User Guide <metadata_routing>` on how the routing mechanism
+        works.
+
+        Returns
+        -------
+        routing : MetadataRequest
+            A :class:`~sklearn.utils.metadata_routing.MetadataRequest` encapsulating
+            routing information.
+        """
+        requests = super().get_metadata_routing()
+        requests.fit.add_auto_request("X_val", "y_val", "sample_weight_val")
+        return requests
+
 
 class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
     """Histogram-based Gradient Boosting Regression Tree.
@@ -1378,8 +1506,6 @@ class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
 
     Read more in the :ref:`User Guide <histogram_based_gradient_boosting>`.
 
-    .. versionadded:: 0.21
-
     Parameters
     ----------
     loss : {'squared_error', 'absolute_error', 'gamma', 'poisson', 'quantile'}, \
@@ -1391,9 +1517,6 @@ class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
         "gamma" and "poisson" losses internally use a log-link, "gamma"
         requires ``y > 0`` and "poisson" requires ``y >= 0``.
         "quantile" uses the pinball loss.
-
-        .. versionchanged:: 0.23
-           Added option 'poisson'.
 
         .. versionchanged:: 1.1
            Added option 'quantile'.
@@ -1455,9 +1578,9 @@ class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
         - str array-like: names of categorical features (assuming the training
           data has feature names).
         - `"from_dtype"`: dataframe columns with dtype "Categorical" and "Enum" are
-          considered to be categorical features. The input must be a dataframe that
-          is supported by narwhals (or supports it): :func:`narwhals.from_native` must
-          work. This is the case, for instance, for pandas and polars DataFrames.
+          considered to be categorical features. The input must be a dataframe
+          supported by narwhals, meaning :func:`narwhals.from_native` must work.
+          This is the case, for instance, for pandas and polars DataFrames.
 
         For each categorical feature, there must be at most `max_bins` unique
         categories. Missing values for categorical features should be
@@ -1466,8 +1589,6 @@ class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
 
         Read more in the :ref:`User Guide <categorical_support_gbdt>` and
         :ref:`sphx_glr_auto_examples_ensemble_plot_gradient_boosting_categorical.py`.
-
-        .. versionadded:: 0.24
 
         .. versionchanged:: 1.2
            Added support for feature names.
@@ -1491,8 +1612,6 @@ class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
         :ref:`monotonic_cst_features_names` for a usage example.
 
         Read more in the :ref:`User Guide <monotonic_cst_gbdt>`.
-
-        .. versionadded:: 0.23
 
         .. versionchanged:: 1.2
            Accept dict of constraints with feature names as keys.
@@ -1528,8 +1647,6 @@ class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
         If 'auto', early stopping is enabled if the sample size is larger than
         10000 or if `X_val` and `y_val` are passed to `fit`. If True, early stopping
         is enabled, otherwise early stopping is disabled.
-
-        .. versionadded:: 0.23
 
     scoring : str or callable or None, default='loss'
         Scoring method to use for early stopping. Only used if `early_stopping`
@@ -1596,7 +1713,6 @@ class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
     n_features_in_ : int
         Number of features seen during :term:`fit`.
 
-        .. versionadded:: 0.24
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -1718,8 +1834,6 @@ class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
         This method allows monitoring (i.e. determine error on testing set)
         after each stage.
 
-        .. versionadded:: 0.24
-
         Parameters
         ----------
         X : array-like of shape (n_samples, n_features)
@@ -1780,8 +1894,6 @@ class HistGradientBoostingClassifier(ClassifierMixin, BaseHistGradientBoosting):
     `LightGBM <https://github.com/lightgbm-org/LightGBM>`_.
 
     Read more in the :ref:`User Guide <histogram_based_gradient_boosting>`.
-
-    .. versionadded:: 0.21
 
     Parameters
     ----------
@@ -1850,9 +1962,9 @@ class HistGradientBoostingClassifier(ClassifierMixin, BaseHistGradientBoosting):
         - str array-like: names of categorical features (assuming the training
           data has feature names).
         - `"from_dtype"`: dataframe columns with dtype "Categorical" and "Enum" are
-          considered to be categorical features. The input must be a dataframe that
-          is supported by narwhals (or supports it): :func:`narwhals.from_native` must
-          work. This is the case, for instance, for pandas and polars DataFrames.
+          considered to be categorical features. The input must be a dataframe
+          supported by narwhals, meaning :func:`narwhals.from_native` must work.
+          This is the case, for instance, for pandas and polars DataFrames.
 
         For each categorical feature, there must be at most `max_bins` unique
         categories. Missing values for categorical features should be
@@ -1860,8 +1972,6 @@ class HistGradientBoostingClassifier(ClassifierMixin, BaseHistGradientBoosting):
         also treated as missing values.
 
         Read more in the :ref:`User Guide <categorical_support_gbdt>`.
-
-        .. versionadded:: 0.24
 
         .. versionchanged:: 1.2
            Added support for feature names.
@@ -1887,8 +1997,6 @@ class HistGradientBoostingClassifier(ClassifierMixin, BaseHistGradientBoosting):
         The constraints are only valid for binary classifications and hold
         over the probability of the positive class.
         Read more in the :ref:`User Guide <monotonic_cst_gbdt>`.
-
-        .. versionadded:: 0.23
 
         .. versionchanged:: 1.2
            Accept dict of constraints with feature names as keys.
@@ -1924,8 +2032,6 @@ class HistGradientBoostingClassifier(ClassifierMixin, BaseHistGradientBoosting):
         If 'auto', early stopping is enabled if the sample size is larger than
         10000 or if `X_val` and `y_val` are passed to `fit`. If True, early stopping
         is enabled, otherwise early stopping is disabled.
-
-        .. versionadded:: 0.23
 
     scoring : str or callable or None, default='loss'
         Scoring method to use for early stopping. Only used if `early_stopping`
@@ -2004,7 +2110,6 @@ class HistGradientBoostingClassifier(ClassifierMixin, BaseHistGradientBoosting):
     n_features_in_ : int
         Number of features seen during :term:`fit`.
 
-        .. versionadded:: 0.24
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -2130,8 +2235,6 @@ class HistGradientBoostingClassifier(ClassifierMixin, BaseHistGradientBoosting):
 
         This method allows monitoring (i.e. determine error on testing set)
         after each stage.
-
-        .. versionadded:: 0.24
 
         Parameters
         ----------

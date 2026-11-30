@@ -126,8 +126,6 @@ class PolynomialFeatures(TransformerMixin, BaseEstimator):
         Order of output array in the dense case. `'F'` order is faster to
         compute, but may slow down subsequent estimators.
 
-        .. versionadded:: 0.21
-
     Attributes
     ----------
     powers_ : ndarray of shape (`n_output_features_`, `n_features_in_`)
@@ -135,8 +133,6 @@ class PolynomialFeatures(TransformerMixin, BaseEstimator):
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -971,6 +967,11 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
         )
         self._unique_knot_mask = n_unique_knots == 1
 
+        # scipy's BSpline replaces a non-contiguous `t` with a contiguous copy
+        # on first evaluation, which would make `transform` mutate `bsplines_`.
+        # https://github.com/scipy/scipy/issues/26600
+        knots = np.asfortranarray(knots)
+
         bsplines = [
             BSpline.construct_fast(
                 knots[:, i], coef, self.degree, extrapolate=extrapolate
@@ -1006,7 +1007,6 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
             ensure_2d=True,
             ensure_all_finite=(self.handle_missing != "zeros"),
         )
-
         n_samples, n_features = X.shape
         n_splines = self.bsplines_[0].c.shape[1]
         degree = self.degree
