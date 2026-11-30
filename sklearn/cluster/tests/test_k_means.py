@@ -1014,16 +1014,22 @@ def test_result_equal_in_diff_n_threads(Estimator, global_random_seed):
     assert_array_equal(result_1, result_2)
 
 
-@pytest.mark.skipif(
-    not any(i for i in threadpool_info() if i["user_api"] == "blas"),
-    reason="No BLAS library detected by threadpoolctl.",
-)
 def test_kmeans_blas_limited_in_openmp_loop(monkeypatch):
     """Check that BLAS is limited to 1 thread in the OpenMP loop of Lloyd.
 
     Non-regression test: `limits="sequential_blas_under_openmp"` left BLAS unlimited
     with threadpoolctl < 3.8 as soon as OpenBLAS was loaded.
     """
+    blas_infos = [i for i in threadpool_info() if i["user_api"] == "blas"]
+    if not blas_infos:
+        pytest.skip("No BLAS library detected by threadpoolctl.")
+    if any(
+        i["internal_api"] == "openblas" and i.get("threading_layer") == "openmp"
+        for i in blas_infos
+    ):
+        # It is already sequential when called from an OpenMP parallel region.
+        pytest.skip("BLAS is left unlimited on purpose with OpenBLAS-OpenMP.")
+
     blas_n_threads = []
     lloyd_iter_chunked_dense = _kmeans.lloyd_iter_chunked_dense
 
