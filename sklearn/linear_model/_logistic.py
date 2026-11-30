@@ -59,7 +59,7 @@ from sklearn.utils._array_api import (
 from sklearn.utils._indexing import _array_indexing
 from sklearn.utils._param_validation import Hidden, Interval, StrOptions
 from sklearn.utils.deprecation import deprecated
-from sklearn.utils.extmath import row_norms, softmax
+from sklearn.utils.extmath import softmax
 from sklearn.utils.fixes import (
     _get_additional_lbfgs_options_dict,
     _is_gil_enabled,
@@ -169,6 +169,11 @@ class _LbfgsCallbackBridge:
     subcontext created by ``__call__`` corresponds to an iteration that never ran.
     ``close`` ends it as an empty task so every ``on_fit_task_begin`` call has a
     matching ``on_fit_task_end`` call.
+
+    If a callback requests to stop the fit, ``__call__`` raises ``StopIteration``
+    which makes ``scipy.optimize.minimize`` return early, and ``stopped_by_callback``
+    is set to True. In that case ``__call__`` has already ended the last subcontext
+    and ``close`` does nothing.
     """
 
     def __init__(
@@ -192,6 +197,7 @@ class _LbfgsCallbackBridge:
         self._X = X
         self._y = y
         self._metadata = metadata
+        self.stopped_by_callback = False
         self._coef_kwargs = dict(
             n_classes=n_classes,
             is_binary=is_binary,
@@ -219,17 +225,17 @@ class _LbfgsCallbackBridge:
     def __call__(self, xk):
         coef, intercept = _compute_coef_intercept(xk, **self._coef_kwargs)
         # End hook for the iteration that scipy just finished.
-        self._iter_ctx.call_on_fit_task_end(
+        if self._iter_ctx.call_on_fit_task_end(
             estimator=self._estimator,
             X=self._X,
             y=self._y,
             metadata=self._metadata,
             reconstruction_attributes={"coef_": coef, "intercept_": intercept},
-        )
-        # TODO(1.10): use the return value of ``call_on_fit_task_end`` (a bool
-        # requesting early stopping) to ``raise StopIteration()``. scipy's
-        # ``callback`` honours ``StopIteration`` only from scipy > 1.10, which
-        # is the min supported scipy in scikit-learn 1.10.
+        ):
+            self.stopped_by_callback = True
+            # The subcontext has been ended, there is nothing left for close.
+            self._iter_ctx = None
+            raise StopIteration()
 
         # Begin hook for the next iteration's subcontext.
         self._iter_ctx = self._start_iter(xk)
@@ -241,7 +247,12 @@ class _LbfgsCallbackBridge:
         that ``scipy.optimize.minimize`` did not actually run. It corresponds to
         an empty task so we don't forward anything to the ``on_fit_task_end``
         hooks.
+
+        If the fit was stopped by a callback, the last subcontext was already
+        ended by ``__call__`` and there is nothing to do.
         """
+        if self._iter_ctx is None:
+            return
         self._iter_ctx.call_on_fit_task_end(estimator=self._estimator)
 
 
@@ -287,7 +298,6 @@ def _logistic_regression_path(
     intercept_scaling=1.0,
     random_state=None,
     check_input=True,
-    max_squared_sum=None,
     sample_weight=None,
     n_threads=1,
     callback_ctx=None,
@@ -385,11 +395,6 @@ def _logistic_regression_path(
 
     check_input : bool, default=True
         If False, the input arrays X and y (and sample_weight) will not be checked.
-
-    max_squared_sum : float, default=None
-        Maximum squared sum of X over samples. Used only in SAG solver.
-        If None, it will be computed, going through all the samples.
-        The value should be precomputed to speed up cross validation.
 
     sample_weight : array-like of shape (n_samples,), default=None
         Array of weights that are assigned to individual samples.
@@ -670,12 +675,18 @@ def _logistic_regression_path(
                 },
                 callback=lbfgs_bridge,
             )
-            n_iter_i = _check_optimize_result(
-                solver,
-                opt_res,
-                max_iter,
-                extra_warning_msg=_LOGISTIC_SOLVER_CONVERGENCE_MSG,
-            )
+            if lbfgs_bridge is not None and lbfgs_bridge.stopped_by_callback:
+                # Stopping the fit is requested by the user through a callback, e.g.
+                # to implement early stopping, so it is not a convergence failure and
+                # we don't raise a ConvergenceWarning.
+                n_iter_i = opt_res.nit
+            else:
+                n_iter_i = _check_optimize_result(
+                    solver,
+                    opt_res,
+                    max_iter,
+                    extra_warning_msg=_LOGISTIC_SOLVER_CONVERGENCE_MSG,
+                )
             w0, loss = opt_res.x, opt_res.fun
             if lbfgs_bridge is not None:
                 lbfgs_bridge.close()
@@ -781,7 +792,6 @@ def _logistic_regression_path(
                 verbose,
                 random_state,
                 False,
-                max_squared_sum,
                 warm_start_sag,
                 is_saga=(solver == "saga"),
             )
@@ -847,7 +857,6 @@ def _log_reg_scoring_path(
     dual,
     intercept_scaling,
     random_state,
-    max_squared_sum,
     sample_weight,
     score_params,
 ):
@@ -940,11 +949,6 @@ def _log_reg_scoring_path(
         Used when ``solver`` == 'sag', 'saga' or 'liblinear' to shuffle the
         data. See :term:`Glossary <random_state>` for details.
 
-    max_squared_sum : float
-        Maximum squared sum of X over samples. Used only in SAG solver.
-        If None, it will be computed, going through all the samples.
-        The value should be precomputed to speed up cross validation.
-
     sample_weight : array-like of shape (n_samples,)
         Array of weights that are assigned to individual samples.
         If not provided, then each sample is given unit weight.
@@ -1018,7 +1022,6 @@ def _log_reg_scoring_path(
         intercept_scaling=intercept_scaling,
         random_state=random_state,
         check_input=False,
-        max_squared_sum=max_squared_sum,
         sample_weight=sw_train,
         callback_ctx=None,
         estimator=None,
@@ -1586,7 +1589,6 @@ class LogisticRegression(
         )
         xp, _, device = get_namespace_and_device(X)
         sample_weight = move_to(sample_weight, xp=xp, device=device)
-        xp_y, _ = get_namespace(y)
 
         X, y = validate_data(
             self,
@@ -1676,11 +1678,6 @@ class LogisticRegression(
                     "solver or rescale the input X."
                 )
 
-        if self.solver_ in ["sag", "saga"]:
-            max_squared_sum = row_norms(X, squared=True).max()
-        else:
-            max_squared_sum = None
-
         if self.warm_start:
             warm_start_coef = getattr(self, "coef_", None)
         else:
@@ -1714,7 +1711,6 @@ class LogisticRegression(
             random_state=self.random_state,
             coef=warm_start_coef,
             intercept_scaling=intercept_scaling,
-            max_squared_sum=max_squared_sum,
             sample_weight=sample_weight,
             n_threads=n_threads,
             callback_ctx=callback_ctx,
@@ -2484,11 +2480,6 @@ class LogisticRegressionCV(LogisticRegression, LinearClassifierMixin, BaseEstima
                 )
             X = sparse.csr_array(X)
 
-        if self.solver_ in ["sag", "saga"]:
-            max_squared_sum = row_norms(X, squared=True).max()
-        else:
-            max_squared_sum = None
-
         if _routing_enabled():
             routed_params = process_routing(
                 self,
@@ -2537,7 +2528,6 @@ class LogisticRegressionCV(LogisticRegression, LinearClassifierMixin, BaseEstima
                 scoring=scoring,
                 intercept_scaling=intercept_scaling,
                 random_state=self.random_state,
-                max_squared_sum=max_squared_sum,
                 sample_weight=sample_weight,
                 score_params=routed_params.scorer.score,
             )
@@ -2653,7 +2643,6 @@ class LogisticRegressionCV(LogisticRegression, LinearClassifierMixin, BaseEstima
                 verbose=max(0, self.verbose - 1),
                 random_state=self.random_state,
                 check_input=False,
-                max_squared_sum=max_squared_sum,
                 sample_weight=sample_weight,
             )
             w = w[0, ...]
