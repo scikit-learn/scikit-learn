@@ -200,7 +200,7 @@ else:
 
         def _get_params_for_sequential_blas_under_openmp(self):
             # select() matches any of its kwargs: chain two calls to require both.
-            if (
+            if (  # pragma: no cover
                 self.select(internal_api="openblas")
                 .select(threading_layer="openmp")
                 .lib_controllers

@@ -1021,7 +1021,7 @@ def test_kmeans_blas_limited_in_openmp_loop(monkeypatch):
     with threadpoolctl < 3.8 as soon as OpenBLAS was loaded.
     """
     blas_infos = [i for i in threadpool_info() if i["user_api"] == "blas"]
-    if not blas_infos:
+    if not blas_infos:  # pragma: no cover
         pytest.skip("No BLAS library detected by threadpoolctl.")
     if any(
         i["internal_api"] == "openblas" and i.get("threading_layer") == "openmp"
