@@ -12,7 +12,7 @@ using multiple CPU cores.
 Depending on the type of estimator and sometimes the values of the
 constructor parameters, this is either done:
 
-- with higher-level parallelism via `joblib <https://joblib.readthedocs.io/en/latest/user_guide>`_.
+- with higher-level parallelism via `joblib <https://joblib.readthedocs.io/en/latest/>`_.
 - with lower-level parallelism via OpenMP, used in C or Cython code.
 - with lower-level parallelism via BLAS, used by NumPy and SciPy for generic operations
   on arrays.
