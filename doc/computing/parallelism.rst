@@ -74,7 +74,7 @@ what scikit-learn recommends) by using a context manager::
         # Your scikit-learn code here
 
 Please refer to the `joblib's docs
-<https://joblib.readthedocs.io/en/latest/parallel.html#thread-based-parallelism-vs-process-based-parallelism>`_
+<https://joblib.readthedocs.io/en/latest/user_guide/parallel.html#thread-based-parallelism-vs-process-based-parallelism>`_
 for more details.
 
 In practice, whether parallelism is helpful at improving runtime depends on
@@ -194,7 +194,7 @@ Note that:
 
 You will find additional details about joblib mitigation of oversubscription
 in `joblib documentation
-<https://joblib.readthedocs.io/en/latest/parallel.html#avoiding-over-subscription-of-cpu-resources>`_.
+<https://joblib.readthedocs.io/en/latest/user_guide/parallel.html#avoiding-over-subscription-of-cpu-resources>`_.
 
 You will find additional details about parallelism in numerical python libraries
 in `this document from Thomas J. Fan <https://thomasjpfan.github.io/parallelism-python-libraries-design/>`_.
