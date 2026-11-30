@@ -62,7 +62,7 @@ In particular, one can run a `single test based on its node ID
   $ pytest -v sklearn/linear_model/tests/test_logistic.py::test_sparsify
 
 or use the `-k pytest parameter
-<https://docs.pytest.org/en/latest/example/markers.html#using-k-expr-to-select-tests-based-on-their-name>`_
+<https://docs.pytest.org/en/latest/example/markers.html#using-k-expr-to-select-tests-by-keyword>`_
 to select tests based on their name. For instance,:
 
 .. code-block:: console

@@ -946,7 +946,7 @@ additions in the following areas:
 
     * **Section:** to link to an arbitrary section in the documentation, use
       reference labels (see `Sphinx docs
-      <https://www.sphinx-doc.org/en/master/usage/restructuredtext/roles.html#ref-role>`_).
+      <https://www.sphinx-doc.org/en/master/usage/referencing.html#ref-role>`_).
       For example:
 
       .. code-block:: rst

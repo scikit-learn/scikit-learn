@@ -138,7 +138,7 @@ and ``details`` attributes::
 The ``DESCR`` contains a free-text description of the data, while ``details``
 contains a dictionary of meta-data stored by openml, like the dataset id.
 For more details, see the `OpenML documentation
-<https://docs.openml.org/#data>`_ The ``data_id`` of the mice protein dataset
+<https://docs.openml.org/concepts/data/#data>`_ The ``data_id`` of the mice protein dataset
 is 40966, and you can use this (or the name) to get more information on the
 dataset on the openml website::
 
