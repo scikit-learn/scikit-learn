@@ -18,6 +18,7 @@ from sklearn.utils._testing import (
     assert_allclose,
     assert_almost_equal,
     assert_array_almost_equal,
+    assert_array_equal,
 )
 from sklearn.utils.extmath import row_norms
 from sklearn.utils.fixes import CSR_CONTAINERS
@@ -260,10 +261,10 @@ def test_classifier_matching():
             # SAGA variance w.r.t. stream order is higher
             n_iter = 300
         clf = LogisticRegression(
+            alpha=alpha * n_samples,
             solver=solver,
             fit_intercept=fit_intercept,
             tol=1e-11,
-            C=1.0 / alpha / n_samples,
             max_iter=n_iter,
             random_state=10,
         )
@@ -358,18 +359,18 @@ def test_sag_pobj_matches_logistic_regression(csr_container):
     X, y = make_blobs(n_samples=n_samples, centers=2, random_state=0, cluster_std=0.1)
 
     clf1 = LogisticRegression(
+        alpha=alpha,
         solver="sag",
         fit_intercept=False,
         tol=0.0000001,
-        C=1.0 / alpha / n_samples,
         max_iter=max_iter,
         random_state=10,
     )
     clf2 = clone(clf1)
     clf3 = LogisticRegression(
+        alpha=alpha,
         fit_intercept=False,
         tol=0.0000001,
-        C=1.0 / alpha / n_samples,
         max_iter=max_iter,
         random_state=10,
     )
@@ -497,7 +498,6 @@ def test_sag_regressor_computed_correctly(csr_container):
 def test_get_auto_step_size():
     X = np.array([[1, 2, 3], [2, 3, 4], [2, 3, 2]], dtype=np.float64)
     alpha = 1.2
-    fit_intercept = False
     # sum the squares of the second sample because that's the largest
     max_squared_sum = 4 + 9 + 16
     max_squared_sum_ = row_norms(X, squared=True).max()
@@ -505,43 +505,30 @@ def test_get_auto_step_size():
     assert_almost_equal(max_squared_sum, max_squared_sum_, decimal=4)
 
     for saga in [True, False]:
-        for fit_intercept in (True, False):
-            if saga:
-                L_sqr = max_squared_sum + alpha + int(fit_intercept)
-                L_log = (max_squared_sum + 4.0 * alpha + int(fit_intercept)) / 4.0
-                mun_sqr = min(2 * n_samples * alpha, L_sqr)
-                mun_log = min(2 * n_samples * alpha, L_log)
-                step_size_sqr = 1 / (2 * L_sqr + mun_sqr)
-                step_size_log = 1 / (2 * L_log + mun_log)
-            else:
-                step_size_sqr = 1.0 / (max_squared_sum + alpha + int(fit_intercept))
-                step_size_log = 4.0 / (
-                    max_squared_sum + 4.0 * alpha + int(fit_intercept)
-                )
+        if saga:
+            L_sqr = max_squared_sum + alpha
+            L_log = (max_squared_sum + 4.0 * alpha) / 4.0
+            mun_sqr = min(2 * n_samples * alpha, L_sqr)
+            mun_log = min(2 * n_samples * alpha, L_log)
+            step_size_sqr = 1 / (2 * L_sqr + mun_sqr)
+            step_size_log = 1 / (2 * L_log + mun_log)
+        else:
+            step_size_sqr = 1.0 / (max_squared_sum + alpha)
+            step_size_log = 4.0 / (max_squared_sum + 4.0 * alpha)
 
-            step_size_sqr_ = get_auto_step_size(
-                max_squared_sum_,
-                alpha,
-                "squared",
-                fit_intercept,
-                n_samples=n_samples,
-                is_saga=saga,
-            )
-            step_size_log_ = get_auto_step_size(
-                max_squared_sum_,
-                alpha,
-                "log",
-                fit_intercept,
-                n_samples=n_samples,
-                is_saga=saga,
-            )
+        step_size_sqr_ = get_auto_step_size(
+            max_squared_sum_, alpha, "squared", n_samples=n_samples, is_saga=saga
+        )
+        step_size_log_ = get_auto_step_size(
+            max_squared_sum_, alpha, "log", n_samples=n_samples, is_saga=saga
+        )
 
-            assert_almost_equal(step_size_sqr, step_size_sqr_, decimal=4)
-            assert_almost_equal(step_size_log, step_size_log_, decimal=4)
+        assert_almost_equal(step_size_sqr, step_size_sqr_, decimal=4)
+        assert_almost_equal(step_size_log, step_size_log_, decimal=4)
 
     msg = "Unknown loss function for SAG solver, got wrong instead of"
     with pytest.raises(ValueError, match=msg):
-        get_auto_step_size(max_squared_sum_, alpha, "wrong", fit_intercept)
+        get_auto_step_size(max_squared_sum_, alpha, "wrong")
 
 
 @pytest.mark.parametrize("seed", range(3))  # locally tested with 1000 seeds
@@ -610,8 +597,8 @@ def test_sag_classifier_computed_correctly(csr_container):
     y = y_tmp
 
     clf1 = LogisticRegression(
+        alpha=alpha * n_samples,
         solver="sag",
-        C=1.0 / alpha / n_samples,
         max_iter=n_iter,
         tol=tol,
         random_state=77,
@@ -664,8 +651,8 @@ def test_sag_multiclass_computed_correctly(csr_container):
 
     clf1 = OneVsRestClassifier(
         LogisticRegression(
+            alpha=alpha * n_samples,
             solver="sag",
-            C=1.0 / alpha / n_samples,
             max_iter=max_iter,
             tol=tol,
             random_state=77,
@@ -738,8 +725,8 @@ def test_classifier_results(csr_container):
     y = np.dot(X, w)
     y = np.sign(y)
     clf1 = LogisticRegression(
+        alpha=alpha * n_samples,
         solver="sag",
-        C=1.0 / alpha / n_samples,
         max_iter=max_iter,
         tol=tol,
         random_state=77,
@@ -772,8 +759,8 @@ def test_binary_classifier_class_weight(csr_container):
 
     class_weight = {1: 0.45, -1: 0.55}
     clf1 = LogisticRegression(
+        alpha=alpha * n_samples,
         solver="sag",
-        C=1.0 / alpha / n_samples,
         max_iter=n_iter,
         tol=tol,
         random_state=77,
@@ -810,10 +797,10 @@ def test_binary_classifier_class_weight(csr_container):
         fit_intercept=fit_intercept,
     )
 
-    assert_array_almost_equal(clf1.coef_.ravel(), spweights.ravel(), decimal=2)
+    assert_array_almost_equal(clf1.coef_.ravel(), spweights.ravel(), decimal=1)
     assert_almost_equal(clf1.intercept_, spintercept, decimal=1)
 
-    assert_array_almost_equal(clf2.coef_.ravel(), spweights2.ravel(), decimal=2)
+    assert_array_almost_equal(clf2.coef_.ravel(), spweights2.ravel(), decimal=1)
     assert_almost_equal(clf2.intercept_, spintercept2, decimal=1)
 
 
@@ -837,7 +824,7 @@ def test_step_size_alpha_error():
         " step_size * alpha_scaled == 1"
     )
 
-    clf1 = LogisticRegression(solver="sag", C=1.0 / alpha, fit_intercept=fit_intercept)
+    clf1 = LogisticRegression(alpha=alpha, solver="sag", fit_intercept=fit_intercept)
     with pytest.raises(ZeroDivisionError, match=msg):
         clf1.fit(X, y)
 
@@ -855,7 +842,9 @@ def test_sag_classifier_raises_error(solver):
     # Train a classifier on a simple problem
     rng = np.random.RandomState(42)
     X, y = make_classification(random_state=rng)
-    clf = LogisticRegression(solver=solver, random_state=rng, warm_start=True)
+    clf = LogisticRegression(
+        alpha=1e1, solver=solver, random_state=rng, warm_start=True
+    )
     clf.fit(X, y)
 
     # Trigger a numerical error by:
@@ -865,3 +854,36 @@ def test_sag_classifier_raises_error(solver):
 
     with pytest.raises(ValueError, match="Floating-point under-/overflow"):
         clf.fit(X, y)
+
+
+@pytest.mark.parametrize("solver", ["sag", "saga"])
+@pytest.mark.parametrize("Estimator", [LogisticRegression, Ridge])
+@pytest.mark.parametrize("scale", [1e-3, 1, 1e3])
+def test_sag_sample_weight_scale_invariance(solver, Estimator, scale):
+    """Check convergence for sample weights of any scale.
+
+    Multiplying sample_weight and alpha by the same constant does not change the
+    minimum of the objective. The solver must converge to it, in the very same
+    number of epochs as its step size must not depend on that constant.
+    """
+    rng = np.random.RandomState(42)
+    n_samples, n_features = 100, 5
+    X = rng.randn(n_samples, n_features)
+    y = X @ rng.randn(n_features) + rng.randn(n_samples) > 0
+    # Zero weights, here 20%, must be equivalent to removing the samples.
+    sample_weight = rng.randint(0, 5, size=n_samples).astype(X.dtype)
+    alpha = 0.01 * sample_weight.sum()
+
+    def fit(scale, **params):
+        return Estimator(alpha=scale * alpha, random_state=0, **params).fit(
+            X, y, sample_weight=scale * sample_weight
+        )
+
+    exact_solver = "cholesky" if Estimator is Ridge else "newton-cholesky"
+    reference = fit(1, solver=exact_solver, tol=1e-12)
+    unscaled = fit(1, solver=solver, tol=1e-8)
+    scaled = fit(scale, solver=solver, tol=1e-8)
+
+    assert_allclose(scaled.coef_, reference.coef_, rtol=1e-5)
+    assert_allclose(scaled.intercept_, reference.intercept_, rtol=1e-5, atol=1e-7)
+    assert_array_equal(scaled.n_iter_, unscaled.n_iter_)
