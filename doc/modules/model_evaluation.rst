@@ -939,9 +939,9 @@ Precision, recall and F-measures
 ---------------------------------
 
 Intuitively, `precision
-<https://en.wikipedia.org/wiki/Precision_and_recall#Precision>`_ is the ability
+<https://en.wikipedia.org/wiki/Precision_and_recall#Definition>`_ is the ability
 of the classifier not to label as positive a sample that is negative, and
-`recall <https://en.wikipedia.org/wiki/Precision_and_recall#Recall>`_ is the
+`recall <https://en.wikipedia.org/wiki/Precision_and_recall#Definition>`_ is the
 ability of the classifier to find all the positive samples.
 
 The  `F-measure <https://en.wikipedia.org/wiki/F1_score>`_
