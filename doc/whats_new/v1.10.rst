@@ -8,8 +8,10 @@
 Version 1.10
 ============
 
-For a short description of the main highlights of the release, please refer to
-:ref:`sphx_glr_auto_examples_release_highlights_plot_release_highlights_1_10_0.py`.
+..
+  -- UNCOMMENT WHEN 1.10.0 IS RELEASED --
+  For a short description of the main highlights of the release, please refer to
+  :ref:`sphx_glr_auto_examples_release_highlights_plot_release_highlights_1_10_0.py`.
 
 
 .. include:: changelog_legend.inc
@@ -21,7 +23,7 @@ For a short description of the main highlights of the release, please refer to
 Version 1.10.0
 ==============
 
-**November 2026**
+**December 2026**
 
 Changed models
 --------------
@@ -370,6 +372,14 @@ Callbacks
   half as much peak memory on dense data: the tolerance is computed without an
   extra pass over `X`. :class:`cluster.BisectingKMeans` also skips this pass.
   By :user:`Arthur Lacote <cakedev0>`. :pr:`35311`
+
+:mod:`sklearn.covariance`
+-------------------------
+
+- |Fix| :class:`covariance.MinCovDet` no longer raises a spurious `RuntimeWarning`
+  "Determinant has increased" when the support does not change during the
+  C-step, for instance if `n_samples == n_features`.
+  By :user:`Christian Lorentzen <lorentzenchr>`. :pr:`35531`
 
 :mod:`sklearn.datasets`
 -----------------------
