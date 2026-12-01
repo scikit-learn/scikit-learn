@@ -183,8 +183,8 @@ def lars_path(
 
     References
     ----------
-    .. [1] "Least Angle Regression", Efron et al.
-           http://statweb.stanford.edu/~tibs/ftp/lars.pdf
+    .. [1] :doi:`"Least Angle Regression", Efron et al.
+           <10.1214/009053604000000067>`
 
     .. [2] `Wikipedia entry on the Least-angle regression
            <https://en.wikipedia.org/wiki/Least-angle_regression>`_
@@ -364,8 +364,8 @@ def lars_path_gram(
 
     References
     ----------
-    .. [1] "Least Angle Regression", Efron et al.
-           http://statweb.stanford.edu/~tibs/ftp/lars.pdf
+    .. [1] :doi:`"Least Angle Regression", Efron et al.
+           <10.1214/009053604000000067>`
 
     .. [2] `Wikipedia entry on the Least-angle regression
            <https://en.wikipedia.org/wiki/Least-angle_regression>`_
@@ -533,8 +533,8 @@ def _lars_path_solver(
 
     References
     ----------
-    .. [1] "Least Angle Regression", Efron et al.
-           http://statweb.stanford.edu/~tibs/ftp/lars.pdf
+    .. [1] :doi:`"Least Angle Regression", Efron et al.
+           <10.1214/009053604000000067>`
 
     .. [2] `Wikipedia entry on the Least-angle regression
            <https://en.wikipedia.org/wiki/Least-angle_regression>`_
