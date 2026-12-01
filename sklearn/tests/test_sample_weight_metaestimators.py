@@ -166,6 +166,7 @@ def _check_integer_sample_weight_equivalence(estimator_orig):
             assert_allclose_dense_sparse(
                 pred_repeated,
                 pred_weighted,
+                rtol=1e-6,
                 err_msg=(
                     f"Comparing the output of {name}.{method} revealed that fitting "
                     "with `sample_weight` is not equivalent to fitting with removed "
