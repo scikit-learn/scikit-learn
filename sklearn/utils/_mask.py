@@ -51,8 +51,9 @@ def _get_dense_mask(X, value_to_mask):
                                     raise ValueError(
                                         "Cannot use np.nan as the missing value "
                                         "marker when the input contains pandas.NA. "
-                                        "Use pandas.NA as the missing value marker "
-                                        "instead."
+                                        "Convert the input to a pandas nullable "
+                                        "dtype or use pandas.NA as the missing "
+                                        "value marker if the estimator supports it."
                                     ) from None
                                 break
                             tb = tb.tb_next

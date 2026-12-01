@@ -142,11 +142,24 @@ def test_imputation_pandas_na_ambiguous_error():
     X = pd.DataFrame([["A"], ["B"], [np.nan]], dtype="string")
     err_msg = (
         "Cannot use np.nan as the missing value marker when the input contains "
-        "pandas.NA. Use pandas.NA as the missing value marker instead."
+        "pandas.NA. Convert the input to a pandas nullable dtype or use pandas.NA "
+        "as the missing value marker if the estimator supports it."
     )
 
     with pytest.raises(ValueError, match=re.escape(err_msg)):
         SimpleImputer(strategy="most_frequent").fit(X)
+
+
+def test_imputation_pandas_na_nullable_dtype():
+    pd = pytest.importorskip("pandas")
+    X = pd.DataFrame({"a": pd.array([1.0, pd.NA, 3.0], dtype="Float64")})
+
+    imputer = SimpleImputer()
+
+    X_imputed = imputer.fit_transform(X)
+
+    assert_array_equal(imputer.statistics_, np.array([2.0]))
+    assert_array_equal(X_imputed, np.array([[1.0], [2.0], [3.0]]))
 
 
 def test_imputation_pandas_na_missing_values():
