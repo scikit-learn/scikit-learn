@@ -5,11 +5,6 @@ import sys
 import warnings
 
 
-# Module level cache for cpu_count as we do not expect this to change during
-# the lifecycle of a Python program. This dictionary is keyed by
-# only_physical_cores.
-_CPU_COUNTS = {}
-
 # Module level cache for _openmp_uses_active_wait. Its computation is costly
 # because it spawns a subprocess. None means "not computed yet".
 _ACTIVE_WAIT_CACHE = None
@@ -248,15 +243,11 @@ cpdef _openmp_effective_n_threads(n_threads=None, only_physical_cores=True):
         # to exceed the number of cpus.
         max_n_threads = omp_get_max_threads()
     else:
-        try:
-            n_cpus = _CPU_COUNTS[only_physical_cores]
-        except KeyError:
-            # lazy important so that just importing `_force_openmp_runtime_init` above
-            # doesn't require to import joblib
-            from joblib import cpu_count
+        # lazy important so that just importing `_force_openmp_runtime_init`
+        # above doesn't require to import joblib
+        from joblib import cpu_count
 
-            n_cpus = cpu_count(only_physical_cores=only_physical_cores)
-            _CPU_COUNTS[only_physical_cores] = n_cpus
+        n_cpus = cpu_count(only_physical_cores=only_physical_cores)
         max_n_threads = min(omp_get_max_threads(), n_cpus)
 
     if n_threads is None:
