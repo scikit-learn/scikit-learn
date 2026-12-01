@@ -287,6 +287,13 @@ neighbors of samples with missing values::
 
 For another example on usage, see :ref:`sphx_glr_auto_examples_impute_plot_missing_values.py`.
 
+For each chunk of samples to impute, the distances to all the training samples
+are computed, then the neighbors are selected for each feature to impute. This
+selection usually takes most of the time and can use several threads by setting
+the `n_jobs` parameter. The size of the chunks is controlled by the
+`working_memory` option of :func:`sklearn.set_config`, which also limits the
+number of samples that the threads impute at the same time.
+
 .. rubric:: References
 
 .. [OL2001] `Olga Troyanskaya, Michael Cantor, Gavin Sherlock, Pat Brown,
