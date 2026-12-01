@@ -26,6 +26,7 @@
 - Jan Hendrik Metzen
 - Vincent Michel
 - Jarrod Millman
+- Shruti Nath
 - Vlad Niculae
 - Alexandre Passos
 - Fabian Pedregosa
