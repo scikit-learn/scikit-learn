@@ -189,4 +189,5 @@ def test_calibrated_classifier_passes_train_sample_weight():
 
     # ``ensemble=True`` fits the base estimator once per split, on that split's
     # train weights, and does not refit it on the full sample.
-    _assert_weights(records, [sample_weight[train] for train, _ in splits])
+    fit_weights = [sample_weight[train] for train, _ in splits]
+    _assert_weights(records, fit_weights)
