@@ -17,7 +17,11 @@ from scipy.optimize import minimize
 from sklearn import config_context
 from sklearn._loss import HalfMultinomialLoss
 from sklearn.base import clone
-from sklearn.callback._testing.callbacks import RecordingCallback, StopFitCallback
+from sklearn.callback._testing.callbacks import (
+    RecordingCallback,
+    SampleWeightCallback,
+    StopFitCallback,
+)
 from sklearn.datasets import load_iris, make_classification, make_low_rank_matrix
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import LogisticRegression, LogisticRegressionCV, SGDClassifier
@@ -735,7 +739,6 @@ def test_logistic_cv_multinomial_score(scoring, multiclass_agg_list):
                 alphas=[1.0],
                 Cs=None,
                 scoring=scorer,
-                max_squared_sum=None,
                 sample_weight=None,
                 score_params=None,
                 **params,
@@ -2704,6 +2707,18 @@ def test_passing_params_without_enabling_metadata_routing():
             lr_cv.score(X, y, **params)
 
 
+def test_logistic_regression_passing_params_without_enabling_metadata_routing():
+    """Test that the right error message is raised when metadata params
+    are passed to `LogisticRegression.fit` while not supported when
+    `enable_metadata_routing=False`."""
+    X, y = make_classification(n_samples=10, random_state=0)
+    msg = "is only supported if enable_metadata_routing=True"
+
+    with config_context(enable_metadata_routing=False):
+        with pytest.raises(ValueError, match=msg):
+            LogisticRegression().fit(X, y, extra_param=1.0)
+
+
 def test_newton_cholesky_fallback_to_lbfgs():
     # Wide data matrix should lead to a rank-deficient Hessian matrix
     # hence make the Newton-Cholesky solver raise a warning and fallback to
@@ -3306,6 +3321,62 @@ def test_logistic_regression_callback_support_warning():
         LogisticRegression(solver="saga").set_callbacks(cb)
 
 
+# TODO(callbacks): update as more solvers get supported.
+@skip_callback_test_if_wasm
+@config_context(enable_metadata_routing=True)
+@pytest.mark.parametrize("solver", ["lbfgs"])
+def test_logistic_regression_callback_metadata(solver):
+    """Test the metadata routing to callbacks."""
+    cb = (
+        RecordingCallback()
+        .set_on_fit_task_begin_request(requested_arg_begin=True)
+        .set_on_fit_task_end_request(requested_arg_end="alias")
+    )
+    X, y = make_classification(n_samples=20)
+    LogisticRegression(solver=solver).set_callbacks(cb).fit(
+        X, y, requested_arg_begin="val_begin", alias="val_end"
+    )
+    task_begin_metadatas = [
+        rec["kwargs"]["requested_arg_begin"]
+        for rec in cb.record
+        if rec["name"] == "on_fit_task_begin"
+    ]
+    task_end_metadatas = [
+        rec["kwargs"]["requested_arg_end"]
+        for rec in cb.record
+        if rec["name"] == "on_fit_task_end"
+    ]
+    assert task_begin_metadatas
+    assert task_end_metadatas
+    assert all([m == "val_begin" for m in task_begin_metadatas])
+    n_metadata_found = sum([m == "val_end" for m in task_end_metadatas])
+    # The last task of lbfgs is a fake one, so on_fit_task_end does not get metadata.
+    assert n_metadata_found == len(task_end_metadatas) - 1
+
+
+@skip_callback_test_if_wasm
+def test_logistic_regression_callbacks_receive_sample_weight():
+    """Test that sample_weight is forwarded to callbacks even if routing is disabled."""
+
+    cb = SampleWeightCallback()
+    lr = LogisticRegression(solver="lbfgs").set_callbacks(cb)
+    X, y = make_classification(n_samples=20)
+    sample_weight = np.random.RandomState(0).randint(0, 5, size=y.shape[0])
+    lr.fit(X, y, sample_weight=sample_weight)
+
+    rec_begin = [rec for rec in cb.record if rec["name"] == "on_fit_task_begin"]
+    rec_end = [rec for rec in cb.record if rec["name"] == "on_fit_task_end"]
+
+    assert rec_begin
+    assert rec_end
+
+    for rec in rec_begin:
+        assert_array_equal(rec["kwargs"]["requested_arg_begin"], sample_weight)
+    for i, rec in enumerate(rec_end):
+        if i != len(rec_end) - 2:  # The penultimate one is an empty task.
+            assert_array_equal(rec["kwargs"]["requested_arg_end"], sample_weight)
+
+
 # TODO(scipy 1.17): remove once scipy >= 1.17 is minimal version.
 @pytest.mark.skipif(
     sp_version >= parse_version("1.17"),
@@ -3335,7 +3406,7 @@ def test_newton_cd_scipy_below_1_16_raises(csr_container):
 @pytest.mark.parametrize("est", [LogisticRegression, LogisticRegressionCV])
 def test_liblinear_deprecated(est):
     """Check that solver liblinear emits a deprecattion warning."""
-    X, y = make_classification(n_classes=2, n_samples=20)
+    X, y = make_classification(n_classes=2, n_samples=20, random_state=0)
     lr = est(solver="liblinear")
     msg = "The solver 'liblinear' was deprecated"
     with pytest.warns(FutureWarning, match=msg):
@@ -3350,7 +3421,7 @@ def test_liblinear_deprecated(est):
 @pytest.mark.parametrize("dual", [True, False])
 def test_dual_deprecated(est, dual):
     """Check that setting dual to a value emits a deprecation warning."""
-    X, y = make_classification(n_classes=2, n_samples=20)
+    X, y = make_classification(n_classes=2, n_samples=20, random_state=0)
     lr = est(solver="liblinear", dual=dual)
     msg = "The parameter 'dual' was deprecated"
     with pytest.warns(FutureWarning, match=msg):
@@ -3364,7 +3435,7 @@ def test_dual_deprecated(est, dual):
 @pytest.mark.parametrize("intercept_scaling", [1.0, 2])
 def test_intercept_scaling_deprecated(est, intercept_scaling):
     """Check that setting intercept_scaling to a value emits a deprecation warning."""
-    X, y = make_classification(n_classes=2, n_samples=20)
+    X, y = make_classification(n_classes=2, n_samples=20, random_state=0)
     lr = est(intercept_scaling=intercept_scaling)
     msg = "The parameter 'intercept_scaling' was deprecated"
     with pytest.warns(FutureWarning, match=msg):

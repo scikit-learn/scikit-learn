@@ -13,7 +13,9 @@ from contextlib import nullcontext
 from copy import deepcopy
 from functools import partial, wraps
 from inspect import signature
+from io import BytesIO
 from numbers import Integral, Real
+from pickle import Pickler
 from typing import Callable, Literal
 
 import joblib
@@ -60,6 +62,7 @@ from sklearn.metrics import accuracy_score, adjusted_rand_score, f1_score
 from sklearn.metrics.pairwise import linear_kernel, pairwise_distances, rbf_kernel
 from sklearn.model_selection import LeaveOneGroupOut, ShuffleSplit, train_test_split
 from sklearn.model_selection._validation import _safe_split
+from sklearn.neighbors import BallTree, KDTree
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler, scale
 from sklearn.utils import _safe_indexing, shuffle
@@ -98,6 +101,7 @@ from sklearn.utils._test_common.instance_generator import (
 from sklearn.utils._testing import (
     SkipTest,
     _array_api_for_tests,
+    _check_name,
     _get_args,
     assert_allclose,
     assert_allclose_dense_sparse,
@@ -352,9 +356,11 @@ def _yield_array_api_checks(estimator, only_numpy=False):
         # For estimators without explicit array API support; check that enabling
         # array API dispatch and using NumPy inputs does not change results.
         # Output checks are looser (expect_only_array_outputs=False).
+        X_ns_and_device = NamespaceAndDevice("numpy", None)
         yield partial(
             check_array_api_input,
-            array_namespace="numpy",
+            X_ns_and_device=X_ns_and_device,
+            other_ns_and_device=X_ns_and_device,
             expect_only_array_outputs=False,
         )
     else:
@@ -366,10 +372,11 @@ def _yield_array_api_checks(estimator, only_numpy=False):
             device_name,
             dtype_name,
         ) in yield_namespace_device_dtype_combinations():
+            X_ns_and_device = NamespaceAndDevice(array_namespace, device_name)
             yield partial(
                 check_array_api_input,
-                array_namespace=array_namespace,
-                device_name=device_name,
+                X_ns_and_device=X_ns_and_device,
+                other_ns_and_device=X_ns_and_device,
                 dtype_name=dtype_name,
             )
         # 2. Mixed namespace/device inputs: X uses one namespace/device
@@ -383,9 +390,11 @@ def _yield_array_api_checks(estimator, only_numpy=False):
             _,
         ) in yield_mixed_namespace_input_permutations():
             yield partial(
-                check_array_api_mixed_inputs,
-                other_ns_and_device=other_ns_and_device,
+                check_array_api_input,
+                check_name="check_array_api_mixed_inputs",
                 X_ns_and_device=X_ns_and_device,
+                other_ns_and_device=other_ns_and_device,
+                check_sample_weight=True,
             )
         # 3. String `y` and numeric `X` from all supported namespace/devices
         if is_classifier(estimator):
@@ -394,10 +403,12 @@ def _yield_array_api_checks(estimator, only_numpy=False):
                 device_name,
                 dtype_name,
             ) in yield_namespace_device_dtype_combinations():
+                X_ns_and_device = NamespaceAndDevice(array_namespace, device_name)
                 yield partial(
-                    check_array_api_string_and_numeric_inputs,
-                    array_namespace=array_namespace,
-                    device_name=device_name,
+                    check_array_api_input,
+                    check_name="check_array_api_string_and_numeric_inputs",
+                    X_ns_and_device=X_ns_and_device,
+                    other_ns_and_device="string",
                     dtype_name=dtype_name,
                 )
         # 4. Namespace/device consistency between fit and predict/transform
@@ -460,6 +471,7 @@ def _yield_all_checks(estimator, legacy: bool):
     yield check_set_params
     yield check_dict_unchanged
     yield check_fit_idempotent
+    yield check_estimator_internal_state_unchanged_by_inference
     yield check_fit_check_is_fitted
     if not tags.no_validation:
         yield check_n_features_in
@@ -469,12 +481,6 @@ def _yield_all_checks(estimator, legacy: bool):
             yield check_requires_y_none
     if tags.input_tags.positive_only:
         yield check_fit_non_negative
-
-
-def _check_name(check):
-    if hasattr(check, "__wrapped__"):
-        return _check_name(check.__wrapped__)
-    return check.func.__name__ if isinstance(check, partial) else check.__name__
 
 
 def _maybe_mark(
@@ -932,6 +938,7 @@ def check_estimator(
                 )
         except Exception as e:
             if on_fail == "raise" and not test_can_fail:
+                e.add_note(f"Raised in check {_check_name(check)!r} for {name}")
                 raise
 
             if test_can_fail:
@@ -1096,16 +1103,62 @@ def check_supervised_y_no_nan(name, estimator_orig):
             estimator.fit(X, y)
 
 
-def _check_array_api_core(
+def check_array_api_input(
+    name,
     estimator_orig,
     X_ns_and_device,
-    other_ns_and_device,
+    other_ns_and_device=None,
     dtype_name=None,
     check_values=False,
     check_sample_weight=False,
     expect_only_array_outputs=True,
+    *,
+    check_name=None,
 ):
-    """Helper to check estimator attributes and method outputs."""
+    """Check that the estimator can work consistently with the Array API.
+
+    By default, this checks that the types and shapes of the arrays are
+    consistent with calling the same estimator with numpy arrays.
+
+    Parameters
+    ----------
+    name : str
+        The name of the estimator. Used in error messages but ignored here.
+
+    estimator_orig : estimator
+        Original (uncloned) estimator instance.
+
+    X_ns_and_device : NamedTuple
+        Namespace and device of reference array API input: `X` as "everything
+        follows X".
+
+    other_ns_and_device : NamedTuple, default=None
+        Namespace and device of other array API inputs. Used for `y` and
+        `sample_weight`. If `None, `X_ns_and_device` is used.
+
+    dtype_name : str, default=None
+        The name of the data type to use for all arrays. If `None`,
+        `_max_precision_float_dtype` of namespace and device of
+        `X_ns_and_device` used.
+
+    check_values : bool, default=False
+        Whether to check the values of attributes, method outputs (including
+        `inverse_transform`) obtained with array API inputs match that of all-NumPy
+        inputs. If `False` only the namespace, device, shape and dtype of attributes
+        and method outputs are checked.
+
+    check_sample_weight : bool, default=False
+        Whether to pass dummy weights to the fit call.
+
+    expect_only_array_outputs : bool, default=True
+        Whether to expect non-array outputs such as sparse data structures and lists.
+        If `False` the checks are looser; device, shape and dtype checks for method
+        outputs are skipped and only a smoke test is performed for `inverse_transform`.
+
+    check_name : str, default=None
+        Name used to identify this check (e.g. in `expected_failed_checks`)
+        when it is yielded as a partial. Not used by the check itself.
+    """
     xp_X, device_X = _array_api_for_tests(
         X_ns_and_device.xp, X_ns_and_device.device, dtype_name
     )
@@ -1124,6 +1177,9 @@ def _check_array_api_core(
     set_random_state(est)
 
     X_xp = xp_X.asarray(X, device=device_X)
+
+    if other_ns_and_device is None:
+        other_ns_and_device = X_ns_and_device
 
     if other_ns_and_device == "string":
         xp_other, device_other = _array_api_for_tests("numpy", "cpu")
@@ -1329,70 +1385,6 @@ def _check_array_api_core(
                     assert inverse_result.dtype == inverse_result_xp_np.dtype
 
 
-def check_array_api_input(
-    name,
-    estimator_orig,
-    array_namespace,
-    device_name=None,
-    dtype_name=None,
-    check_values=False,
-    check_sample_weight=False,
-    expect_only_array_outputs=True,
-):
-    """Check that the estimator can work consistently with the Array API.
-
-    All inputs are of the same namespace/device. See `check_array_api_mixed_inputs`
-    for testing of inputs from different namespaces/devices.
-
-    By default, this just checks that the types and shapes of the arrays are
-    consistent with calling the same estimator with numpy arrays.
-
-    Parameters
-    ----------
-    name : str
-        The name of the estimator. Used in error messages but ignored here.
-
-    estimator_orig : estimator
-        Original (uncloned) estimator instance.
-
-    array_namespace : str
-        The name of the Array API namespace of all estimator inputs.
-
-    device_name : str, default=None
-        The name of the device on which to allocate the estimator input arrays.
-
-    dtype_name : str, default=None
-        The name of the data type to use for arrays. If `None`,
-        `_max_precision_float_dtype` of namespace and device of
-        `X_ns_and_device` used.
-
-    check_values : bool, default=False
-        Whether to check the values of attributes, method outputs (including
-        `inverse_transform`) obtained with array API inputs match that of all-NumPy
-        inputs. If `False` only the namespace, device, shape and dtype of attributes
-        and method outputs are checked.
-
-    check_sample_weight : bool, default=False
-        Whether to pass dummy weights to the fit call.
-
-    expect_only_array_outputs : bool, default=True
-        Whether to expect non-array outputs such as sparse data structures and lists.
-        If `False` the checks are looser; device, shape and dtype checks for method
-        outputs are skipped and only a smoke test is performed for `inverse_transform`.
-    """
-    X_ns_and_device = NamespaceAndDevice(array_namespace, device_name)
-    _check_array_api_core(
-        estimator_orig,
-        X_ns_and_device=X_ns_and_device,
-        # Make all array inputs of the same namespace/device
-        other_ns_and_device=X_ns_and_device,
-        dtype_name=dtype_name,
-        check_values=check_values,
-        check_sample_weight=check_sample_weight,
-        expect_only_array_outputs=expect_only_array_outputs,
-    )
-
-
 def check_array_api_input_and_values(
     name,
     estimator_orig,
@@ -1401,140 +1393,14 @@ def check_array_api_input_and_values(
     dtype_name="float64",
     check_sample_weight=False,
 ):
+    X_ns_and_device = NamespaceAndDevice(array_namespace, device_name)
     return check_array_api_input(
         name,
         estimator_orig,
-        array_namespace=array_namespace,
-        device_name=device_name,
+        X_ns_and_device=X_ns_and_device,
         dtype_name=dtype_name,
         check_values=True,
         check_sample_weight=check_sample_weight,
-    )
-
-
-def check_array_api_mixed_inputs(
-    name,
-    estimator_orig,
-    X_ns_and_device,
-    other_ns_and_device,
-    check_values=False,
-    check_sample_weight=True,
-    expect_only_array_outputs=True,
-):
-    """Check `estimator_orig` works with mixed namespace/device array API inputs.
-
-    For this check the input `X` uses one namespace/device, and the other inputs
-    (`y` and `sample_weight`) use another namespace/device. The tested namespace
-    combinations are generated by `yield_mixed_namespace_input_permutations`.
-    The goal of the check is to make sure estimators move `y` and `sample_weight`
-    to the namespace/device of `X` when needed.
-
-    See `check_array_api_input` for testing of inputs from the same
-    namespaces/devices.
-
-    Note that the default of `check_sample_weight` is `True`, unlike
-    `check_array_api_input`.
-
-    Parameters
-    ----------
-    name : str
-        The name of the estimator. Used in error messages but ignored here.
-
-    estimator_orig : estimator
-        Original (uncloned) estimator instance.
-
-    X_ns_and_device : NamedTuple
-        Namespace and device of reference array API input: `X` as "everything
-        follows X".
-
-    other_ns_and_device : NamedTuple
-        Namespace and device of other array API inputs. Used for `y` and
-        `sample_weight`.
-
-    check_values : bool, default=False
-        Whether to check the values of attributes, method outputs (including
-        `inverse_transform`) obtained with array API inputs match that of all-NumPy
-        inputs. If `False` only the namespace, device, shape and dtype of attributes
-        and method outputs are checked.
-
-    check_sample_weight : bool, default=True
-        Whether to pass dummy weights to the fit call.
-
-    expect_only_array_outputs : bool, default=True
-        Whether to expect non-array outputs such as sparse data structures and lists.
-        If `False` the checks are looser; device, shape and dtype checks for method
-        outputs are skipped and only a smoke test is performed for `inverse_transform`.
-    """
-    _check_array_api_core(
-        estimator_orig,
-        X_ns_and_device=X_ns_and_device,
-        other_ns_and_device=other_ns_and_device,
-        dtype_name=None,
-        check_values=check_values,
-        check_sample_weight=check_sample_weight,
-        expect_only_array_outputs=expect_only_array_outputs,
-    )
-
-
-def check_array_api_string_and_numeric_inputs(
-    name,
-    estimator_orig,
-    array_namespace,
-    device_name=None,
-    dtype_name=None,
-    check_values=False,
-    expect_only_array_outputs=True,
-):
-    """Check `estimator_orig` works with string `y` and array API `X`.
-
-    For this check `y` is always a NumPy array of strings and `X` is an array
-    with namespace and device combinations generated by
-    `yield_namespace_device_dtype_combinations`.
-
-    Note `sample_weight` is never checked.
-
-    See `check_array_api_input` and `check_array_api_mixed_inputs` for similar
-    tests.
-
-    Parameters
-    ----------
-    name : str
-        The name of the estimator. Used in error messages but ignored here.
-
-    estimator_orig : estimator
-        Original (uncloned) estimator instance.
-
-    array_namespace : str
-        The name of the Array API namespace of all estimator inputs.
-
-    device_name : str, default=None
-        The name of the device on which to allocate the estimator input arrays.
-
-    dtype_name : str, default=None
-        The name of the data type to use for arrays. If `None`,
-        `_max_precision_float_dtype` of namespace and device of
-        `X_ns_and_device` is used.
-
-    check_values : bool, default=False
-        Whether to check the values of attributes, method outputs (including
-        `inverse_transform`) obtained with array API inputs match that of all-NumPy
-        inputs. If `False` only the namespace, device, shape and dtype of attributes
-        and method outputs are checked.
-
-    expect_only_array_outputs : bool, default=True
-        Whether to expect non-array outputs such as sparse data structures and lists.
-        If `False` the checks are looser; device, shape and dtype checks for method
-        outputs are skipped and only a smoke test is performed for `inverse_transform`.
-    """
-    X_ns_and_device = NamespaceAndDevice(array_namespace, device_name)
-    _check_array_api_core(
-        estimator_orig,
-        X_ns_and_device=X_ns_and_device,
-        other_ns_and_device="string",
-        dtype_name=dtype_name,
-        check_values=check_values,
-        check_sample_weight=False,
-        expect_only_array_outputs=expect_only_array_outputs,
     )
 
 
@@ -4330,10 +4196,9 @@ def _enforce_estimator_tags_X(estimator, X, X_test=None, kernel=linear_kernel):
         if X_test is not None:
             X_test = X_test - X_test.min()  # pragma: no cover
     if get_tags(estimator).input_tags.categorical:
-        dtype = np.float64 if get_tags(estimator).input_tags.allow_nan else np.int32
-        X = np.round((X - X.min())).astype(dtype)
+        X = np.round((X - X.min()))
         if X_test is not None:
-            X_test = np.round((X_test - X_test.min())).astype(dtype)  # pragma: no cover
+            X_test = np.round((X_test - X_test.min()))  # pragma: no cover
 
     if estimator.__class__.__name__ == "SkewedChi2Sampler":
         # SkewedChi2Sampler requires X > -skewdness in transform
@@ -4637,21 +4502,16 @@ def check_fit_non_negative(name, estimator_orig):
         estimator.fit(X, y)
 
 
-def check_fit_idempotent(name, estimator_orig):
-    # Check that est.fit(X) is the same as est.fit(X).fit(X). Ideally we would
-    # check that the estimated parameters during training (e.g. coefs_) are
-    # the same, but having a universal comparison function for those
-    # attributes is difficult and full of edge cases. So instead we check that
-    # predict(), predict_proba(), decision_function() and transform() return
-    # the same results.
-
-    check_methods = ["predict", "transform", "decision_function", "predict_proba"]
+def _fit_estimator(estimator_orig):
     rng = np.random.RandomState(0)
 
     estimator = clone(estimator_orig)
     set_random_state(estimator)
-    if "warm_start" in estimator.get_params().keys():
+    param_keys = estimator.get_params().keys()
+    if "warm_start" in param_keys:
         estimator.set_params(warm_start=False)
+    if "add_indicator" in param_keys:
+        estimator.set_params(add_indicator=True)
 
     n_samples = 100
     X = rng.normal(loc=100, size=(n_samples, 2))
@@ -4668,7 +4528,20 @@ def check_fit_idempotent(name, estimator_orig):
 
     # Fit for the first time
     estimator.fit(X_train, y_train)
+    return (estimator, X_train, y_train, X_test, y_test)
 
+
+def check_fit_idempotent(name, estimator_orig):
+    # Check that est.fit(X) is the same as est.fit(X).fit(X). Ideally we would
+    # check that the estimated parameters during training (e.g. coefs_) are
+    # the same, but having a universal comparison function for those
+    # attributes is difficult and full of edge cases. So instead we check that
+    # predict(), predict_proba(), decision_function() and transform() return
+    # the same results.
+
+    estimator, X_train, y_train, X_test, _ = _fit_estimator(estimator_orig)
+
+    check_methods = ["predict", "transform", "decision_function", "predict_proba"]
     result = {
         method: getattr(estimator, method)(X_test)
         for method in check_methods
@@ -5730,6 +5603,107 @@ def check_classifier_not_supporting_multiclass(name, estimator_orig):
         ValueError, match="Only binary classification is supported.", err_msg=err_msg
     ):
         estimator.fit(X, y)
+
+
+class _StatePickler(Pickler):
+    """Add some extra pickling logic to work around edge cases."""
+
+    def reducer_override(self, obj: object) -> tuple:
+        if isinstance(obj, (KDTree, BallTree)):
+            # TODO(1.12): this should be removed when these deprecated stats are
+            # removed. These are not really thread-safe, but they're also just
+            # deprecated stats, so they don't meaningfully affect anything.
+            state = obj.__getstate__()
+            assert len(state) == 13
+            # Specifically we're overwriting int(self.n_trims),
+            # int(self.n_leaves), int(self.n_splits), int(self.n_calls):
+            state = state[:-6] + (0, 0, 0, 0) + state[-2:]
+            return (obj.__class__.__setstate__, state)
+
+        return NotImplemented
+
+
+def _pickled_bytes(obj: object) -> bytes:
+    """
+    Pickled bytes of a Python object; effectively a verbose hash, since
+    dictionary and set order iteration is stables.
+
+    Mutating the object should change the result.
+    """
+    f = BytesIO()
+    _StatePickler(f).dump(obj)
+    return f.getvalue()
+
+
+_INFERENCE_METHODS = [
+    "apply",
+    "decision_function",
+    "decision_path",
+    "inverse_transform",
+    "kneighbors",
+    "kneighbors_graph",
+    "predict",
+    "predict_joint_log_proba",
+    "predict_log_proba",
+    "predict_proba",
+    "radius_neighbors",
+    "score",
+    "score_samples",
+    "staged_predict",
+    "staged_predict_proba",
+    "transform",
+]
+
+
+def check_estimator_internal_state_unchanged_by_inference(name, estimator_orig):
+    """
+    Estimators' internal state should not be changed by inference methods, in
+    order to ensure thread safety.
+
+    Bit like ``check_dict_unchanged`` but hopefully covers many more edge
+    cases.
+    """
+    estimator, X_train, y_train, X_test, y_test = _fit_estimator(estimator_orig)
+
+    estimator_before_bytes = _pickled_bytes(estimator)
+    attrs_before_bytes = {
+        key: _pickled_bytes(value) for (key, value) in estimator.__dict__.items()
+    }
+    for method_name in _INFERENCE_METHODS:
+        if not hasattr(estimator, method_name):
+            continue
+        method = getattr(estimator, method_name)
+        if method_name == "score":
+            method(X_test, y_test)
+        elif method_name == "inverse_transform":
+            result = estimator.transform(X_test)
+            method(result)
+        else:
+            result = method(X_test)
+            if hasattr(result, "__iter__"):
+                # Call list() to handle methods that return generators or other
+                # lazy iterables.
+                list(result)
+        estimator_after_bytes = _pickled_bytes(estimator)
+        attrs_after_bytes = {
+            key: _pickled_bytes(value) for (key, value) in estimator.__dict__.items()
+        }
+        missing = object()
+        mismatching_attrs = {
+            k
+            for k in attrs_after_bytes
+            if attrs_before_bytes.get(k, missing) != attrs_after_bytes[k]
+        }
+        mismatching_attrs |= {
+            k
+            for k in attrs_before_bytes
+            if attrs_after_bytes.get(k, missing) != attrs_before_bytes[k]
+        }
+        err_message = (
+            f"State of {estimator} changed when running {method_name}(),"
+            + f" mismatching attributes are {mismatching_attrs}"
+        )
+        assert estimator_after_bytes == estimator_before_bytes, err_message
 
 
 def _fit_estimator_with_recording_callback(estimator_orig):
