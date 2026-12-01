@@ -2898,8 +2898,8 @@ def test_pipeline_callbacks_metadata_routing(callback_class):
 
     pipe_task_ends = {
         rec["context"].task_name: rec
-        for rec in callback.record
-        if rec["name"] == "on_fit_task_end" and rec["estimator"] is pipe
+        for rec in callback.get_records("on_fit_task_end")
+        if rec["estimator"] is pipe
     }
     if callback_class is RecordingCallback:
         # root task + task of "sc" + task of the final estimator "est"
@@ -2933,8 +2933,8 @@ def test_pipeline_callbacks_metadata_transform_input():
 
     pipe_task_ends = {
         rec["context"].task_name: rec["kwargs"]["requested_arg_end"]
-        for rec in callback.record
-        if rec["name"] == "on_fit_task_end" and rec["estimator"] is pipe
+        for rec in callback.get_records("on_fit_task_end")
+        if rec["estimator"] is pipe
     }
     # The data is not transformed for the first task, and transformed by "sc" for the
     # final estimator's task.
