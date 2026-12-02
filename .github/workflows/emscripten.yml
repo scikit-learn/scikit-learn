@@ -64,10 +64,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # TODO Add Python 3.15 when it is possible see
-        # https://github.com/scikit-learn/scikit-learn/pull/35259 for more
-        # context
         python: ["313", "314"]
+        include:
+          - python: "315"
+            # Temporarily pinned until a cibuildwheel release provides 315.0.0a3 or later for cp315
+            pyodide_version: "315.0.0a3"
+            # pandas is not available for Pyodide 315 yet
+            test_requires: "pytest"
     steps:
       - name: Checkout scikit-learn
         uses: actions/checkout@v7.0.1
@@ -78,9 +81,10 @@ jobs:
         env:
           CIBW_PLATFORM: pyodide
           CIBW_BUILD: "cp${{ matrix.python }}-pyodide_wasm32"
+          CIBW_PYODIDE_VERSION: ${{ matrix.pyodide_version }}
           SKLEARN_SKIP_OPENMP_TEST: "true"
           SKLEARN_SKIP_NETWORK_TESTS: 1
-          CIBW_TEST_REQUIRES: "pytest pandas"
+          CIBW_TEST_REQUIRES: ${{ matrix.test_requires || 'pytest pandas' }}
           # pytest -s argument is needed to avoid an issue in pytest output capturing with Pyodide
           # -p no:cacheprovider is needed to avoid cleaning up pytest cache failing with PermissionError
           CIBW_TEST_COMMAND: "python -m pytest -sra -p no:cacheprovider --pyargs sklearn --durations 20 --showlocals"
