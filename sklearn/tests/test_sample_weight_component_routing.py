@@ -1,9 +1,4 @@
-"""Check the ``sample_weight`` arrays real meta-estimators pass to consumers.
-
-The meta-estimators are scikit-learn objects. A wrapper around each leaf
-routes that leaf's metadata and records the ``sample_weight`` it forwards
-to ``fit``. The wrapper requests nothing itself.
-"""
+"""Check the ``sample_weight`` arrays meta-estimators pass to consumers."""
 
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
@@ -29,9 +24,11 @@ from sklearn.utils.metadata_routing import (
 class RecordFitSampleWeight(BaseEstimator):
     """Route metadata to a leaf estimator and record the forwarded ``sample_weight``.
 
-    This wrapper requests no metadata. Parents pass ``sample_weight`` because
-    the wrapped estimator requests it, and ``fit`` records the array it then
-    forwards.
+    This wrapper requests no metadata. It is a pure router: it forwards each
+    method's metadata to the same method of the wrapped estimator. When
+    metadata routing is enabled and that estimator requests ``sample_weight``,
+    parents pass the array through the wrapper, and ``fit`` records the array
+    it forwards.
 
     Parameters
     ----------
@@ -119,10 +116,10 @@ def _assert_weights(records, expected):
 def test_pipeline_gridsearch_passes_split_sample_weight():
     """Search passes each split's train weights to both pipeline steps.
 
-    ``StandardScaler`` and ``Ridge`` are real estimators. Each is wrapped only
-    so the test can see the array routed to that estimator. No ``set_*_request``
-    is used. One parameter is searched, so each split is fitted once, and
-    ``refit`` fits both steps again on the full ``sample_weight``.
+    ``StandardScaler`` and ``Ridge`` are wrapped so the test can see the
+    ``sample_weight`` arrays routed to them. One parameter is searched, so
+    each split is fitted once, and ``refit`` fits both steps again on the
+    full ``sample_weight``.
     """
     sample_weight = np.array([1, 0, 2, 1, 3, 0, 4, 2])
     rng = np.random.RandomState(0)
@@ -164,9 +161,9 @@ def test_pipeline_gridsearch_passes_split_sample_weight():
 def test_calibrated_classifier_passes_train_sample_weight():
     """``CalibratedClassifierCV`` fits its base estimator on each train fold's weights.
 
-    The base estimator is a real ``LogisticRegression``. The wrapper only
-    records the array it routes into ``fit``. With ``ensemble=True`` there is one
-    such fit per split and no refit on the full sample.
+    The ``LogisticRegression`` base estimator is wrapped so the test can see
+    the ``sample_weight`` array routed into ``fit``. With ``ensemble=True``
+    there is one such fit per split and no refit on the full sample.
     """
     sample_weight = np.array([1, 0, 2, 1, 3, 0, 4, 2])
     rng = np.random.RandomState(0)
