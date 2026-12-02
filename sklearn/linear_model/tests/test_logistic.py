@@ -3405,10 +3405,11 @@ def test_newton_cd_multiclass_float32():
     X, y = make_classification(
         n_classes=3, n_samples=50, n_informative=6, random_state=0
     )
-    lr_32 = LogisticRegression(solver="newton-cd", l1_ratio=0.5, tol=1e-8)
+    lr_32 = LogisticRegression(solver="newton-cd", l1_ratio=0.5)
     lr_32.fit(X.astype(np.float32), y)
     lr_64 = clone(lr_32).fit(X, y)
-    assert_allclose(lr_32.coef_, lr_64.coef_, rtol=1e-4, atol=1e-6)
+    assert lr_32.coef_.dtype == np.float32
+    assert_allclose(lr_32.coef_, lr_64.coef_, rtol=1e-3, atol=1e-4)
 
 
 # TODO(1.11): remove filter after deprecation cycle.

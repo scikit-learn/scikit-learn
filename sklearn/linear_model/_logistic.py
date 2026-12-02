@@ -489,13 +489,6 @@ def _logistic_regression_path(
 
     random_state = check_random_state(random_state)
 
-    if solver == "newton-cd" and not is_binary and X.dtype != np.float64:
-        # The multinomial coordinate descent inner solver only supports float64.
-        X = X.astype(np.float64)
-        y = y.astype(np.float64)
-        if sample_weight is not None:
-            sample_weight = sample_weight.astype(np.float64)
-
     if is_binary:
         # y is already encoded as values in {0, 1}.
         if coef_as_xp:

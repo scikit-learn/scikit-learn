@@ -17,7 +17,7 @@ from sklearn.utils._cython_blas cimport (
     _axpy, _dot, _asum, _gemv, _nrm2, _copy, _scal
 )
 from sklearn.utils._cython_blas cimport ColMajor, Trans, NoTrans
-from sklearn.utils._typedefs cimport float64_t, int32_t, uint8_t, uint32_t
+from sklearn.utils._typedefs cimport int32_t, uint8_t, uint32_t
 from sklearn.utils._random cimport our_rand_r
 
 from sklearn.linear_model._linear_loss import Multinomial_LDL_Decomposition
@@ -2503,9 +2503,9 @@ cdef inline void update_LD_R(
 
 
 def enet_coordinate_descent_multinomial(
-    W,
-    float64_t alpha,
-    float64_t beta,
+    floating[::1, :] W,
+    floating alpha,
+    floating beta,
     X,
     sample_weight,
     raw_prediction,
@@ -2513,7 +2513,7 @@ def enet_coordinate_descent_multinomial(
     proba,
     bint fit_intercept,
     unsigned int max_iter,
-    float64_t tol,
+    floating tol,
     bint do_screening=True,
     bint early_stopping=True,
     int verbose=False,
@@ -2656,9 +2656,6 @@ def enet_coordinate_descent_multinomial(
     cdef unsigned int n_classes = W.shape[0]
     cdef bint X_is_sparse = sparse.issparse(X)
 
-    if not W.flags["F_CONTIGUOUS"]:
-        raise ValueError("Coefficient W must be F-contiguous.")
-
     if sample_weight is None:
         sw_sum = n_samples
         sw = np.full(fill_value=1 / sw_sum, shape=n_samples, dtype=dtype)
@@ -2683,18 +2680,18 @@ def enet_coordinate_descent_multinomial(
     if fit_intercept:
         tt = np.empty((n_samples, n_classes), dtype=dtype, order="F")
 
-    cdef float64_t d_j
-    cdef float64_t Xj_theta
-    cdef float64_t tmp
-    cdef float64_t w_kj
-    cdef float64_t d_w_max
-    cdef float64_t w_max
-    cdef float64_t d_w_j
-    cdef float64_t gap = tol + 1.0
-    cdef float64_t d_w_tol = tol
-    cdef float64_t dual_norm_XtA
-    cdef float64_t radius
-    cdef float64_t y_norm2
+    cdef floating d_j
+    cdef floating Xj_theta
+    cdef floating tmp
+    cdef floating w_kj
+    cdef floating d_w_max
+    cdef floating w_max
+    cdef floating d_w_j
+    cdef floating gap = tol + 1.0
+    cdef floating d_w_tol = tol
+    cdef floating dual_norm_XtA
+    cdef floating radius
+    cdef floating y_norm2
     cdef uint32_t[::1] n_active = np.full(shape=n_classes, fill_value=n_features, dtype=np.uint32)
     cdef uint32_t[:, ::1] active_set
     # TODO: use binset instead of array of bools
@@ -2712,17 +2709,19 @@ def enet_coordinate_descent_multinomial(
         active_set = np.empty((n_classes, n_features), dtype=np.uint32)
         excluded_set = np.empty((n_classes, n_features), dtype=np.uint8)
 
-    W_original = W
+    W_original = np.asarray(W)
+    W_coef = W_original
     H00_pinv_H0 = None
     if fit_intercept:
         # See LinearModelLoss.gradient_hessian and NewtonCDGramSolver.inner_solve.
         # We set the intercept of the last class to zero, loops and shapes often
         # have n_classes - 1 instead of n_classes. The missing entries are all zeros,
         # but we often do not add those zeros explicitly.
-        W0 = W[:, -1]  # intercepts, shape (n_classes,)
+        W0 = W_original[:, -1]  # intercepts, shape (n_classes,)
         # W0[-1] = 0  # intercept of last class
         W0[n_classes - 1] = 0  # Cython does not like negative indices
-        W = W[:, :-1]  # coefficients (w/o intercepts), shape (n_classes, n_features)
+        # coefficients (w/o intercepts), shape (n_classes, n_features)
+        W_coef = W_original[:, :-1]
         # H00 = H[-n_classes:-1, -n_classes:-1] = Hessian part of intercepts
         H00 = np.zeros((n_classes - 1, n_classes - 1), dtype=dtype)
         # H0 = H[-n_classes:-1, :-n_classes] = Hessian part mixing intercepts with
@@ -2773,7 +2772,7 @@ def enet_coordinate_descent_multinomial(
         # grad_pointwise. Then in the main loop, updates of LD_R get more involved.
         # Center raw_prediction: += -intercepts - 1 H00^(-1) H0) coef
         raw_prediction = np.subtract(raw_prediction, W0, order="F")  # creates a copy
-        raw_prediction[:, :-1] -= (H00_pinv_H0 @ W.ravel(order="F"))[None, :]
+        raw_prediction[:, :-1] -= (H00_pinv_H0 @ W_coef.ravel(order="F"))[None, :]
         # Center grad_pointwise: g -= LDL' 1 H00^(-1) 1' g
         t = H00_pinv @ grad_p_sum  # H00^(-1) 1' g
         for k in range(n_classes - 1):
@@ -2808,26 +2807,26 @@ def enet_coordinate_descent_multinomial(
     # IMPORTANT NOTE: With fit_intercept=True, np.sum(LD_R, axis=0) == 0.
 
     # Convention: memoryviews have a trailing underscore.
-    cdef float64_t[::1, :] W_ = W
-    cdef const float64_t[::1, :] X_
-    cdef float64_t[::1] X_data
+    cdef floating[::1, :] W_ = W_coef
+    cdef const floating[::1, :] X_
+    cdef floating[::1] X_data
     cdef int32_t[::1] X_indices
     cdef int32_t[::1] X_indptr
-    cdef float64_t[::1, :] b_ = b
-    cdef float64_t[::1] sqrt_sw_ = sqrt_sw
-    cdef float64_t[:, ::1] norm2_cols_X_ = norm2_cols_X
-    cdef float64_t[::1, :] R_ = R
-    cdef float64_t[::1, :] LD_R_ = LD_R
-    cdef float64_t[::1, :] proba_ = proba
-    cdef float64_t[::1, :] XtA_ = XtA
-    cdef float64_t[::1, :] H00_pinv_H0_ = H00_pinv_H0
-    cdef float64_t[::1, :] sw_proba_ = sw_proba
-    cdef float64_t[::1, :] q_inv_ = LDL.q_inv
-    cdef float64_t[::1, :] sqrt_d_ = LDL.sqrt_d
-    cdef float64_t[::1] t_k_ = t_k
-    cdef float64_t[::1] x_k_ = x_k
-    cdef float64_t[::1, :] tt_
-    cdef float64_t[::1, :] xx_ = xx
+    cdef floating[::1, :] b_ = b
+    cdef floating[::1] sqrt_sw_ = sqrt_sw
+    cdef floating[:, ::1] norm2_cols_X_ = norm2_cols_X
+    cdef floating[::1, :] R_ = R
+    cdef floating[::1, :] LD_R_ = LD_R
+    cdef floating[::1, :] proba_ = proba
+    cdef floating[::1, :] XtA_ = XtA
+    cdef floating[::1, :] H00_pinv_H0_ = H00_pinv_H0
+    cdef floating[::1, :] sw_proba_ = sw_proba
+    cdef floating[::1, :] q_inv_ = LDL.q_inv
+    cdef floating[::1, :] sqrt_d_ = LDL.sqrt_d
+    cdef floating[::1] t_k_ = t_k
+    cdef floating[::1] x_k_ = x_k
+    cdef floating[::1, :] tt_
+    cdef floating[::1, :] xx_ = xx
     if fit_intercept:
         tt_ = tt
 
@@ -2868,7 +2867,7 @@ def enet_coordinate_descent_multinomial(
                 f"  inner coordinate descent solver stops early with gap={float(gap)}"
                 f"  <= tol={float(tol)}"
             )
-        return np.asarray(W), gap, tol, 0
+        return W_coef, gap, tol, 0
 
     # Compute squared norms of the columns of X.
     # Same as norm2_cols_X = np.square(X).sum(axis=0)
@@ -2886,7 +2885,7 @@ def enet_coordinate_descent_multinomial(
     if not X_is_sparse:
         np.einsum("ij, ik, ij -> kj", X, xx, X, order="C", out=norm2_cols_X)
     else:
-        memset(&norm2_cols_X_[0, 0], 0, n_classes * n_features * sizeof(float64_t))
+        memset(&norm2_cols_X_[0, 0], 0, n_classes * n_features * sizeof(floating))
         for j in range(n_features):
             startptr = X_indptr[j]
             endptr = X_indptr[j + 1]
@@ -2952,10 +2951,10 @@ def enet_coordinate_descent_multinomial(
             for k in range(n_classes):  # Loop over classes
                 at_least_one_feature_updated = False
                 # t_k[:] = 0
-                memset(&t_k_[0], 0, n_samples * sizeof(float64_t))
+                memset(&t_k_[0], 0, n_samples * sizeof(floating))
                 if fit_intercept:
                     # tt[:, :] = 0
-                    memset(&tt_[0, 0], 0, n_samples * n_classes * sizeof(float64_t))
+                    memset(&tt_[0, 0], 0, n_samples * n_classes * sizeof(floating))
 
                 for j in range(n_active[k]):  # Loop over coordinates
                     if do_screening:
@@ -3073,7 +3072,7 @@ def enet_coordinate_descent_multinomial(
                                 for i in range(n_samples):
                                     tt_[i, k] = d_w_j * X_[i, j] * sw_proba_[i, k]
                             else:
-                                memset(&tt_[0, k], 0, n_samples * sizeof(float64_t))
+                                memset(&tt_[0, k], 0, n_samples * sizeof(floating))
                                 for i_ind in range(startptr, endptr):
                                     i = X_indices[i_ind]
                                     tt_[i, k] = d_w_j * X_data[i_ind] * sw_proba_[i, k]
@@ -3215,8 +3214,8 @@ def enet_coordinate_descent_multinomial(
                 warnings.warn(message, ConvergenceWarning)
 
     if fit_intercept:
-        # W0[:-1] = H00_pinv @ (q0 - H0 @ W.ravel(order="F"))
-        W0[:n_classes - 1] = H00_pinv @ (q0 - H0 @ W.ravel(order="F"))
+        # W0[:-1] = H00_pinv @ (q0 - H0 @ W_coef.ravel(order="F"))
+        W0[:n_classes - 1] = H00_pinv @ (q0 - H0 @ W_coef.ravel(order="F"))
         # W0[-1] = 0  # was already set at the beginning.
 
-    return np.asarray(W_original), gap, tol, n_iter + 1
+    return W_original, gap, tol, n_iter + 1
