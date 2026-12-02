@@ -1,4 +1,5 @@
 import os
+import pickle
 from functools import partial
 
 import numpy
@@ -680,6 +681,26 @@ def test_fit_context_native_fitted_attributes_empty_for_numpy_input():
         est = FitContextEstimator().fit(numpy.asarray([[1.3, 4.5]]))
 
     assert est._native_fitted_attributes == {}
+
+
+@skip_if_array_api_compat_not_configured
+def test_native_fitted_attributes_are_not_pickled():
+    """Check that pickling drops `_native_fitted_attributes` and keeps the NumPy
+    fitted attributes."""
+    xp = pytest.importorskip("array_api_strict")
+
+    with config_context(array_api_dispatch=True):
+        est = FitContextEstimator().fit(xp.asarray([[1.3, 4.5]]))
+    assert est._native_fitted_attributes
+
+    unpickled = pickle.loads(pickle.dumps(est))
+
+    assert not hasattr(unpickled, "_native_fitted_attributes")
+    assert isinstance(unpickled.X_, numpy.ndarray)
+    assert_allclose(unpickled.X_, est.X_)
+    assert (
+        est._native_fitted_attributes
+    )  # attribute may be still present in est.__dict__
 
 
 @skip_if_array_api_compat_not_configured

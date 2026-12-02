@@ -514,6 +514,10 @@ class BaseEstimator(ReprHTMLMixin, _HTMLDocumentationLinkMixin, _MetadataRequest
             # Python < 3.11
             state = self.__dict__.copy()
 
+        # Native fitted attributes can live on different array libraries and devices and
+        # are not pickled:
+        state = {k: v for k, v in state.items() if k != "_native_fitted_attributes"}
+
         if type(self).__module__.startswith("sklearn."):
             return dict(state.items(), _sklearn_version=__version__)
         else:
