@@ -627,6 +627,62 @@ def test_fit_context_converts_fitted_attributes_to_numpy():
 
 
 @skip_if_array_api_compat_not_configured
+def test_fit_context_stores_native_fitted_attributes():
+    """Check that `_fit_context` keeps the original arrays of top-level fitted
+    attributes in `_native_fitted_attributes`, next to their NumPy conversion."""
+    xp = pytest.importorskip("array_api_strict")
+    X_np = numpy.asarray([[1.3, 4.5]])
+
+    with config_context(array_api_dispatch=True):
+        X = xp.asarray(X_np)
+        est = FitContextEstimator(init=xp.asarray([1.0, 2.0])).fit(X)
+        namespace, _, device = get_namespace_and_device(X)
+
+    # One entry per (namespace, device) the arrays came from; here a single one.
+    assert list(est._native_fitted_attributes) == [(namespace, device)]
+    native = est._native_fitted_attributes[(namespace, device)]
+
+    # Only top-level arrays are stored: not those inside a dict or a list, not
+    # constructor parameters (`init`), not non-array attributes (`n_features_`).
+    assert set(native) == {"X_"}
+
+    numpy_array, native_array = native["X_"]
+    # The NumPy half is the very object that the public attribute holds. This is what
+    # lets inference notice that the attribute was replaced after `fit`.
+    assert numpy_array is est.X_
+    assert isinstance(numpy_array, numpy.ndarray)
+    # The native half is the array that was passed to `fit`, not converted.
+    assert native_array is X
+
+
+@skip_if_array_api_compat_not_configured
+def test_fit_context_replaces_native_fitted_attributes_at_every_fit():
+    """Check that a refit replaces `_native_fitted_attributes` with a new dict."""
+    xp = pytest.importorskip("array_api_strict")
+    with config_context(array_api_dispatch=True):
+        est = FitContextEstimator()
+        est.fit(xp.asarray([[1.3, 4.5]]))
+        X_second = xp.asarray([[7.0, 8.0]])
+        est.fit(X_second)
+        namespace, _, device = get_namespace_and_device(X_second)
+    native_array_numpy, native_array = est._native_fitted_attributes[
+        (namespace, device)
+    ]["X_"]
+    # Both halves come from the second fit, nothing is left over from the first.
+    assert native_array is X_second
+    assert native_array_numpy is est.X_
+
+
+@skip_if_array_api_compat_not_configured
+def test_fit_context_native_fitted_attributes_empty_for_numpy_input():
+    """Check that nothing is stored natively when `fit` is given NumPy arrays."""
+    with config_context(array_api_dispatch=True):
+        est = FitContextEstimator().fit(numpy.asarray([[1.3, 4.5]]))
+
+    assert est._native_fitted_attributes == {}
+
+
+@skip_if_array_api_compat_not_configured
 def test_check_fitted_attribute():
     xp = pytest.importorskip("array_api_strict")
 

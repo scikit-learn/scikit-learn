@@ -1134,15 +1134,23 @@ def move_estimator_to(estimator, xp, device):
 
 def _fitted_attrs_as_numpy(estimator):
     """Convert `estimator`'s fitted arrays to NumPy arrays, in place.
-    Called at the end of every fit method so that the arrays an estimator exposes
-    do not depend on the namespace and device of the data it was fitted on.
-    Inference still happens in the namespace and device of `X`, see
-    `_fitted_attrs_like`.
+    Called at the end of every fit method so that the arrays an estimator exposes do not
+    depend on the namespace and device of the data it was fitted on. Consecutive calls
+    still happen in the namespace and device of `X`, see `_fitted_attrs_like`.
 
-    Nested estimators are left alone: each one converts itself when its own fit
-    returns, so descending into them would re-walk every sub-estimator of an
-    ensemble on top of the walks they already did. Constructor parameters are left
-    alone as well, even when they are arrays.
+    Nested estimators are left alone: each one converts itself when its own fit returns,
+    so descending into them would re-walk every sub-estimator of an ensemble on top of
+    the walks they already did. Constructor parameters are left alone as well, even when
+    they are arrays.
+
+    Attributes that were not NumPy arrays are kept in their original namespace and
+    device, in `self._native_fitted_attributes`:
+
+        {(xp, device): {name: (numpy_array, native_array)}}
+
+    `numpy_array` is the converted attribute and `native_array` the original one.
+    Inference methods such as `predict` or `decision_function` can use `native_array` if
+    the namespace it was called on fits.
 
     Parameters
     ----------
@@ -1158,16 +1166,31 @@ def _fitted_attrs_as_numpy(estimator):
     # Fit must not change constructor parameters, which also live in `vars()`.
     params = estimator.get_params(deep=False)
 
+    native_arrays = {}
     # `vars()` is a live view, so materialise it before assigning back into it.
     for name, value in list(vars(estimator).items()):
-        if name in params:
+        # The native copies must stay native, so they are not converted.
+        if name in params or name == "_native_fitted_attributes":
             continue
+        if hasattr(value, "__dlpack__") and not isinstance(
+            value, (numpy.ndarray, numpy.generic)
+        ):
+            native_arrays[name] = value
         converted = _estimator_with_converted_arrays(
             value, converter, recurse_estimators=False
         )
 
         if converted is not value:
             setattr(estimator, name, converted)
+
+    native_fitted_attributes = {}
+    for name, native_array in native_arrays.items():
+        xp, _, device = get_namespace_and_device(native_array)
+        native_fitted_attributes.setdefault((xp, device), {})[name] = (
+            getattr(estimator, name),
+            native_array,
+        )
+    estimator._native_fitted_attributes = native_fitted_attributes
 
 
 def check_same_namespace(X, estimator, *, attribute, method):
