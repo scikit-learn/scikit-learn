@@ -9,7 +9,7 @@ from numpy.testing import assert_allclose
 from scipy.special import expit, logit
 
 from sklearn._config import config_context
-from sklearn.base import BaseEstimator, is_classifier
+from sklearn.base import BaseEstimator, _fit_context, is_classifier
 from sklearn.datasets import make_classification, make_regression
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.linear_model import Ridge, RidgeClassifier
@@ -585,6 +585,45 @@ def test_convert_estimator_to_array_api_strict():
 
         assert get_namespace(new_est.X_)[0] == xp
         assert get_namespace(new_est.X_dict_["X"])[0] == xp
+
+
+class FitContextEstimator(BaseEstimator):
+    """Estimator whose `fit` is decorated with `_fit_context`."""
+
+    _parameter_constraints = {"init": ["array-like", None]}
+
+    def __init__(self, init=None):
+        self.init = init
+
+    @_fit_context(prefer_skip_nested_validation=True)
+    def fit(self, X, y=None):
+        self.X_ = X
+        self.X_dict_ = {"X": X}
+        self.X_list_ = [X]
+        self.n_features_ = X.shape[1]
+        return self
+
+
+@skip_if_array_api_compat_not_configured
+def test_fit_context_converts_fitted_attributes_to_numpy():
+    """Check that `_fit_context` converts the fitted attributes to NumPy when `fit`
+    returns."""
+    xp = pytest.importorskip("array_api_strict")
+    X_np = numpy.asarray([[1.3, 4.5]])
+
+    with config_context(array_api_dispatch=True):
+        init = xp.asarray([1.0, 2.0])
+        est = FitContextEstimator(init=init)
+        returned = est.fit(xp.asarray(X_np))
+
+    assert returned is est
+    assert isinstance(est.X_, numpy.ndarray)
+    assert isinstance(est.X_dict_["X"], numpy.ndarray)
+    assert isinstance(est.X_list_[0], numpy.ndarray)
+    assert_allclose(est.X_, X_np)
+    assert est.n_features_ == 2
+    # Constructor parameters are not fitted attributes: they are left as passed.
+    assert est.init is init
 
 
 @skip_if_array_api_compat_not_configured

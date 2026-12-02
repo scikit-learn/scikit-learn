@@ -1042,7 +1042,7 @@ def _convert_to_numpy(array, xp):
     return numpy.asarray(array)
 
 
-def _estimator_with_converted_arrays(estimator, converter):
+def _estimator_with_converted_arrays(estimator, converter, recurse_estimators=True):
     """Create a new estimator with converted array attributes.
 
     All attributes that are arrays will be converted using the provided converter.
@@ -1054,6 +1054,10 @@ def _estimator_with_converted_arrays(estimator, converter):
 
     converter : callable
         Callable that takes an array attribute and returns the converted array.
+
+    recurse_estimators : bool, default=True
+        Whether to descend into nested estimators. If False, nested estimators
+        are returned unchanged.
 
     Returns
     -------
@@ -1074,13 +1078,14 @@ def _estimator_with_converted_arrays(estimator, converter):
 
     if estimator_type is dict:
         return {
-            k: _estimator_with_converted_arrays(v, converter)
+            k: _estimator_with_converted_arrays(v, converter, recurse_estimators)
             for k, v in estimator.items()
         }
 
     if estimator_type in (list, tuple, set, frozenset):
         return estimator_type(
-            _estimator_with_converted_arrays(v, converter) for v in estimator
+            _estimator_with_converted_arrays(v, converter, recurse_estimators)
+            for v in estimator
         )
 
     if hasattr(estimator, "__dlpack__") or isinstance(
@@ -1089,6 +1094,9 @@ def _estimator_with_converted_arrays(estimator, converter):
         return converter(estimator)
 
     if not hasattr(estimator, "get_params") or isinstance(estimator, type):
+        return estimator
+
+    if not recurse_estimators:
         return estimator
 
     new_estimator = clone(estimator)
@@ -1122,6 +1130,44 @@ def move_estimator_to(estimator, xp, device):
     return _estimator_with_converted_arrays(
         estimator, partial(move_to, xp=xp, device=device)
     )
+
+
+def _fitted_attrs_as_numpy(estimator):
+    """Convert `estimator`'s fitted arrays to NumPy arrays, in place.
+    Called at the end of every fit method so that the arrays an estimator exposes
+    do not depend on the namespace and device of the data it was fitted on.
+    Inference still happens in the namespace and device of `X`, see
+    `_fitted_attrs_like`.
+
+    Nested estimators are left alone: each one converts itself when its own fit
+    returns, so descending into them would re-walk every sub-estimator of an
+    ensemble on top of the walks they already did. Constructor parameters are left
+    alone as well, even when they are arrays.
+
+    Parameters
+    ----------
+    estimator : estimator object
+        The estimator to convert. Modified in place.
+    """
+    if not get_config()["array_api_dispatch"]:
+        # Without dispatch every input has already been converted to NumPy by
+        # `check_array`, so there is nothing to do and no reason to pay for a walk.
+        return
+
+    converter = partial(move_to, xp=np_compat, device="cpu")
+    # Fit must not change constructor parameters, which also live in `vars()`.
+    params = estimator.get_params(deep=False)
+
+    # `vars()` is a live view, so materialise it before assigning back into it.
+    for name, value in list(vars(estimator).items()):
+        if name in params:
+            continue
+        converted = _estimator_with_converted_arrays(
+            value, converter, recurse_estimators=False
+        )
+
+        if converted is not value:
+            setattr(estimator, name, converted)
 
 
 def check_same_namespace(X, estimator, *, attribute, method):
