@@ -1,11 +1,5 @@
-"""Tests that composed meta-estimators honor integer ``sample_weight``.
-
-The equivalence test compares top-level predictions of real meta-estimators
-fitted with integer weights against the same estimators fitted on repeated
-rows. When the estimator has a ``cv`` parameter, repeated group ids keep each
-row and its copies in the same ``LeaveOneGroupOut`` fold. Grid searches also
-compare ``cv_results_`` scores, which depend on the scorer receiving
-``sample_weight``.
+"""Tests that composed meta-estimators respect the weighted / repeated
+equivalence for integer ``sample_weight``.
 """
 
 # Authors: The scikit-learn developers
@@ -62,8 +56,6 @@ def _calibrated_logistic():
 def _grid_search_spline_union_logistic():
     # Same composition as the meta-estimator in
     # https://github.com/scikit-learn/scikit-learn/pull/30887
-    # `knots="uniform"` spaces knots between the min and max of the
-    # positive-weight rows, which matches fitting on repeated rows.
     return GridSearchCV(
         Pipeline(
             [
@@ -107,28 +99,54 @@ def _cv_param_names(estimator):
     ]
 
 
-def _check_integer_sample_weight_equivalence(estimator_orig):
-    """Integer weights and repeated rows agree on outputs and CV scores.
+@pytest.mark.parametrize(
+    "estimator",
+    [
+        _pipeline_logistic(),
+        _grid_search_ridge(),
+        _calibrated_logistic(),
+        _grid_search_spline_union_logistic(),
+        _grid_search_calibrated_pipeline(),
+    ],
+    ids=[
+        "pipeline-logistic",
+        "gridsearch-pipeline-ridge",
+        "calibrated-logistic",
+        "gridsearch-spline-union-logistic",
+        "gridsearch-calibrated-pipeline",
+    ],
+)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=True)
+def test_integer_sample_weight_equivalence(estimator):
+    """Integer weights and repeated rows agree for composed meta-estimators.
 
-    Estimators with a ``cv`` parameter use ``LeaveOneGroupOut``. Each row is
-    given a group id, and those ids are repeated with the rows, so a row and
-    its copies stay in the same fold. ``groups`` is passed to ``fit`` so each
-    splitter, including a nested one, receives the rows of its own training
-    subset.
+    Each method the estimator implements among ``predict``, ``predict_proba``,
+    ``decision_function``, and ``transform`` is compared. A grid search estimator
+    also compares its ``cv_results_`` scores.
+
+    Auto-requests are enabled, so the test does not call ``set_*_request``.
+    The results agree only when routing delivers ``sample_weight`` to every
+    consuming sub-estimator and scorer, and each of those pieces treats integer
+    weights as repeated rows.
+
+    An estimator with a ``cv`` parameter uses ``LeaveOneGroupOut``. Each row
+    gets a group id, repeated with the row, so a row and its copies stay in
+    the same fold. ``groups`` is passed to ``fit`` so each splitter, including
+    a nested one, receives the rows of its own training subset.
     """
-    estimator_weighted = clone(estimator_orig)
-    estimator_repeated = clone(estimator_orig)
+    estimator_weighted = clone(estimator)
+    estimator_repeated = clone(estimator)
     set_random_state(estimator_weighted, random_state=0)
     set_random_state(estimator_repeated, random_state=0)
 
     rng = np.random.RandomState(42)
     n_classes = 3
-    n_samples_per_group = 30
+    n_samples_per_group = 15
     n_groups = 4
     n_samples = n_groups * n_samples_per_group
     X = rng.rand(n_samples, n_samples * 2)
     y = rng.randint(0, n_classes, size=n_samples)
-    # Random integers, including zero, as in the search equivalence check.
+    # Random integers, including zero, sample_weight.
     sw = rng.randint(0, 5, size=n_samples)
     groups = np.tile(np.arange(n_groups), n_samples_per_group)
 
@@ -141,10 +159,10 @@ def _check_integer_sample_weight_equivalence(estimator_orig):
 
     fit_params_weighted = {}
     fit_params_repeated = {}
-    cv_params = _cv_param_names(estimator_orig)
+    cv_params = _cv_param_names(estimator)
     if cv_params:
-        for estimator in (estimator_weighted, estimator_repeated):
-            estimator.set_params(**{name: LeaveOneGroupOut() for name in cv_params})
+        for est in (estimator_weighted, estimator_repeated):
+            est.set_params(**{name: LeaveOneGroupOut() for name in cv_params})
         fit_params_weighted["groups"] = groups_weighted
         fit_params_repeated["groups"] = groups_repeated
 
@@ -158,9 +176,9 @@ def _check_integer_sample_weight_equivalence(estimator_orig):
         X_weighted, y_weighted, sample_weight=sw, **fit_params_weighted
     )
 
-    name = estimator_orig.__class__.__name__
+    name = estimator.__class__.__name__
     for method in ["predict_proba", "decision_function", "predict", "transform"]:
-        if hasattr(estimator_orig, method):
+        if hasattr(estimator, method):
             pred_repeated = getattr(estimator_repeated, method)(X)
             pred_weighted = getattr(estimator_weighted, method)(X)
             assert_allclose_dense_sparse(
@@ -184,32 +202,3 @@ def _check_integer_sample_weight_equivalence(estimator_orig):
                 estimator_weighted.cv_results_[key],
                 err_msg=f"{key} differs between the weighted and repeated fits",
             )
-
-
-@pytest.mark.parametrize(
-    "estimator",
-    [
-        _pipeline_logistic(),
-        _grid_search_ridge(),
-        _calibrated_logistic(),
-        _grid_search_spline_union_logistic(),
-        _grid_search_calibrated_pipeline(),
-    ],
-    ids=[
-        "pipeline-logistic",
-        "gridsearch-pipeline-ridge",
-        "calibrated-logistic",
-        "gridsearch-spline-union-logistic",
-        "gridsearch-calibrated-pipeline",
-    ],
-)
-@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=True)
-def test_integer_sample_weight_equivalence(estimator):
-    """Integer weights and repeated rows agree on the meta-estimator's outputs.
-
-    Auto-requests are enabled, so the test does not call ``set_*_request``. The
-    outputs should match only when routing delivers ``sample_weight`` to every
-    consuming sub-estimator and scorer, and each of those pieces itself treats
-    integer weights as repeated rows.
-    """
-    _check_integer_sample_weight_equivalence(estimator)
