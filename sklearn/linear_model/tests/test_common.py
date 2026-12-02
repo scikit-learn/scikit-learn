@@ -63,9 +63,7 @@ from sklearn.utils.fixes import CSR_CONTAINERS
         LassoLarsCV(),
         LassoLarsIC(),
         LinearRegression(),
-        LogisticRegression(
-            l1_ratio=0.5, solver="saga", tol=1e-15, max_iter=10_000, random_state=0
-        ),
+        LogisticRegression(l1_ratio=0.5, solver="saga", tol=1e-15, max_iter=10_000),
         LogisticRegressionCV(
             alphas=10,
             tol=1e-6,
@@ -103,6 +101,8 @@ def test_balance_property(model, with_sample_weight, global_random_seed):
     # M.V. Wuthrich and M. Merz, "Statistical Foundations of Actuarial Learning and its
     # Applications" (June 3, 2022). http://doi.org/10.2139/ssrn.3822407
     model = clone(model)  # Avoid side effects from shared instances.
+    if "random_state" in model.get_params():
+        model.set_params(random_state=global_random_seed)
     if (
         with_sample_weight
         and "sample_weight" not in inspect.signature(model.fit).parameters.keys()
