@@ -180,12 +180,12 @@ jobs:
             PIP_BUILD_ISOLATION: true
 
           # Linux environment to test that scikit-learn can be built against
-          # versions of numpy, scipy with ATLAS that comes with Ubuntu 24.04
-          # Noble Numbat i.e. numpy 1.26.4 and scipy 1.11.4
-          - name: Linux x86-64 ubuntu_atlas
-            os: ubuntu-24.04
+          # the versions of numpy and scipy that come with Ubuntu 26.04
+          # Resolute Raccoon i.e. numpy 2.3.5 and scipy 1.16.3
+          - name: Linux x86-64 ubuntu_system
+            os: ubuntu-26.04
             DISTRIB: ubuntu
-            LOCK_FILE: build_tools/github/ubuntu_atlas_lock.txt
+            LOCK_FILE: build_tools/github/ubuntu_system_lock.txt
             COVERAGE: false
             SKLEARN_TESTS_GLOBAL_RANDOM_SEED: 1  # non-default seed
 
