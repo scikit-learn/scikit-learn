@@ -27,7 +27,7 @@ from sklearn.cluster import (
     SpectralCoclustering,
 )
 from sklearn.compose import ColumnTransformer
-from sklearn.covariance import GraphicalLasso, GraphicalLassoCV
+from sklearn.covariance import OAS, GraphicalLasso, GraphicalLassoCV, LedoitWolf
 from sklearn.cross_decomposition import CCA, PLSSVD, PLSCanonical, PLSRegression
 from sklearn.decomposition import (
     NMF,
@@ -162,15 +162,11 @@ from sklearn.neighbors import (
 from sklearn.neural_network import BernoulliRBM, MLPClassifier, MLPRegressor
 from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.preprocessing import (
-    Binarizer,
     KBinsDiscretizer,
     KernelCenterer,
-    LabelEncoder,
     MaxAbsScaler,
     MinMaxScaler,
-    Normalizer,
     OneHotEncoder,
-    PolynomialFeatures,
     QuantileTransformer,
     SplineTransformer,
     StandardScaler,
@@ -210,6 +206,7 @@ INIT_PARAMS = {
     BisectingKMeans: dict(n_init=2, n_clusters=2, max_iter=5),
     CalibratedClassifierCV: [
         dict(estimator=LogisticRegression(), cv=3),
+        # Only temperature scaling supports the array API.
         dict(estimator=LogisticRegression(), cv=3, method="temperature"),
     ],
     CCA: dict(n_components=1, max_iter=5),
@@ -1010,9 +1007,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
             "sample_weight is not equivalent to removing/repeating samples."
         ),
     },
-    Binarizer: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
-    },
     BernoulliRBM: {
         "check_methods_subset_invariance": ("fails for the decision_function method"),
         "check_methods_sample_order_invariance": ("fails for the score_samples method"),
@@ -1025,13 +1019,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_sample_weight_equivalence_on_sparse_data": (
             "sample_weight is not equivalent to removing/repeating samples."
         ),
-    },
-    CalibratedClassifierCV: {
-        # Only run for method="temperature", the only method with array API support.
-        "check_array_api_mixed_inputs": (
-            "`classes_` follows the namespace and device of `y`, not `X`"
-        ),
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
     },
     ColumnTransformer: {
         "check_estimators_empty_data_messages": "FIXME",
@@ -1048,9 +1035,16 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_methods_sample_order_invariance": "fails for the predict method",
     },
     FeatureUnion: {
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
         # Fails because StandardScaler, which gets wrapped by FeatureUnion, supports
         # array API but FeatureUnion itself does not
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
         "check_estimators_overwrite_params": "FIXME",
         "check_estimators_nan_inf": "FIXME",
         "check_dont_overwrite_parameters": "FIXME",
@@ -1067,11 +1061,26 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     GaussianNB: {
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
         # TODO: Remove once fixed: https://github.com/pytorch/pytorch/issues/188128
         "check_array_api_mixed_inputs": (
             "PyTorch bug when asarray used on array-api-strict boolean array"
         ),
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
+        "check_array_api_cross_namespace_partial_fit": (
+            "partial_fit does not yet store its state as NumPy and move it to "
+            "the namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_partial_fit_mixed_dtypes": (
+            "partial_fit does not yet store its state as NumPy and move it to "
+            "the namespace and device of X"
+        ),
     },
     GradientBoostingClassifier: {
         # TODO: investigate failure see meta-issue #16298
@@ -1143,7 +1152,14 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     KernelCenterer: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
     },
     KernelDensity: {
         "check_sample_weight_equivalence_on_dense_data": (
@@ -1162,8 +1178,25 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
     KNeighborsTransformer: {
         "check_methods_sample_order_invariance": "check is not applicable."
     },
-    LabelEncoder: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
+    LedoitWolf: {
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+    },
+    LinearDiscriminantAnalysis: {
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
     },
     LinearSVC: {
         # TODO: replace by a statistical test when _dual=True, see meta-issue #16298
@@ -1196,10 +1229,22 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     MaxAbsScaler: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
-    },
-    MinMaxScaler: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_partial_fit": (
+            "partial_fit does not yet store its state as NumPy and move it to "
+            "the namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_partial_fit_mixed_dtypes": (
+            "partial_fit does not yet store its state as NumPy and move it to "
+            "the namespace and device of X"
+        ),
     },
     MiniBatchKMeans: {
         # TODO: replace by a statistical test, see meta-issue #16298
@@ -1208,6 +1253,24 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
         "check_sample_weight_equivalence_on_sparse_data": (
             "sample_weight is not equivalent to removing/repeating samples."
+        ),
+    },
+    MinMaxScaler: {
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_partial_fit": (
+            "partial_fit does not yet store its state as NumPy and move it to "
+            "the namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_partial_fit_mixed_dtypes": (
+            "partial_fit does not yet store its state as NumPy and move it to "
+            "the namespace and device of X"
         ),
     },
     NuSVC: {
@@ -1234,13 +1297,27 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
             "sample_weight is not equivalent to removing/repeating samples."
         ),
     },
-    Normalizer: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
-    },
     Nystroem: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
         "check_transformer_preserve_dtypes": (
             "dtypes are preserved but not at a close enough precision"
+        ),
+    },
+    OAS: {
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
         ),
     },
     OneClassSVM: {
@@ -1250,6 +1327,16 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
         "check_sample_weight_equivalence_on_sparse_data": (
             "sample_weight is not equivalent to removing/repeating samples."
+        ),
+    },
+    PCA: {
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
         ),
     },
     Perceptron: {
@@ -1272,10 +1359,14 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     PoissonRegressor: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
-    },
-    PolynomialFeatures: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
     },
     QuantileTransformer: {
         "check_sample_weight_equivalence_on_sparse_data": (
@@ -1329,13 +1420,10 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
             "sample_weight is not equivalent to removing/repeating samples."
         ),
     },
-    RBFSampler: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
-    },
     Ridge: {
         "check_non_transformer_estimators_n_iter": (
             "n_iter_ cannot be easily accessed."
-        )
+        ),
     },
     RidgeClassifier: {
         "check_non_transformer_estimators_n_iter": (
@@ -1396,7 +1484,22 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_fit2d_predict1d": "empty array passed inside",
     },
     StandardScaler: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
+        "check_array_api_cross_namespace_inference": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_inference_mixed_dtypes": (
+            "inference methods do not yet move fitted attributes to the "
+            "namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_partial_fit": (
+            "partial_fit does not yet store its state as NumPy and move it to "
+            "the namespace and device of X"
+        ),
+        "check_array_api_cross_namespace_partial_fit_mixed_dtypes": (
+            "partial_fit does not yet store its state as NumPy and move it to "
+            "the namespace and device of X"
+        ),
     },
     SVC: {
         # TODO: fix sample_weight handling of this estimator when probability=False
