@@ -16,9 +16,7 @@ from sklearn.base import (
     clone,
 )
 from sklearn.exceptions import UnsetMetadataPassedError
-from sklearn.linear_model import (
-    LinearRegression,
-)
+from sklearn.linear_model import LinearRegression
 from sklearn.pipeline import Pipeline
 from sklearn.tests.metadata_routing_common import (
     ConsumingClassifier,
