@@ -16,7 +16,9 @@ from sklearn.base import (
     clone,
 )
 from sklearn.exceptions import UnsetMetadataPassedError
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import (
+    LinearRegression,
+)
 from sklearn.pipeline import Pipeline
 from sklearn.tests.metadata_routing_common import (
     ConsumingClassifier,
@@ -1535,3 +1537,19 @@ def test_explicitly_defined_set_method_request_is_not_overriden():
 
     # This should work as usual since the method is explicitly defined.
     B().set_score_request(sample_weight=True)
+
+
+@config_context(enable_metadata_routing=True)
+@pytest.mark.parametrize("request_value", [True, False, None, "alias"])
+def test_process_routing_ignores_sample_weight_none(request_value):
+    """`sample_weight=None` is not metadata: it is neither validated nor routed."""
+    estimator = ConsumingRegressor().set_fit_request(sample_weight=request_value)
+    router = MetaRegressor(estimator=estimator)
+
+    routed_params = process_routing(router, "fit", sample_weight=None)
+    assert routed_params.estimator.fit == {}
+
+    # An actual weight is still validated against the requests.
+    if request_value is False:
+        with pytest.raises(TypeError, match="not routed to any object"):
+            process_routing(router, "fit", sample_weight=my_weights)
