@@ -1136,27 +1136,33 @@ def move_estimator_to(estimator, xp, device):
 
 
 def _store_fitted_attributes_as_numpy(estimator):
-    """Store fitted attributes of `estimator` as NumPy arrays and keep native copies.
+    """Store fitted attributes of `estimator` as NumPy arrays and keep original arrays.
 
-    Called at the end of every `fit`, so that the public fitted attributes (for example
-    `coef_`) are stored in place as NumPy arrays whatever the namespace and device of
-    the data the estimator was fitted on. Does nothing if `array_api_dispatch` is off.
+    This function is called at the end of every `fit`, so that the fitted attributes
+    (for example `coef_`) are stored in place as NumPy arrays whatever the namespace and
+    device of the data the estimator was fitted on. Does nothing if `array_api_dispatch`
+    is off.
 
-    The top-level attributes that were arrays of another namespace are also kept as they
-    were, in `estimator._native_fitted_attributes`::
+    The original arrays are kept in `estimator._native_fitted_attributes`, a dict
+    with this structure::
 
-        {(xp, device): {name: (numpy_array, native_array)}}
+        {
+            (xp, device): {
+                name: (numpy_array, native_array),
+                ...
+            },
+            ...
+        }
 
-    `native_array` is the original array and `numpy_array` is the attribute it was
-    converted to. Inference gets an attribute with `_get_fitted_attribute`, which uses
-    `native_array` as long as the attribute still is `numpy_array`, and converts the
-    attribute otherwise. The dict is replaced as a whole at every call and is not
-    pickled.
+    - `(xp, device)`: the namespace and device of the original arrays. Arrays from
+    different libraries or devices are stored under different keys.
+    - `name`: the name of an attribute of `estimator`, for example `"coef_"`.
+    - `native_array`: the array that `fit` stored under `name`, unchanged.
+    - `numpy_array`: the array that `estimator.<name>` holds after the conversion.
 
-    Only top-level attributes are kept natively. Arrays inside dicts, lists and tuples
-    are converted but not kept. Nested estimators are left alone: each one stores its
-    own attributes when its own `fit` returns. Constructor parameters are left alone as
-    well, even when they are arrays.
+    Only attributes that were not NumPy arrays have an entry. The dict is replaced as
+    a whole at every call and is not pickled. See `_get_fitted_attribute` for how it
+    is used.
 
     Parameters
     ----------

@@ -661,18 +661,18 @@ def test_fit_context_stores_native_fitted_attributes():
 def test_fit_context_replaces_native_fitted_attributes_at_every_fit():
     """Check that a refit replaces `_native_fitted_attributes` with a new dict."""
     xp = pytest.importorskip("array_api_strict")
+
     with config_context(array_api_dispatch=True):
         est = FitContextEstimator()
         est.fit(xp.asarray([[1.3, 4.5]]))
         X_second = xp.asarray([[7.0, 8.0]])
         est.fit(X_second)
         namespace, _, device = get_namespace_and_device(X_second)
-    native_array_numpy, native_array = est._native_fitted_attributes[
-        (namespace, device)
-    ]["X_"]
+
+    numpy_array, native_array = est._native_fitted_attributes[(namespace, device)]["X_"]
     # Both halves come from the second fit, nothing is left over from the first.
     assert native_array is X_second
-    assert native_array_numpy is est.X_
+    assert numpy_array is est.X_
 
 
 @skip_if_array_api_compat_not_configured
