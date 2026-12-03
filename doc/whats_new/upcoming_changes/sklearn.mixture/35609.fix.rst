@@ -3,3 +3,4 @@ rst
   now return correct results from `score_samples`, `score`, `predict` and
   `predict_proba` when `X` has an integer dtype.
   By :user:`Unique Shrestha <un1u3>`.
+  
