@@ -2720,7 +2720,7 @@ def enet_coordinate_descent_multinomial(
         W0 = W_original[:, -1]  # intercepts, shape (n_classes,)
         # W0[-1] = 0  # intercept of last class
         W0[n_classes - 1] = 0  # Cython does not like negative indices
-        # coefficients (w/o intercepts), shape (n_classes, n_features)
+        # W_coef = coefficients (w/o intercepts), shape (n_classes, n_features)
         W_coef = W_original[:, :-1]
         # H00 = H[-n_classes:-1, -n_classes:-1] = Hessian part of intercepts
         H00 = np.zeros((n_classes - 1, n_classes - 1), dtype=dtype)
@@ -2867,7 +2867,7 @@ def enet_coordinate_descent_multinomial(
                 f"  inner coordinate descent solver stops early with gap={float(gap)}"
                 f"  <= tol={float(tol)}"
             )
-        return W_coef, gap, tol, 0
+        return W_original, gap, tol, 0
 
     # Compute squared norms of the columns of X.
     # Same as norm2_cols_X = np.square(X).sum(axis=0)
