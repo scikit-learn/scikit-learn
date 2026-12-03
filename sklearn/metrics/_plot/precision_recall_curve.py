@@ -287,7 +287,7 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
             self._validate_plot_params(ax=ax, name=name)
         )
         n_curves = len(precision)
-        average_precision, legend_metric = self._get_legend_metric(
+        legend_metric = self._get_legend_metric(
             curve_kwargs, n_curves, average_precision
         )
 

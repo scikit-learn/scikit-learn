@@ -115,7 +115,7 @@ class _BinaryClassifierCurveDisplayMixin:
         else:
             metric = metric if metric is not None else [None] * n_curves
             legend_metric = {"metric": metric}
-        return metric, legend_metric
+        return legend_metric
 
     @staticmethod
     def _get_legend_label(curve_legend_metric, curve_name, legend_metric_name):

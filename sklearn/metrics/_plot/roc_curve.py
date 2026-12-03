@@ -225,9 +225,7 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin):
         """
         fpr, tpr, roc_auc, name = self._validate_plot_params(ax=ax, name=name)
         n_curves = len(fpr)
-        roc_auc, legend_metric = self._get_legend_metric(
-            curve_kwargs, n_curves, roc_auc
-        )
+        legend_metric = self._get_legend_metric(curve_kwargs, n_curves, roc_auc)
 
         curve_kwargs = self._validate_curve_kwargs(
             n_curves,
