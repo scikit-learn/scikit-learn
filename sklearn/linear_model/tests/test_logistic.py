@@ -1887,6 +1887,13 @@ def test_dtype_match(solver, fit_intercept, y, csr_container):
     # and that the output is approximately the same no matter the input format.
     if solver == "liblinear" and len(set(y)) > 2:
         pytest.skip("liblinear does not support multiclass classification")
+    # TODO(scipy 1.17): remove once scipy >= 1.17 is minimal version.
+    if (
+        solver == "newton-cd"
+        and len(set(y)) > 2
+        and sp_version < parse_version("1.17.0")
+    ):
+        pytest.skip("newton-cd needs scipy >= 1.17 for sparse multiclass")
 
     out32_type = np.float64 if solver == "liblinear" else np.float32
 
