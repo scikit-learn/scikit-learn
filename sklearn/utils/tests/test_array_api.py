@@ -26,6 +26,7 @@ from sklearn.utils._array_api import (
     _estimator_with_converted_arrays,
     _expit,
     _fill_diagonal,
+    _get_fitted_attribute,
     _interp,
     _is_numpy_namespace,
     _logit,
@@ -684,6 +685,22 @@ def test_fit_context_native_fitted_attributes_empty_for_numpy_input():
 
 
 @skip_if_array_api_compat_not_configured
+def test_move_estimator_to_drops_native_fitted_attributes():
+    """Check that an estimator moved with `move_estimator_to` starts without the
+    native copies of the original: they do not describe its own arrays."""
+    xp = pytest.importorskip("array_api_strict")
+
+    with config_context(array_api_dispatch=True):
+        X = xp.asarray([[1.3, 4.5]])
+        est = FitContextEstimator().fit(X)
+        namespace, _, device = get_namespace_and_device(X)
+        moved = move_estimator_to(est, namespace, device)
+
+    assert est._native_fitted_attributes
+    assert not hasattr(moved, "_native_fitted_attributes")
+
+
+@skip_if_array_api_compat_not_configured
 def test_native_fitted_attributes_are_not_pickled():
     """Check that pickling drops `_native_fitted_attributes` and keeps the NumPy
     fitted attributes."""
@@ -698,9 +715,42 @@ def test_native_fitted_attributes_are_not_pickled():
     assert not hasattr(unpickled, "_native_fitted_attributes")
     assert isinstance(unpickled.X_, numpy.ndarray)
     assert_allclose(unpickled.X_, est.X_)
-    assert (
-        est._native_fitted_attributes
-    )  # attribute may be still present in est.__dict__
+    # Pickling must not remove the dict from the estimator that is pickled.
+    assert est._native_fitted_attributes
+
+
+@skip_if_array_api_compat_not_configured
+def test_get_fitted_attribute():
+    """Check that `_get_fitted_attribute` returns the native copy when it is current,
+    and otherwise moves the NumPy attribute to the requested namespace."""
+    xp = pytest.importorskip("array_api_strict")
+
+    with config_context(array_api_dispatch=True):
+        X = xp.asarray([[1.3, 4.5]])
+        est = FitContextEstimator().fit(X)
+        namespace, _, device = get_namespace_and_device(X)
+
+        # Native copy: the attribute has not changed since `fit`, so the array that
+        # was passed to `fit` comes back as it is, without a conversion.
+        assert _get_fitted_attribute(est, "X_", namespace, device) is X
+
+        # Fallback after the attribute was set again: the native copy is out of date
+        # and must not be used. The new value is moved to the requested namespace.
+        est.X_ = numpy.asarray([[7.0, 8.0]])
+        result = _get_fitted_attribute(est, "X_", namespace, device)
+        assert get_namespace_and_device(result)[0] == namespace
+        assert_allclose(_convert_to_numpy(result, xp), [[7.0, 8.0]])
+
+        # Fallback without native copies, as after unpickling.
+        unpickled = pickle.loads(pickle.dumps(FitContextEstimator().fit(X)))
+        assert not hasattr(unpickled, "_native_fitted_attributes")
+        result = _get_fitted_attribute(unpickled, "X_", namespace, device)
+        assert get_namespace_and_device(result)[0] == namespace
+        assert_allclose(_convert_to_numpy(result, xp), [[1.3, 4.5]])
+
+        # The NumPy namespace never finds a native copy, and gets NumPy arrays back.
+        result = _get_fitted_attribute(est, "X_", np_compat, "cpu")
+        assert isinstance(result, numpy.ndarray)
 
 
 @skip_if_array_api_compat_not_configured
