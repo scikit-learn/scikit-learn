@@ -1922,3 +1922,40 @@ def test_path_function_deprecated_n_alphas(path_func):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         path_func(X, y, alphas=5)
+
+
+# TODO(1.12): remove
+@pytest.mark.parametrize(
+    "Estimator, path_func, n_targets",
+    [
+        (ElasticNet, enet_path, 1),
+        (Lasso, enet_path, 1),
+        (ElasticNetCV, enet_path, 1),
+        (LassoCV, lasso_path, 1),
+        (MultiTaskElasticNet, enet_path, 2),
+        (MultiTaskLasso, enet_path, 2),
+        (MultiTaskElasticNetCV, enet_path, 2),
+        (MultiTaskLassoCV, lasso_path, 2),
+    ],
+)
+def test_estimator_path_static_method_deprecated(Estimator, path_func, n_targets):
+    """Check that the public `path` static method is deprecated.
+
+    Non-regression test for gh-17181.
+    """
+    X, y = make_regression(
+        n_samples=20, n_features=5, n_targets=n_targets, random_state=0
+    )
+
+    msg = "The static method `path` was deprecated in 1.10"
+    with pytest.warns(FutureWarning, match=msg):
+        result = Estimator.path(X, y, alphas=3)
+
+    expected = path_func(X, y, alphas=3)
+    for res, exp in zip(result, expected):
+        assert_allclose(res, exp)
+
+    # Fitting the estimator must not trigger the deprecation warning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        Estimator().fit(X, y)

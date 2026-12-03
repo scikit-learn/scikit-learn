@@ -1,6 +1,7 @@
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+import functools
 import numbers
 import sys
 import warnings
@@ -911,6 +912,22 @@ def enet_path(
     return alphas, coefs, dual_gaps
 
 
+# TODO(1.12): remove together with the public `path` static methods.
+def _deprecated_path(path_func):
+    """Return a deprecated static method wrapping the public path function."""
+    msg = (
+        "The static method `path` was deprecated in 1.10 and will be removed in "
+        f"1.12. Use `sklearn.linear_model.{path_func.__name__}` instead."
+    )
+
+    @functools.wraps(path_func)
+    def path(*args, **kwargs):
+        warnings.warn(msg, FutureWarning)
+        return path_func(*args, **kwargs)
+
+    return staticmethod(path)
+
+
 ###############################################################################
 # ElasticNet model
 
@@ -1096,7 +1113,10 @@ class ElasticNet(RegressorMixin, MultiOutputLinearModel):
         "selection": [StrOptions({"cyclic", "random"})],
     }
 
-    path = staticmethod(enet_path)
+    _path = staticmethod(enet_path)
+
+    # TODO(1.12): remove
+    path = _deprecated_path(enet_path)
 
     def __init__(
         self,
@@ -1275,7 +1295,7 @@ class ElasticNet(RegressorMixin, MultiOutputLinearModel):
                 this_Xy = Xy[:, k]
             else:
                 this_Xy = None
-            _, this_coef, this_dual_gap, this_iter = self.path(
+            _, this_coef, this_dual_gap, this_iter = self._path(
                 X,
                 y[:, k],
                 l1_ratio=self.l1_ratio,
@@ -1512,7 +1532,10 @@ class Lasso(ElasticNet):
     }
     _parameter_constraints.pop("l1_ratio")
 
-    path = staticmethod(enet_path)
+    _path = staticmethod(enet_path)
+
+    # TODO(1.12): remove
+    path = _deprecated_path(enet_path)
 
     def __init__(
         self,
@@ -1747,7 +1770,7 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
 
     @staticmethod
     @abstractmethod
-    def path(X, y, **kwargs):
+    def _path(X, y, **kwargs):
         """Compute path with coordinate descent."""
 
     @_fit_context(prefer_skip_nested_validation=True)
@@ -1950,7 +1973,7 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
                 train,
                 test,
                 self.fit_intercept,
-                self.path,
+                self._path,
                 path_params,
                 alphas=this_alphas,
                 l1_ratio=this_l1_ratio,
@@ -2215,7 +2238,10 @@ class LassoCV(RegressorMixin, LinearModelCV):
     array([-79.4755331])
     """
 
-    path = staticmethod(lasso_path)
+    _path = staticmethod(lasso_path)
+
+    # TODO(1.12): remove
+    path = _deprecated_path(lasso_path)
 
     def __init__(
         self,
@@ -2487,7 +2513,10 @@ class ElasticNetCV(RegressorMixin, LinearModelCV):
         "l1_ratio": [Interval(Real, 0, 1, closed="both"), "array-like"],
     }
 
-    path = staticmethod(enet_path)
+    _path = staticmethod(enet_path)
+
+    # TODO(1.12): remove
+    path = _deprecated_path(enet_path)
 
     def __init__(
         self,
@@ -3187,7 +3216,10 @@ class MultiTaskElasticNetCV(RegressorMixin, LinearModelCV):
     _parameter_constraints.pop("precompute")
     _parameter_constraints.pop("positive")
 
-    path = staticmethod(enet_path)
+    _path = staticmethod(enet_path)
+
+    # TODO(1.12): remove
+    path = _deprecated_path(enet_path)
 
     def __init__(
         self,
@@ -3383,7 +3415,10 @@ class MultiTaskLassoCV(RegressorMixin, LinearModelCV):
     _parameter_constraints.pop("precompute")
     _parameter_constraints.pop("positive")
 
-    path = staticmethod(lasso_path)
+    _path = staticmethod(lasso_path)
+
+    # TODO(1.12): remove
+    path = _deprecated_path(lasso_path)
 
     def __init__(
         self,

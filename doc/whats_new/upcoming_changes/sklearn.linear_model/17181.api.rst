@@ -1,0 +1,8 @@
+- The public static method `path` of :class:`linear_model.ElasticNet`,
+  :class:`linear_model.Lasso`, :class:`linear_model.ElasticNetCV`,
+  :class:`linear_model.LassoCV`, :class:`linear_model.MultiTaskElasticNet`,
+  :class:`linear_model.MultiTaskLasso`, :class:`linear_model.MultiTaskElasticNetCV`
+  and :class:`linear_model.MultiTaskLassoCV` is deprecated and will be removed in
+  1.12. Use the functions :func:`linear_model.enet_path` or
+  :func:`linear_model.lasso_path` instead.
+  By :user:`<github-username> <github-username>`.
