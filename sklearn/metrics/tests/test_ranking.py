@@ -1617,24 +1617,23 @@ def test_det_curve_bad_input(y_true, y_pred, err_msg):
         det_curve(y_true, y_pred)
 
 
-def test_det_curve_no_positive_samples():
-    """Check the warning and `fnr` when `pos_label` is not in `y_true`."""
-    msg = "No positive samples in y_true, false negative value should be meaningless"
+@pytest.mark.parametrize(
+    "class_label, rate, sample_weight, expected_fpr, expected_fnr",
+    [
+        ("positive", "false negative", [1, 0], [0], [np.nan]),
+        ("negative", "false positive", [0, 1], [np.nan], [0]),
+    ],
+)
+def test_det_curve_no_samples_for_one_class(
+    class_label, rate, sample_weight, expected_fpr, expected_fnr
+):
+    """Check the warning and undefined rate when one class has zero total weight."""
+    msg = f"No {class_label} samples in y_true, {rate} rate should be meaningless"
     with pytest.warns(UndefinedMetricWarning, match=msg):
-        fpr, fnr, _ = det_curve([0, 2], [0.25, 0.75], pos_label=1)
+        fpr, fnr, _ = det_curve([0, 1], [0.25, 0.75], sample_weight=sample_weight)
 
-    assert_allclose(fpr, [0])
-    assert_allclose(fnr, [np.nan])
-
-
-def test_det_curve_no_negative_samples():
-    """Check the warning and `fpr` when all negative samples have zero weight."""
-    msg = "No negative samples in y_true, false positive value should be meaningless"
-    with pytest.warns(UndefinedMetricWarning, match=msg):
-        fpr, fnr, _ = det_curve([0, 1], [0.25, 0.75], sample_weight=[0, 1])
-
-    assert_allclose(fpr, [np.nan])
-    assert_allclose(fnr, [0])
+    assert_allclose(fpr, expected_fpr)
+    assert_allclose(fnr, expected_fnr)
 
 
 def test_det_curve_pos_label():

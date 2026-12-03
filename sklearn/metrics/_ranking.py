@@ -460,7 +460,7 @@ def det_curve(
 
     if n_count <= 0:
         warnings.warn(
-            "No negative samples in y_true, false positive value should be meaningless",
+            "No negative samples in y_true, false positive rate should be meaningless.",
             UndefinedMetricWarning,
         )
         fpr = xp.full(fps.shape, xp.nan, device=device)
@@ -469,7 +469,7 @@ def det_curve(
 
     if p_count <= 0:
         warnings.warn(
-            "No positive samples in y_true, false negative value should be meaningless",
+            "No positive samples in y_true, false negative rate should be meaningless.",
             UndefinedMetricWarning,
         )
         fnr = xp.full(fns.shape, xp.nan, device=device)
