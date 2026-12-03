@@ -568,3 +568,30 @@ def test_knn_imputer_distance_weighted_not_enough_neighbors(na, working_memory):
 def test_knn_tags(na, allow_nan):
     knn = KNNImputer(missing_values=na)
     assert knn.__sklearn_tags__().input_tags.allow_nan == allow_nan
+
+
+def test_knn_imputer_keep_empty_features_names_out():
+    """Test that ``get_feature_names_out`` keeps all-nan feature names when
+    ``keep_empty_features=True``. Non-regression test for #35610."""
+    pd = pytest.importorskip("pandas")
+    X = pd.DataFrame(
+        {
+            "a": [1.0, 2.0, np.nan],
+            "b": [np.nan, np.nan, np.nan],
+            "c": [3.0, 4.0, 5.0],
+        }
+    )
+
+    # With keep_empty_features=True the all-nan column is kept, so its name
+    # must be reported and the pandas output must have matching columns.
+    imputer = KNNImputer(keep_empty_features=True).set_output(transform="pandas")
+    X_out = imputer.fit_transform(X)
+    assert list(X_out.columns) == ["a", "b", "c"]
+    assert list(imputer.get_feature_names_out()) == ["a", "b", "c"]
+
+    # Without keep_empty_features the all-nan column is dropped, so its name
+    # must not be reported.
+    imputer = KNNImputer(keep_empty_features=False).set_output(transform="pandas")
+    X_out = imputer.fit_transform(X)
+    assert list(X_out.columns) == ["a", "c"]
+    assert list(imputer.get_feature_names_out()) == ["a", "c"]
