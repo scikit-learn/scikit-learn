@@ -374,11 +374,10 @@ class DetCurveDisplay(_BinaryClassifierCurveDisplayMixin):
         """
         self.ax_, self.figure_, name = self._validate_plot_params(ax=ax, name=name)
 
-        legend_metric = self._get_legend_metric(curve_kwargs, 1, None)
         (curve_kwargs,) = self._validate_curve_kwargs(
             1,
             name,
-            legend_metric,
+            None,
             "",
             curve_kwargs=curve_kwargs,
             removed_version="1.12",

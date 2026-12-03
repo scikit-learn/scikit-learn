@@ -1626,11 +1626,10 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
             f"(Positive class: {self.pos_label})" if self.pos_label is not None else ""
         )
 
-        legend_metric = self._get_legend_metric(curve_kwargs, 1, None)
         (curve_kwargs,) = self._validate_curve_kwargs(
             1,
             name,
-            legend_metric,
+            None,
             "",
             curve_kwargs=curve_kwargs,
             default_curve_kwargs={"marker": "s", "linestyle": "-"},
