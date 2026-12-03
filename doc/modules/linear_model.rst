@@ -2001,9 +2001,8 @@ problem. The current implementation is based on
 
 .. dropdown:: References
 
-  * Koenker, R., & Bassett Jr, G. (1978). `Regression quantiles.
-    <https://gib.people.uic.edu/RQ.pdf>`_
-    Econometrica: journal of the Econometric Society, 33-50.
+  * Koenker, R., & Bassett Jr, G. (1978). :doi:`Regression quantiles.
+    Econometrica: journal of the Econometric Society, 33-50 <10.2307/1913643>`.
 
   * Portnoy, S., & Koenker, R. (1997). :doi:`The Gaussian hare and the Laplacian
     tortoise: computability of squared-error versus absolute-error estimators.
