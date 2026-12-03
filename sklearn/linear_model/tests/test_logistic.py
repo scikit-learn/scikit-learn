@@ -1947,7 +1947,7 @@ def test_dtype_match(solver, fit_intercept, y, csr_container):
     if solver in ("sag", "saga") and fit_intercept:
         # FIXME: SAGA on sparse data fits the intercept inaccurately with the
         # default tol and max_iter parameters.
-        atol = 5e-1
+        atol = 2e-1 if len(set(y)) == 2 else 5e-1
 
     assert_allclose(lr_32.coef_, lr_32_sparse.coef_, atol=atol)
     assert_allclose(lr_64.coef_, lr_64_sparse.coef_, atol=atol)
