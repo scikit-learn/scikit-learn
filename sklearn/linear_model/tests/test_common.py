@@ -63,7 +63,7 @@ from sklearn.utils.fixes import CSR_CONTAINERS
         LassoLarsCV(),
         LassoLarsIC(),
         LinearRegression(),
-        LogisticRegression(l1_ratio=0.5, tol=1e-15),
+        LogisticRegression(l1_ratio=0.5, tol=1e-9),
         LogisticRegressionCV(
             alphas=10,
             tol=1e-6,
