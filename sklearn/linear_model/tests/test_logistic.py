@@ -1885,6 +1885,7 @@ def test_saga_vs_liblinear(global_random_seed, csr_container, l1_ratio):
 def test_dtype_match(solver, fit_intercept, y, csr_container):
     # Test that np.float32 input data is not cast to np.float64 when possible
     # and that the output is approximately the same no matter the input format.
+    # TODO(1.12): remove this skip when liblinear is removed
     if solver == "liblinear" and len(set(y)) > 2:
         pytest.skip("liblinear does not support multiclass classification")
     # TODO(scipy 1.17): remove once scipy >= 1.17 is minimal version.
