@@ -16,7 +16,9 @@ from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.linear_model import Ridge, RidgeClassifier
 from sklearn.model_selection import cross_validate
 from sklearn.pipeline import FunctionTransformer, make_pipeline
+from sklearn.utils import _array_api
 from sklearn.utils._array_api import (
+    _NUMPY_FITTED_ATTRS,
     _add_to_diagonal,
     _asarray_with_order,
     _atol_for_type,
@@ -606,6 +608,17 @@ class FitContextEstimator(BaseEstimator):
         return self
 
 
+@pytest.fixture
+def fit_context_estimator_stores_numpy(monkeypatch):
+    """Let `FitContextEstimator` store its fitted attributes as NumPy arrays."""
+    monkeypatch.setattr(
+        _array_api,
+        "_NUMPY_FITTED_ATTRS",
+        _NUMPY_FITTED_ATTRS | {"FitContextEstimator"},
+    )
+
+
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
 @skip_if_array_api_compat_not_configured
 def test_fit_context_converts_fitted_attributes_to_numpy():
     """Check that `_fit_context` converts the fitted attributes to NumPy when `fit`
@@ -628,6 +641,7 @@ def test_fit_context_converts_fitted_attributes_to_numpy():
     assert est.init is init
 
 
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
 @skip_if_array_api_compat_not_configured
 def test_fit_context_stores_native_fitted_attributes():
     """Check that `_fit_context` keeps the original arrays of top-level fitted
@@ -657,6 +671,7 @@ def test_fit_context_stores_native_fitted_attributes():
     assert native_array is X
 
 
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
 @skip_if_array_api_compat_not_configured
 def test_fit_context_replaces_native_fitted_attributes_at_every_fit():
     """Check that a refit replaces `_native_fitted_attributes` with a new dict."""
@@ -675,6 +690,7 @@ def test_fit_context_replaces_native_fitted_attributes_at_every_fit():
     assert numpy_array is est.X_
 
 
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
 @skip_if_array_api_compat_not_configured
 def test_fit_context_native_fitted_attributes_empty_for_numpy_input():
     """Check that nothing is stored natively when `fit` is given NumPy arrays."""
@@ -684,6 +700,7 @@ def test_fit_context_native_fitted_attributes_empty_for_numpy_input():
     assert est._native_fitted_attributes == {}
 
 
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
 @skip_if_array_api_compat_not_configured
 def test_move_estimator_to_drops_native_fitted_attributes():
     """Check that an estimator moved with `move_estimator_to` starts without the
@@ -700,6 +717,7 @@ def test_move_estimator_to_drops_native_fitted_attributes():
     assert not hasattr(moved, "_native_fitted_attributes")
 
 
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
 @skip_if_array_api_compat_not_configured
 def test_native_fitted_attributes_are_not_pickled():
     """Check that pickling drops `_native_fitted_attributes` and keeps the NumPy
@@ -719,6 +737,7 @@ def test_native_fitted_attributes_are_not_pickled():
     assert est._native_fitted_attributes
 
 
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
 @skip_if_array_api_compat_not_configured
 def test_get_fitted_attribute():
     """Check that `_get_fitted_attribute` returns the native copy when it is current,

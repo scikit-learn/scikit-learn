@@ -48,8 +48,10 @@ from sklearn.utils._array_api import (
     _is_numpy_namespace,
     _matching_numpy_dtype,
     _ravel,
+    _stores_fitted_attributes_as_numpy,
     _swapaxes,
     _unravel_index,
+    check_same_namespace,
     get_namespace,
     get_namespace_and_device,
     move_to,
@@ -1781,6 +1783,10 @@ class LogisticRegression(
             where classes are ordered as they are in ``self.classes_``.
         """
         check_is_fitted(self)
+        # TODO(#34604): remove this once all estimators store fitted attributes as
+        # NumPy.
+        if not _stores_fitted_attributes_as_numpy(self):
+            check_same_namespace(X, self, attribute="coef_", method="predict_proba")
 
         is_binary = size(self.classes_) <= 2
         if is_binary:
@@ -1808,6 +1814,10 @@ class LogisticRegression(
             Returns the log-probability of the sample for each class in the
             model, where classes are ordered as they are in ``self.classes_``.
         """
+        # TODO(#34604): remove this once all estimators store fitted attributes as
+        # NumPy.
+        if not _stores_fitted_attributes_as_numpy(self):
+            check_same_namespace(X, self, attribute="coef_", method="predict_log_proba")
         xp, _ = get_namespace(X)
         return xp.log(self.predict_proba(X))
 

@@ -27,6 +27,7 @@ from sklearn.utils._array_api import (
     _average,
     _expit,
     _get_fitted_attribute,
+    _stores_fitted_attributes_as_numpy,
     check_same_namespace,
     get_namespace,
     get_namespace_and_device,
@@ -384,6 +385,10 @@ class LinearClassifierMixin(ClassifierMixin):
             this class would be predicted.
         """
         check_is_fitted(self)
+        # TODO(#34604): remove this once all estimators store fitted attributes as
+        # NumPy.
+        if not _stores_fitted_attributes_as_numpy(self):
+            check_same_namespace(X, self, attribute="coef_", method="decision_function")
         X = validate_data(self, X, accept_sparse="csr", reset=False)
 
         # Everything follows `X`: the fitted attributes are moved to its namespace.
@@ -413,6 +418,10 @@ class LinearClassifierMixin(ClassifierMixin):
         y_pred : ndarray of shape (n_samples,)
             Vector containing the class labels for each sample.
         """
+        # TODO(#34604): remove this once all estimators store fitted attributes as
+        # NumPy.
+        if not _stores_fitted_attributes_as_numpy(self):
+            check_same_namespace(X, self, attribute="coef_", method="predict")
         xp, _, device = get_namespace_and_device(X)
         scores = self.decision_function(X)
         if len(scores.shape) == 1:

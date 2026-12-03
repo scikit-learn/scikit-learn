@@ -1135,13 +1135,25 @@ def move_estimator_to(estimator, xp, device):
     )
 
 
+# Names of the estimator classes whose fitted attributes are stored as NumPy arrays.
+# The other estimators still read their fitted attributes in the namespace of `X`.
+# TODO(#34604): remove this once the inference methods of all estimators with array
+# API support use `_get_fitted_attribute`.
+_NUMPY_FITTED_ATTRS = frozenset({"LogisticRegression", "LogisticRegressionCV"})
+
+
+def _stores_fitted_attributes_as_numpy(estimator):
+    """Return whether the fitted attributes of `estimator` are stored as NumPy."""
+    return type(estimator).__name__ in _NUMPY_FITTED_ATTRS
+
+
 def _store_fitted_attributes_as_numpy(estimator):
     """Store fitted attributes of `estimator` as NumPy arrays and keep original arrays.
 
     This function is called at the end of every `fit`, so that the fitted attributes
     (for example `coef_`) are stored in place as NumPy arrays whatever the namespace and
     device of the data the estimator was fitted on. Does nothing if `array_api_dispatch`
-    is off.
+    is off, or if the class of `estimator` is not in `_NUMPY_FITTED_ATTRS`.
 
     The original arrays are kept in `estimator._native_fitted_attributes`, a dict
     with this structure::
@@ -1169,6 +1181,9 @@ def _store_fitted_attributes_as_numpy(estimator):
     estimator : estimator object
         The estimator whose attributes are to be modified in place.
     """
+    if not _stores_fitted_attributes_as_numpy(estimator):
+        return
+
     if not get_config()["array_api_dispatch"]:
         # Without dispatch every input has already been converted to NumPy by
         # `check_array`, so there is nothing to do and no reason to pay for a walk.

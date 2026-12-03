@@ -70,6 +70,7 @@ from sklearn.utils._array_api import (
     NamespaceAndDevice,
     _atol_for_type,
     _max_precision_float_dtype,
+    _stores_fitted_attributes_as_numpy,
     assert_same_namespace_and_device,
     get_namespace,
     move_to,
@@ -411,13 +412,18 @@ def _yield_array_api_checks(estimator, only_numpy=False):
                     other_ns_and_device="string",
                     dtype_name=dtype_name,
                 )
-        # 4. Namespace/device consistency between fit and predict/transform
-        # Only test with one namespace to keep costs down
-        # There should be no dependency on the exact namespace used.
-        yield partial(
-            check_array_api_same_namespace,
-            array_namespace="array_api_strict",
-        )
+        # 4. Namespace/device consistency between fit and predict/transform Only test
+        # with one namespace to keep costs down There should be no dependency on the
+        # exact namespace used.
+        #
+        # TODO(#34604): estimators that store fitted attributes as NumPy do not raise if
+        # an array from another namespace is passed, they follow `X`. Remove this
+        # condition once all estimators do so.
+        if not _stores_fitted_attributes_as_numpy(estimator):
+            yield partial(
+                check_array_api_same_namespace,
+                array_namespace="array_api_strict",
+            )
 
 
 def _yield_all_checks(estimator, legacy: bool):
@@ -1213,11 +1219,22 @@ def check_array_api_input(
         key: value for key, value in vars(est).items() if isinstance(value, np.ndarray)
     }
 
-    # Fitted array attributes follow `X`, except `classes_`, which follows `y`.
+    # TODO(#34604): remove this, and the old branch below, together with
+    # `_NUMPY_FITTED_ATTRS`.
+    stores_numpy = _stores_fitted_attributes_as_numpy(est_xp)
+
     for attribute_name, attribute_value in array_attributes.items():
         est_xp_attr = getattr(est_xp, attribute_name)
-        expected = y_xp if attribute_name == "classes_" else X_xp
-        assert_same_namespace_and_device(est_xp_attr, expected, name=attribute_name)
+        if stores_numpy:
+            # All fitted arrays are NumPy arrays, `classes_` included.
+            assert isinstance(est_xp_attr, np.ndarray), (
+                f"'{attribute_name}' should be a NumPy array, got {type(est_xp_attr)}"
+            )
+        else:
+            # Fitted array attributes follow `X`, except `classes_`, which follows
+            # `y`.
+            expected = y_xp if attribute_name == "classes_" else X_xp
+            assert_same_namespace_and_device(est_xp_attr, expected, name=attribute_name)
 
         est_xp_attr_np = move_to(est_xp_attr, xp=np, device="cpu")
         if check_values:
