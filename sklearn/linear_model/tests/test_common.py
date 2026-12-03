@@ -63,7 +63,7 @@ from sklearn.utils.fixes import CSR_CONTAINERS
         LassoLarsCV(),
         LassoLarsIC(),
         LinearRegression(),
-        LogisticRegression(l1_ratio=0.5, solver="saga", tol=1e-15, max_iter=10_000),
+        LogisticRegression(l1_ratio=0.5, tol=1e-15),
         LogisticRegressionCV(
             alphas=10,
             tol=1e-6,
@@ -112,8 +112,6 @@ def test_balance_property(model, with_sample_weight, global_random_seed):
     rel = 2e-4  # test precision
     if isinstance(model, SGDRegressor):
         rel = 1e-1
-    elif hasattr(model, "solver") and model.solver == "saga":
-        rel = 1e-2
 
     rng = np.random.RandomState(global_random_seed)
     n_train, n_features, n_targets = 100, 10, None
