@@ -1214,6 +1214,8 @@ def _get_fitted_attribute(estimator, name, xp, device):
     copy is returned without any transfer. Otherwise the NumPy attribute is moved to
     `xp` and `device` with `move_to`, which copies it only if needed.
 
+    An attribute that is not an array, for example a Python float, is returned as it is.
+
     The estimator is not changed.
 
     Parameters
@@ -1222,7 +1224,7 @@ def _get_fitted_attribute(estimator, name, xp, device):
         A fitted estimator.
 
     name : str
-        Name of a fitted attribute that holds an array, for example `"coef_"`.
+        Name of a fitted attribute, for example `"coef_"`.
 
     xp : namespace
         Array API namespace of the result, typically the namespace of `X`.
@@ -1232,8 +1234,8 @@ def _get_fitted_attribute(estimator, name, xp, device):
 
     Returns
     -------
-    array : array of namespace `xp` on `device`
-        The fitted attribute `name`.
+    attribute : array of namespace `xp` on `device`, or any object
+        The value of the fitted attribute `name`.
     """
     numpy_array = getattr(estimator, name)
     native_fitted_attributes = getattr(estimator, "_native_fitted_attributes", {})
@@ -1243,6 +1245,9 @@ def _get_fitted_attribute(estimator, name, xp, device):
         # `is` compares objects, not values: it is false if `name` was set again.
         if stored_numpy_array is numpy_array:
             return native_array
+    if not hasattr(numpy_array, "__dlpack__"):
+        # Not an array (for example a float), so there is nothing to move.
+        return numpy_array
     return move_to(numpy_array, xp=xp, device=device)
 
 

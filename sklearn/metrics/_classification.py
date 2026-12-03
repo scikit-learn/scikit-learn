@@ -198,14 +198,17 @@ def _one_hot_encoding_multiclass_target(y_true, labels, target_xp, target_device
     Also return the classes provided by `LabelBinarizer` in additional to the
     integer encoded array.
     """
-    xp, _ = get_namespace(y_true)
+    xp, _, device = get_namespace_and_device(y_true)
 
     lb = LabelBinarizer()
     if labels is not None:
         lb = lb.fit(labels)
+        classes = lb.classes_
+        if not _is_numpy_namespace(xp):
+            classes = move_to(classes, xp=xp, device=device)
         # LabelBinarizer does not respect the order implied by labels, which
         # can be misleading.
-        if not xp.all(lb.classes_ == labels):
+        if not xp.all(classes == labels):
             warnings.warn(
                 f"Labels passed were {labels}. But this function "
                 "assumes labels are ordered lexicographically. "

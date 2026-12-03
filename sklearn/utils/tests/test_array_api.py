@@ -752,6 +752,11 @@ def test_get_fitted_attribute():
         result = _get_fitted_attribute(est, "X_", np_compat, "cpu")
         assert isinstance(result, numpy.ndarray)
 
+        # Attributes that are not arrays are returned as they are.
+        assert _get_fitted_attribute(est, "n_features_", namespace, device) == 2
+        est.intercept_ = 0.0
+        assert _get_fitted_attribute(est, "intercept_", namespace, device) == 0.0
+
 
 @skip_if_array_api_compat_not_configured
 def test_check_fitted_attribute():
