@@ -207,4 +207,49 @@ with config_context(enable_metadata_routing=True):
 # %%
 # Performance update
 # ------------------
-# TODO
+# Many estimators are faster in this release, without any change in user code. Some
+# improvements speed up a single core, which helps most when many models are fitted
+# in parallel, e.g. in a hyper-parameter search with `n_jobs=-1`. Others let a single
+# fit benefit more from all the cores of the machine.
+#
+# :class:`~ensemble.HistGradientBoostingClassifier` and
+# :class:`~ensemble.HistGradientBoostingRegressor` got most of the attention. Fit
+# times below are in seconds, with scikit-learn 1.9.1 → 1.10:
+#
+# - Binning the data and building the histograms are faster: on a single thread, a
+#   fit is 10 to 50% faster depending on the dataset, with the largest gains on
+#   categorical or binary features.
+# - Fitting with `sample_weight` on fewer than 200,000 samples no longer spends most
+#   of its time in binning: 5.2 → 0.9 for 100,000 x 30 samples on a single thread.
+# - The number of threads is now chosen from the size of the data instead of always
+#   using all the cores. This matters most with the conda-forge packages, whose
+#   OpenMP runtime lets idle threads sleep on recent desktop and laptop CPUs: on a
+#   desktop CPU with 24 cores, the covertype dataset (581,012 x 12) goes from 187 to
+#   7.9 (6.6 → 4.2 with the wheels from PyPI).
+# - It also helps on machines with many cores: on a server with 2 x 86 cores,
+#   covertype goes from 59 to 19, and the SUSY dataset (4,500,000 x 18) from 22 to
+#   11, even if a single fit is still not the best way to use such a machine.
+#
+# Other notable speed-ups, on the same desktop CPU:
+#
+# - The k-means++ initialization of :class:`~cluster.KMeans` and
+#   :class:`~cluster.MiniBatchKMeans` now runs in parallel: a `KMeans` fit on
+#   1,000,000 x 50 samples with 100 clusters goes from 6.3 to 1.2 seconds with 24
+#   threads.
+# - Queries on :class:`~neighbors.KDTree` and :class:`~neighbors.BallTree` now scale
+#   with the number of threads: a :class:`~neighbors.KNeighborsClassifier` prediction
+#   goes from 7.3 to 0.34 seconds with 24 threads (6.0 to 4.0 with one).
+# - :class:`~preprocessing.OneHotEncoder`, :class:`~preprocessing.OrdinalEncoder` and
+#   :class:`~preprocessing.TargetEncoder` are up to 2 times faster on integer
+#   categories, and up to 4 times faster on strings with `min_frequency`.
+# - With :ref:`array API support <array_api>` enabled, :class:`~linear_model.Ridge`
+#   now uses its `"cholesky"` solver on GPU arrays. Fitting 200,000 x 5,000 float32
+#   samples with PyTorch takes 0.9 seconds on the Intel Arc B580 GPU of this machine,
+#   against 4.3 seconds with NumPy on its CPU (1.1 against 13.5 seconds for an NVIDIA
+#   L4 GPU and the 8 vCPUs of its cloud instance).
+# - :class:`~linear_model.ElasticNetCV` and :class:`~linear_model.LassoCV` are up to
+#   4 times faster on sparse data, and :class:`~isotonic.IsotonicRegression` is 3
+#   times faster to fit.
+#
+# See the "Efficiency" entries of the :ref:`release notes <release_notes_1_10>` for
+# the full list.
