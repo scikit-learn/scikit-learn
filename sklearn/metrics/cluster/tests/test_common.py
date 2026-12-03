@@ -9,6 +9,7 @@ from sklearn.metrics.cluster import (
     adjusted_rand_score,
     calinski_harabasz_score,
     completeness_score,
+    contingency_matrix,
     davies_bouldin_score,
     fowlkes_mallows_score,
     homogeneity_score,
@@ -17,6 +18,10 @@ from sklearn.metrics.cluster import (
     rand_score,
     silhouette_score,
     v_measure_score,
+)
+from sklearn.metrics.tests.test_common import check_array_api_metric
+from sklearn.utils._array_api import (
+    yield_namespace_device_dtype_combinations,
 )
 from sklearn.utils._testing import assert_allclose
 
@@ -42,6 +47,12 @@ SUPERVISED_METRICS = {
     "normalized_mutual_info_score": normalized_mutual_info_score,
     "v_measure_score": v_measure_score,
     "fowlkes_mallows_score": fowlkes_mallows_score,
+}
+
+# Separate as `contingency_matrix` is only metric that returns array instead of float
+SUPERVISED_METRICS_CONTINGENCY = {
+    **SUPERVISED_METRICS,
+    "contingency_matrix": contingency_matrix,
 }
 
 UNSUPERVISED_METRICS = {
@@ -83,6 +94,21 @@ NORMALIZED_METRICS = [
     "fowlkes_mallows_score",
     "normalized_mutual_info_score",
 ]
+
+# Metrics yet supporting Array API
+METRICS_NOT_SUPPORTING_ARRAY_API = {
+    "adjusted_mutual_info_score",
+    "adjusted_rand_score",
+    "completeness_score",
+    "fowlkes_mallows_score",
+    "homogeneity_score",
+    "mutual_info_score",
+    "normalized_mutual_info_score",
+    "rand_score",
+    "silhouette_manhattan",
+    "silhouette_score",
+    "v_measure_score",
+}
 
 
 rng = np.random.RandomState(0)
@@ -232,3 +258,61 @@ def test_returned_value_consistency(name):
 
     assert isinstance(score, float)
     assert not isinstance(score, (np.float64, np.float32))
+
+
+def check_array_api_unsupervised_metric(
+    metric, array_namespace, device_name, dtype_name
+):
+    y_pred = np.array([1, 0, 1, 0, 1, 1, 0])
+    X = np.random.randint(10, size=(7, 10))
+
+    check_array_api_metric(
+        metric,
+        array_namespace,
+        device_name,
+        dtype_name,
+        a_np=X,
+        b_np=y_pred,
+    )
+
+
+def check_array_api_supervised_metric(metric, array_namespace, device, dtype_name):
+    # If `dtype_name` is not None, test with both the original float
+    # `dtype_name` along with the respective int dtype.
+    dtype_names = [dtype_name]
+    if dtype_name is not None:
+        dtype_names.append(dtype_name.replace("float", "int"))
+
+    for dt_name in dtype_names:
+        labels_true = np.array([0, 0, 1, 1, 2, 2], dtype=dt_name)
+        labels_pred = np.array([1, 0, 2, 1, 0, 2], dtype=dt_name)
+
+        check_array_api_metric(
+            metric,
+            array_namespace,
+            device,
+            dtype_name,  # This is used for atol so it needs to be float or None
+            labels_true,
+            labels_pred,
+        )
+
+
+def yield_metric_checker_combinations():
+    all_metrics = {**SUPERVISED_METRICS_CONTINGENCY, **UNSUPERVISED_METRICS}
+    for name in sorted(all_metrics.keys() - METRICS_NOT_SUPPORTING_ARRAY_API):
+        if name in SUPERVISED_METRICS_CONTINGENCY:
+            checker = check_array_api_supervised_metric
+        else:
+            checker = check_array_api_unsupervised_metric
+        yield pytest.param(all_metrics[name], checker, id=name)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("metric, check_func", yield_metric_checker_combinations())
+def test_array_api_compliance(
+    metric, array_namespace, device_name, dtype_name, check_func
+):
+    check_func(metric, array_namespace, device_name, dtype_name)

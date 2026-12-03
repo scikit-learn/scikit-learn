@@ -2,16 +2,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
-import numpy as np
-
 from sklearn.metrics._ranking import auc, roc_curve
 from sklearn.utils import _safe_indexing
 from sklearn.utils._plotting import (
     _BinaryClassifierCurveDisplayMixin,
     _check_param_lengths,
     _convert_to_list_leaving_none,
-    _deprecate_estimator_name,
-    _deprecate_y_pred_parameter,
     _despine,
     _LineTooltipMixin,
     _validate_style_kwargs,
@@ -68,27 +64,24 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
     name : str or list of str, default=None
         Name for labeling legend entries. The number of legend entries is determined
         by the `curve_kwargs` passed to `plot`, and is not affected by `name`.
-        To label each curve, provide a list of strings. To avoid labeling
-        individual curves that have the same appearance, this cannot be used in
-        conjunction with `curve_kwargs` being a dictionary or None. If a
-        string is provided, it will be used to either label the single legend entry
-        or if there are multiple legend entries, label each individual curve with
-        the same name. If still `None`, no name is shown in the legend.
 
-        .. versionadded:: 1.7
+        If a string is provided, it will be used to either label the single legend
+        entry or if there are multiple legend entries, label each individual curve
+        with the same name.
+
+        If a list is provided, it will be used to label each curve individually.
+        Passing a list will raise an error if `curve_kwargs` is not a list to avoid
+        labeling individual curves that have the same appearance.
+
+        If `None`, no name is shown in the legend.
+
+        .. versionchanged:: 1.7
+            `estimator_name` was deprecated in favor of `name` and now accepts
+            a list for plotting multiple curves.
 
     pos_label : int, float, bool or str, default=None
         The class considered the positive class when ROC AUC metrics computed.
         If not `None`, this value is displayed in the x- and y-axes labels.
-
-        .. versionadded:: 0.24
-
-    estimator_name : str, default=None
-        Name of estimator. If None, the estimator name is not shown.
-
-        .. deprecated:: 1.7
-            `estimator_name` is deprecated and will be removed in 1.9. Use `name`
-            instead.
 
     Attributes
     ----------
@@ -117,6 +110,8 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         (ROC) curve given an estimator and some data.
     RocCurveDisplay.from_predictions : Plot Receiver Operating Characteristic
         (ROC) curve given the true and predicted values.
+    RocCurveDisplay.from_cv_results : Plot multi-fold ROC curves given
+        cross-validation results.
     roc_auc_score : Compute the area under the ROC curve.
 
     Examples
@@ -144,13 +139,12 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         roc_auc=None,
         name=None,
         pos_label=None,
-        estimator_name="deprecated",
     ):
         self.fpr = fpr
         self.tpr = tpr
         self.thresholds = thresholds
         self.roc_auc = roc_auc
-        self.name = _deprecate_estimator_name(estimator_name, name, "1.7")
+        self.name = name
         self.pos_label = pos_label
 
     def _validate_plot_params(self, *, ax, name):
@@ -181,7 +175,6 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         plot_chance_level=False,
         chance_level_kw=None,
         despine=False,
-        **kwargs,
     ):
         """Plot visualization.
 
@@ -192,15 +185,19 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
             created.
 
         name : str or list of str, default=None
-            Name for labeling legend entries. The number of legend entries
-            is determined by `curve_kwargs`, and is not affected by `name`.
-            To label each curve, provide a list of strings. To avoid labeling
-            individual curves that have the same appearance, this cannot be used in
-            conjunction with `curve_kwargs` being a dictionary or None. If a
-            string is provided, it will be used to either label the single legend entry
-            or if there are multiple legend entries, label each individual curve with
-            the same name. If `None`, set to `name` provided at `RocCurveDisplay`
-            initialization. If still `None`, no name is shown in the legend.
+            Name for labeling legend entries. The number of legend entries is determined
+            by the `curve_kwargs` passed to `plot`, and is not affected by `name`.
+
+            If a string is provided, it will be used to either label the single legend
+            entry or if there are multiple legend entries, label each individual curve
+            with the same name.
+
+            If a list is provided, it will be used to label each curve individually.
+            Passing a list will raise an error if `curve_kwargs` is not a list to avoid
+            labeling individual curves that have the same appearance.
+
+            If `None`, set to `name` provided at `RocCurveDisplay` initialization. If
+            still `None`, no name is shown in the legend.
 
             .. versionadded:: 1.7
 
@@ -232,13 +229,6 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
 
             .. versionadded:: 1.6
 
-        **kwargs : dict
-            Keyword arguments to be passed to matplotlib's `plot`.
-
-            .. deprecated:: 1.7
-                kwargs is deprecated and will be removed in 1.9. Pass matplotlib
-                arguments to `curve_kwargs` as a dictionary instead.
-
         Returns
         -------
         display : :class:`~sklearn.metrics.RocCurveDisplay`
@@ -248,14 +238,9 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
             ax=ax, name=name
         )
         n_curves = len(fpr)
-        if not isinstance(curve_kwargs, list) and n_curves > 1:
-            if roc_auc:
-                legend_metric = {"mean": np.mean(roc_auc), "std": np.std(roc_auc)}
-            else:
-                legend_metric = {"mean": None, "std": None}
-        else:
-            roc_auc = roc_auc if roc_auc is not None else [None] * n_curves
-            legend_metric = {"metric": roc_auc}
+        roc_auc, legend_metric = self._get_legend_metric(
+            curve_kwargs, n_curves, roc_auc
+        )
 
         curve_kwargs = self._validate_curve_kwargs(
             n_curves,
@@ -263,7 +248,11 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
             legend_metric,
             "AUC",
             curve_kwargs=curve_kwargs,
-            **kwargs,
+            default_multi_curve_kwargs={
+                "alpha": 0.5,
+                "linestyle": "--",
+                "color": "blue",
+            },
         )
 
         default_chance_level_line_kw = {
@@ -336,7 +325,6 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         plot_chance_level=False,
         chance_level_kw=None,
         despine=False,
-        **kwargs,
     ):
         """Create a ROC Curve display from an estimator.
 
@@ -406,13 +394,6 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
 
             .. versionadded:: 1.6
 
-        **kwargs : dict
-            Keyword arguments to be passed to matplotlib's `plot`.
-
-            .. deprecated:: 1.7
-                kwargs is deprecated and will be removed in 1.9. Pass matplotlib
-                arguments to `curve_kwargs` as a dictionary instead.
-
         Returns
         -------
         display : :class:`~sklearn.metrics.RocCurveDisplay`
@@ -423,6 +404,8 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         roc_curve : Compute Receiver operating characteristic (ROC) curve.
         RocCurveDisplay.from_predictions : ROC Curve visualization given the
             probabilities of scores of a classifier.
+        RocCurveDisplay.from_cv_results : Plot multi-fold ROC curves given
+            cross-validation results.
         roc_auc_score : Compute the area under the ROC curve.
 
         Examples
@@ -462,14 +445,13 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
             plot_chance_level=plot_chance_level,
             chance_level_kw=chance_level_kw,
             despine=despine,
-            **kwargs,
         )
 
     @classmethod
     def from_predictions(
         cls,
         y_true,
-        y_score=None,
+        y_score,
         *,
         sample_weight=None,
         drop_intermediate=True,
@@ -480,8 +462,6 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         plot_chance_level=False,
         chance_level_kw=None,
         despine=False,
-        y_pred="deprecated",
-        **kwargs,
     ):
         """Plot ROC curve given the true and predicted values.
 
@@ -499,8 +479,8 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
 
         y_score : array-like of shape (n_samples,)
             Target scores, can either be probability estimates of the positive
-            class, confidence values, or non-thresholded measure of decisions
-            (as returned by “decision_function” on some classifiers).
+            class or non-thresholded decision values (as returned by
+            :term:`decision_function` on some classifiers).
 
             .. versionadded:: 1.7
                 `y_pred` has been renamed to `y_score`.
@@ -548,22 +528,6 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
 
             .. versionadded:: 1.6
 
-        y_pred : array-like of shape (n_samples,)
-            Target scores, can either be probability estimates of the positive
-            class, confidence values, or non-thresholded measure of decisions
-            (as returned by “decision_function” on some classifiers).
-
-            .. deprecated:: 1.7
-                `y_pred` is deprecated and will be removed in 1.9. Use
-                `y_score` instead.
-
-        **kwargs : dict
-            Additional keywords arguments passed to matplotlib `plot` function.
-
-            .. deprecated:: 1.7
-                kwargs is deprecated and will be removed in 1.9. Pass matplotlib
-                arguments to `curve_kwargs` as a dictionary instead.
-
         Returns
         -------
         display : :class:`~sklearn.metrics.RocCurveDisplay`
@@ -574,6 +538,8 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         roc_curve : Compute Receiver operating characteristic (ROC) curve.
         RocCurveDisplay.from_estimator : ROC Curve visualization given an
             estimator and some data.
+        RocCurveDisplay.from_cv_results : Plot multi-fold ROC curves given
+            cross-validation results.
         roc_auc_score : Compute the area under the ROC curve.
 
         Examples
@@ -592,7 +558,6 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         <...>
         >>> plt.show()
         """
-        y_score = _deprecate_y_pred_parameter(y_score, y_pred, "1.7")
         pos_label_validated, name = cls._validate_from_predictions_params(
             y_true, y_score, sample_weight=sample_weight, pos_label=pos_label, name=name
         )
@@ -621,7 +586,6 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
             plot_chance_level=plot_chance_level,
             chance_level_kw=chance_level_kw,
             despine=despine,
-            **kwargs,
         )
 
     @classmethod
@@ -676,22 +640,26 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
 
         pos_label : int, float, bool or str, default=None
             The class considered as the positive class when computing the ROC AUC
-            metrics. By default, `estimators.classes_[1]` is considered
-            as the positive class.
+            metrics. By default, `estimator.classes_[1]` (using `estimator` from
+            `cv_results`) is considered as the positive class.
 
         ax : matplotlib axes, default=None
             Axes object to plot on. If `None`, a new figure and axes is
             created.
 
         name : str or list of str, default=None
-            Name for labeling legend entries. The number of legend entries
-            is determined by `curve_kwargs`, and is not affected by `name`.
-            To label each curve, provide a list of strings. To avoid labeling
-            individual curves that have the same appearance, this cannot be used in
-            conjunction with `curve_kwargs` being a dictionary or None. If a
-            string is provided, it will be used to either label the single legend entry
-            or if there are multiple legend entries, label each individual curve with
-            the same name. If `None`, no name is shown in the legend.
+            Name for labeling legend entries. The number of legend entries is determined
+            by the `curve_kwargs` passed to `plot`, and is not affected by `name`.
+
+            If a string is provided, it will be used to either label the single legend
+            entry or if there are multiple legend entries, label each individual curve
+            with the same name.
+
+            If a list is provided, it will be used to label each curve individually.
+            Passing a list will raise an error if `curve_kwargs` is not a list to avoid
+            labeling individual curves that have the same appearance.
+
+            If `None`, no name is shown in the legend.
 
         curve_kwargs : dict or list of dict, default=None
             Keywords arguments to be passed to matplotlib's `plot` function
@@ -720,8 +688,8 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         See Also
         --------
         roc_curve : Compute Receiver operating characteristic (ROC) curve.
-            RocCurveDisplay.from_estimator : ROC Curve visualization given an
-            estimator and some data.
+        RocCurveDisplay.from_estimator : Plot Receiver Operating Characteristic
+            (ROC) curve given an estimator and some data.
         RocCurveDisplay.from_predictions : ROC Curve visualization given the
             probabilities of scores of a classifier.
         roc_auc_score : Compute the area under the ROC curve.
@@ -741,12 +709,11 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         <...>
         >>> plt.show()
         """
-        pos_label_ = cls._validate_from_cv_results_params(
+        cls._validate_from_cv_results_params(
             cv_results,
             X,
             y,
             sample_weight=sample_weight,
-            pos_label=pos_label,
         )
 
         fpr_folds, tpr_folds, thresholds_folds, auc_folds = [], [], [], []
@@ -754,11 +721,11 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
             cv_results["estimator"], cv_results["indices"]["test"]
         ):
             y_true = _safe_indexing(y, test_indices)
-            y_pred, _ = _get_response_values_binary(
+            y_score, pos_label_ = _get_response_values_binary(
                 estimator,
                 _safe_indexing(X, test_indices),
                 response_method=response_method,
-                pos_label=pos_label_,
+                pos_label=pos_label,
             )
             sample_weight_fold = (
                 None
@@ -767,7 +734,7 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
             )
             fpr, tpr, thresholds = roc_curve(
                 y_true,
-                y_pred,
+                y_score,
                 pos_label=pos_label_,
                 sample_weight=sample_weight_fold,
                 drop_intermediate=drop_intermediate,

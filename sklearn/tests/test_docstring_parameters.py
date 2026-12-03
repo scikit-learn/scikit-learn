@@ -15,10 +15,7 @@ import sklearn
 from sklearn.datasets import make_classification
 
 # make it possible to discover experimental estimators when calling `all_estimators`
-from sklearn.experimental import (
-    enable_halving_search_cv,  # noqa: F401
-    enable_iterative_imputer,  # noqa: F401
-)
+from sklearn.experimental import enable_halving_search_cv  # noqa: F401
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import FunctionTransformer
 from sklearn.utils import all_estimators
@@ -38,7 +35,6 @@ from sklearn.utils.estimator_checks import (
 # FutureWarnings
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", FutureWarning)
-    # mypy error: Module has no attribute "__path__"
     sklearn_path = [os.path.dirname(sklearn.__file__)]
     PUBLIC_MODULES = set(
         [
@@ -55,8 +51,9 @@ _DOCSTRING_IGNORES = [
     "sklearn.utils.deprecation.load_mlcomp",
     "sklearn.pipeline.make_pipeline",
     "sklearn.pipeline.make_union",
-    "sklearn.utils.extmath.safe_sparse_dot",
     "HalfBinomialLoss",
+    "ScoringMonitorLog",  # dataclass
+    "RecordingCallback",  # private callback for testing
 ]
 
 # Methods where y param should be ignored if y=None by default
@@ -70,6 +67,11 @@ _METHODS_IGNORE_NONE_Y = [
 ]
 
 
+# TODO(1.12): remove filter
+@pytest.mark.filterwarnings(
+    "ignore:The sklearn.experimental.enable_hist_gradient_boosting module is "
+    "deprecated:FutureWarning"
+)
 def test_docstring_parameters():
     # Test module docstring formatting
 
@@ -150,7 +152,7 @@ def test_docstring_parameters():
 
 
 def _construct_searchcv_instance(SearchCV):
-    return SearchCV(LogisticRegression(), {"C": [0.1, 1]})
+    return SearchCV(LogisticRegression(), {"alpha": [0.1, 1]})
 
 
 def _construct_compose_pipeline_instance(Estimator):
@@ -172,6 +174,8 @@ def _construct_sparse_coder(Estimator):
     return Estimator(dictionary=dictionary)
 
 
+# TODO(1.14): remove filterwarnings with deprecation period of C and Cs
+@pytest.mark.filterwarnings("ignore:.*'C.*?' was deprecated.*:FutureWarning")
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("name, Estimator", all_estimators())
 def test_fit_docstring_attributes(name, Estimator):
@@ -220,14 +224,10 @@ def test_fit_docstring_attributes(name, Estimator):
     elif Estimator.__name__ == "TSNE":
         # default raises an error, perplexity must be less than n_samples
         est.set_params(perplexity=2)
-    # TODO(1.9) remove
-    elif Estimator.__name__ == "KBinsDiscretizer":
-        # default raises an FutureWarning if quantile method is at default "warn"
-        est.set_params(quantile_method="averaged_inverted_cdf")
-    # TODO(1.9) remove
-    elif Estimator.__name__ == "MDS":
-        # default raises a FutureWarning
-        est.set_params(n_init=1)
+    # TODO(1.11) remove completely
+    elif Estimator.__name__ == "LogisticRegressionCV":
+        # default 'scoring' value creates a FutureWarning
+        est.set_params(scoring="neg_log_loss")
 
     # Low max iter to speed up tests: we are only interested in checking the existence
     # of fitted attributes. This should be invariant to whether it has converged or not.

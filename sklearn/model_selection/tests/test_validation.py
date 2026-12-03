@@ -2,11 +2,9 @@
 
 import os
 import re
-import sys
 import tempfile
 import warnings
 from functools import partial
-from io import StringIO
 from time import sleep
 
 import numpy as np
@@ -14,7 +12,8 @@ import pytest
 from scipy.sparse import issparse
 
 from sklearn import config_context
-from sklearn.base import BaseEstimator, ClassifierMixin, clone
+from sklearn.base import BaseEstimator, ClassifierMixin, clone, is_classifier
+from sklearn.callback._testing.callbacks import RecordingCallback
 from sklearn.cluster import KMeans
 from sklearn.datasets import (
     load_diabetes,
@@ -24,12 +23,12 @@ from sklearn.datasets import (
     make_multilabel_classification,
     make_regression,
 )
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.exceptions import FitFailedWarning, UnsetMetadataPassedError
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import (
     LogisticRegression,
-    PassiveAggressiveClassifier,
     Ridge,
     RidgeClassifier,
     SGDClassifier,
@@ -84,14 +83,24 @@ from sklearn.tests.metadata_routing_common import (
     check_recorded_metadata,
 )
 from sklearn.utils import shuffle
-from sklearn.utils._mocking import CheckingClassifier, MockDataFrame
+from sklearn.utils._array_api import (
+    _atol_for_type,
+    move_to,
+    yield_namespace_device_dtype_combinations,
+)
+from sklearn.utils._mocking import CheckingClassifier
 from sklearn.utils._testing import (
+    _array_api_for_tests,
+    _convert_container,
     assert_allclose,
     assert_almost_equal,
     assert_array_almost_equal,
     assert_array_equal,
+    skip_if_use_threading_backend_with_high_parallelism,
 )
+from sklearn.utils.estimator_checks import _NotAnArray
 from sklearn.utils.fixes import COO_CONTAINERS, CSR_CONTAINERS
+from sklearn.utils.metadata_routing import process_routing
 from sklearn.utils.validation import _num_samples
 
 
@@ -333,6 +342,9 @@ def test_cross_validate_many_jobs():
     cross_validate(grid, X, y, n_jobs=2)
 
 
+# TODO(1.12): remove the filterwarnings when the default value of average in
+# precision_recall_fscore_support is changed.
+@pytest.mark.filterwarnings("ignore:.*default value of `average`.*:FutureWarning")
 def test_cross_validate_invalid_scoring_param():
     X, y = make_classification(random_state=0)
     estimator = MockClassifier()
@@ -383,6 +395,14 @@ def test_cross_validate_invalid_scoring_param():
 
     with pytest.warns(UserWarning, match=warning_message):
         cross_validate(estimator, X, y, scoring={"foo": multiclass_scorer})
+
+
+def test_cross_validate_array_function_not_called():
+    """Check that `__array_function__` (NEP18) is not called."""
+    X = _NotAnArray([[1, 1], [1, 2], [1, 3], [1, 4], [2, 1], [2, 2], [2, 3], [2, 4]])
+    y = _NotAnArray([1, 1, 1, 2, 2, 2, 1, 1])
+    estimator = LogisticRegression()
+    cross_validate(estimator, X, y, cv=2)
 
 
 def test_cross_validate_nested_estimator():
@@ -622,23 +642,34 @@ def test_cross_val_score_predict_groups():
             cross_val_predict(estimator=clf, X=X, y=y, cv=cv)
 
 
-def test_cross_val_score_pandas():
-    # check cross_val_score doesn't destroy pandas dataframe
-    types = [(MockDataFrame, MockDataFrame)]
-    try:
-        from pandas import DataFrame, Series
+@pytest.mark.parametrize(
+    ["input_type", "target_type"],
+    [
+        ("pandas", "series"),
+        ("polars", "polars_series"),
+        ("pyarrow", "pyarrow_array"),
+    ],
+)
+def test_cross_val_and_permutation_test_on_dataframe(input_type, target_type):
+    """Test that cross_val_predict, cross_val_score and permutation_test_score don't
+    destroy dataframes"""
+    # X dataframe, y series
+    # 3 fold cross val is used so we need at least 3 samples per class
+    X_df = _convert_container(X, input_type)
+    y_ser = _convert_container(y2, target_type)
+    input_type = type(X_df)
+    target_type = type(y_ser)
 
-        types.append((Series, DataFrame))
-    except ImportError:
-        pass
-    for TargetType, InputFeatureType in types:
-        # X dataframe, y series
-        # 3 fold cross val is used so we need at least 3 samples per class
-        X_df, y_ser = InputFeatureType(X), TargetType(y2)
-        check_df = lambda x: isinstance(x, InputFeatureType)
-        check_series = lambda x: isinstance(x, TargetType)
-        clf = CheckingClassifier(check_X=check_df, check_y=check_series)
-        cross_val_score(clf, X_df, y_ser, cv=3)
+    def check_df(x):
+        return isinstance(x, input_type)
+
+    def check_series(x):
+        return isinstance(x, target_type)
+
+    clf = CheckingClassifier(check_X=check_df, check_y=check_series)
+    cross_val_predict(clf, X_df, y_ser, cv=3)
+    cross_val_score(clf, X_df, y_ser, cv=3)
+    permutation_test_score(clf, X_df, y_ser)
 
 
 def test_cross_val_score_mask():
@@ -878,6 +909,25 @@ def test_permutation_test_score_params():
     permutation_test_score(clf, X, y, params={"sample_weight": np.ones(10)})
 
 
+def test_permutation_test_score_warns_when_y_constant_within_groups():
+    """Permuting within groups leaves y unchanged when each group has one value."""
+    rng = np.random.RandomState(0)
+    groups = np.repeat(np.arange(6), 5)
+    y = np.repeat([0, 1, 0, 1, 1, 0], 5)
+    X = rng.normal(size=(y.shape[0], 3))
+    with pytest.warns(UserWarning, match="single value of `y`"):
+        score, permutation_scores, pvalue = permutation_test_score(
+            LogisticRegression(),
+            X,
+            y,
+            groups=groups,
+            cv=GroupKFold(3),
+            n_permutations=5,
+        )
+    assert_array_equal(permutation_scores, np.full(5, score))
+    assert pvalue == 1.0
+
+
 def test_cross_val_score_allow_nans():
     # Check that cross_val_score allows input data with NaNs
     X = np.arange(200, dtype=np.float64).reshape(10, -1)
@@ -971,7 +1021,7 @@ def test_cross_val_predict(coo_container):
     )
     with pytest.warns(RuntimeWarning, match=warning_message):
         cross_val_predict(
-            LogisticRegression(solver="liblinear"),
+            LogisticRegression(),
             X,
             y,
             method="predict_proba",
@@ -979,6 +1029,7 @@ def test_cross_val_predict(coo_container):
         )
 
 
+@skip_if_use_threading_backend_with_high_parallelism
 def test_cross_val_predict_decision_function_shape():
     X, y = make_classification(n_classes=2, n_samples=50, random_state=0)
 
@@ -1105,24 +1156,6 @@ def test_cross_val_predict_input_types(coo_container):
     assert_array_equal(predictions.shape, (150,))
 
 
-def test_cross_val_predict_pandas():
-    # check cross_val_score doesn't destroy pandas dataframe
-    types = [(MockDataFrame, MockDataFrame)]
-    try:
-        from pandas import DataFrame, Series
-
-        types.append((Series, DataFrame))
-    except ImportError:
-        pass
-    for TargetType, InputFeatureType in types:
-        # X dataframe, y series
-        X_df, y_ser = InputFeatureType(X), TargetType(y2)
-        check_df = lambda x: isinstance(x, InputFeatureType)
-        check_series = lambda x: isinstance(x, TargetType)
-        clf = CheckingClassifier(check_X=check_df, check_y=check_series)
-        cross_val_predict(clf, X_df, y_ser, cv=3)
-
-
 def test_cross_val_predict_unbalanced():
     X, y = make_classification(
         n_samples=100,
@@ -1134,7 +1167,7 @@ def test_cross_val_predict_unbalanced():
     )
     # Change the first sample to a new class
     y[0] = 2
-    clf = LogisticRegression(random_state=1)
+    clf = LogisticRegression()
     cv = StratifiedKFold(n_splits=2)
     train, test = list(cv.split(X, y))
     yhat_proba = cross_val_predict(clf, X, y, cv=cv, method="predict_proba")
@@ -1209,7 +1242,7 @@ def test_learning_curve():
         assert_array_almost_equal(test_scores.mean(axis=1), np.linspace(0.1, 1.0, 10))
 
         # Cannot use assert_array_almost_equal for fit and score times because
-        # the values are hardware-dependant
+        # the values are hardware-dependent
         assert fit_times.dtype == "float64"
         assert score_times.dtype == "float64"
 
@@ -1248,7 +1281,7 @@ def test_learning_curve_unsupervised():
     assert_array_almost_equal(test_scores.mean(axis=1), np.linspace(0.1, 1.0, 10))
 
 
-def test_learning_curve_verbose():
+def test_learning_curve_verbose(capsys):
     X, y = make_classification(
         n_samples=30,
         n_features=1,
@@ -1259,19 +1292,8 @@ def test_learning_curve_verbose():
         random_state=0,
     )
     estimator = MockImprovingEstimator(20)
-
-    old_stdout = sys.stdout
-    sys.stdout = StringIO()
-    try:
-        train_sizes, train_scores, test_scores = learning_curve(
-            estimator, X, y, cv=3, verbose=1
-        )
-    finally:
-        out = sys.stdout.getvalue()
-        sys.stdout.close()
-        sys.stdout = old_stdout
-
-    assert "[learning_curve]" in out
+    learning_curve(estimator, X, y, cv=3, verbose=1)
+    assert "[learning_curve]" in capsys.readouterr().out
 
 
 def test_learning_curve_incremental_learning_not_possible():
@@ -1351,7 +1373,7 @@ def test_learning_curve_batch_and_incremental_learning_are_equal():
         random_state=0,
     )
     train_sizes = np.linspace(0.2, 1.0, 5)
-    estimator = PassiveAggressiveClassifier(max_iter=1, tol=None, shuffle=False)
+    estimator = SGDClassifier(max_iter=1, tol=None, shuffle=False)
 
     train_sizes_inc, train_scores_inc, test_scores_inc = learning_curve(
         estimator,
@@ -1470,7 +1492,9 @@ def test_learning_curve_with_shuffle():
     groups = np.array([1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 4, 4, 4, 4])
     # Splits on these groups fail without shuffle as the first iteration
     # of the learning curve doesn't contain label 4 in the training set.
-    estimator = PassiveAggressiveClassifier(max_iter=5, tol=None, shuffle=False)
+    estimator = SGDClassifier(
+        max_iter=5, tol=None, shuffle=False, learning_rate="pa1", eta0=1
+    )
 
     cv = GroupKFold(n_splits=2)
     train_sizes_batch, train_scores_batch, test_scores_batch = learning_curve(
@@ -1522,6 +1546,7 @@ def test_learning_curve_with_shuffle():
     )
 
 
+@skip_if_use_threading_backend_with_high_parallelism
 def test_learning_curve_params():
     X = np.arange(100).reshape(10, 10)
     y = np.array([0] * 5 + [1] * 5)
@@ -1563,30 +1588,6 @@ def test_learning_curve_incremental_learning_params():
             train_sizes=np.linspace(0.1, 1.0, 10),
             error_score="raise",
         )
-
-    err_msg = "Fit parameter sample_weight has length 3; expected"
-    with pytest.raises(AssertionError, match=err_msg):
-        learning_curve(
-            estimator,
-            X,
-            y,
-            cv=3,
-            exploit_incremental_learning=True,
-            train_sizes=np.linspace(0.1, 1.0, 10),
-            error_score="raise",
-            params={"sample_weight": np.ones(3)},
-        )
-
-    learning_curve(
-        estimator,
-        X,
-        y,
-        cv=3,
-        exploit_incremental_learning=True,
-        train_sizes=np.linspace(0.1, 1.0, 10),
-        error_score="raise",
-        params={"sample_weight": np.ones(2)},
-    )
 
 
 def test_validation_curve():
@@ -1892,7 +1893,7 @@ def test_gridsearchcv_cross_val_predict_with_method():
     iris = load_iris()
     X, y = iris.data, iris.target
     X, y = shuffle(X, y, random_state=0)
-    est = GridSearchCV(LogisticRegression(random_state=42), {"C": [0.1, 1]}, cv=2)
+    est = GridSearchCV(LogisticRegression(), {"alpha": [0.1, 1]}, cv=2)
     for method in ["decision_function", "predict_proba", "predict_log_proba"]:
         check_cross_val_predict_multiclass(est, X, y, method)
 
@@ -1906,7 +1907,7 @@ def test_cross_val_predict_with_method_multilabel_ovr():
     X, y = make_multilabel_classification(
         n_samples=n_samp, n_labels=3, n_classes=n_classes, n_features=5, random_state=42
     )
-    est = OneVsRestClassifier(LogisticRegression(solver="liblinear", random_state=0))
+    est = OneVsRestClassifier(LogisticRegression())
     for method in ["predict_proba", "decision_function"]:
         check_cross_val_predict_binary(est, X, y, method=method)
 
@@ -2057,26 +2058,6 @@ def test_score_memmap():
                 sleep(1.0)
 
 
-def test_permutation_test_score_pandas():
-    # check permutation_test_score doesn't destroy pandas dataframe
-    types = [(MockDataFrame, MockDataFrame)]
-    try:
-        from pandas import DataFrame, Series
-
-        types.append((Series, DataFrame))
-    except ImportError:
-        pass
-    for TargetType, InputFeatureType in types:
-        # X dataframe, y series
-        iris = load_iris()
-        X, y = iris.data, iris.target
-        X_df, y_ser = InputFeatureType(X), TargetType(y)
-        check_df = lambda x: isinstance(x, InputFeatureType)
-        check_series = lambda x: isinstance(x, TargetType)
-        clf = CheckingClassifier(check_X=check_df, check_y=check_series)
-        permutation_test_score(clf, X_df, y_ser)
-
-
 def test_fit_and_score_failing():
     # Create a failing classifier to deliberately fail
     failing_clf = FailingClassifier(FailingClassifier.FAILING_PARAMETER)
@@ -2124,6 +2105,84 @@ def test_fit_and_score_working():
     )
     result = _fit_and_score(**fit_and_score_args)
     assert result["parameters"] == fit_and_score_args["parameters"]
+
+
+@config_context(enable_metadata_routing=True)
+@pytest.mark.parametrize("callbacks_owner", ["meta-estimator", "sub-estimator"])
+def test_fit_and_score_with_callback_metadata(callbacks_owner):
+    """Test _fit_and_score with callbacks metadata.
+
+    Test with X_val and y_val metadata having the same length as X, to verify that it
+    does not get split like sample_weights or other metadata with the same length as X.
+    Also add another callback metadata with X's length to verify it does get split.
+    """
+    X, y = make_classification(n_samples=30, random_state=0)
+    X_val, y_val = make_classification(n_samples=30, random_state=0)
+    arg_to_split = np.ones(len(X))
+
+    cb_no_split = (
+        RecordingCallback()
+        .set_on_fit_task_begin_request(requested_arg_begin="X_val")
+        .set_on_fit_task_end_request(requested_arg_end="y_val")
+    )
+    cb_split = (
+        RecordingCallback()
+        .set_on_fit_task_begin_request(requested_arg_begin="arg_to_split")
+        .set_on_fit_task_end_request(requested_arg_end="arg_to_split")
+    )
+
+    est = LogisticRegression(solver="lbfgs")
+    search = GridSearchCV(est, {"alpha": [1]})
+    owner = search if callbacks_owner == "meta-estimator" else est
+    owner.set_callbacks(cb_no_split, cb_split)
+
+    # Route the metadata, as a meta-estimator does before calling `_fit_and_score`.
+    routed_params = process_routing(
+        search, "fit", X_val=X_val, y_val=y_val, arg_to_split=arg_to_split
+    )
+
+    train, test = next(ShuffleSplit().split(X))
+    _fit_and_score(
+        estimator=est,
+        X=X,
+        y=y,
+        scorer=make_scorer(accuracy_score),
+        train=train,
+        test=test,
+        verbose=0,
+        parameters={"max_iter": 100, "tol": 0.1},
+        fit_params=routed_params.estimator.fit,
+        score_params=routed_params.scorer.score,
+        caller=search,
+        callback_ctx=search._init_callback_context(),
+        callback_params=routed_params.callback,
+        error_score="raise",
+    )
+
+    # The last lbfgs task of LogisticRegression is a fake task: its on_fit_task_end
+    # hook does not get metadata.
+    n_fake_tasks = 1 if callbacks_owner == "sub-estimator" else 0
+
+    for callback, expected_n_samples in ((cb_no_split, len(X)), (cb_split, len(train))):
+        begin_args = [
+            rec["kwargs"]["requested_arg_begin"]
+            for rec in callback.record
+            if rec["name"] == "on_fit_task_begin"
+        ]
+        end_args = [
+            rec["kwargs"]["requested_arg_end"]
+            for rec in callback.record
+            if rec["name"] == "on_fit_task_end"
+        ]
+        assert begin_args
+        assert [arg.shape[0] for arg in begin_args] == [expected_n_samples] * len(
+            begin_args
+        )
+        assert end_args
+        assert sum(arg is None for arg in end_args) == n_fake_tasks
+        assert [arg.shape[0] for arg in end_args if arg is not None] == [
+            expected_n_samples
+        ] * (len(end_args) - n_fake_tasks)
 
 
 class DataDependentFailingClassifier(BaseEstimator):
@@ -2468,35 +2527,6 @@ def test_cross_validate_return_indices(global_random_seed):
 # ======================================================
 
 
-# TODO(1.8): remove `learning_curve`, `validation_curve` and `permutation_test_score`.
-@pytest.mark.parametrize(
-    "func, extra_args",
-    [
-        (learning_curve, {}),
-        (permutation_test_score, {}),
-        (validation_curve, {"param_name": "alpha", "param_range": np.array([1])}),
-    ],
-)
-def test_fit_param_deprecation(func, extra_args):
-    """Check that we warn about deprecating `fit_params`."""
-    with pytest.warns(FutureWarning, match="`fit_params` is deprecated"):
-        func(
-            estimator=ConsumingClassifier(), X=X, y=y, cv=2, fit_params={}, **extra_args
-        )
-
-    with pytest.raises(
-        ValueError, match="`params` and `fit_params` cannot both be provided"
-    ):
-        func(
-            estimator=ConsumingClassifier(),
-            X=X,
-            y=y,
-            fit_params={},
-            params={},
-            **extra_args,
-        )
-
-
 @pytest.mark.parametrize(
     "func, extra_args",
     [
@@ -2530,7 +2560,8 @@ def test_groups_with_routing_validation(func, extra_args):
         (cross_val_score, {}),
         (cross_val_predict, {}),
         (learning_curve, {}),
-        (permutation_test_score, {}),
+        # Few permutations: this test only checks the params=None code path.
+        (permutation_test_score, {"n_permutations": 5}),
         (validation_curve, {"param_name": "alpha", "param_range": np.array([1])}),
     ],
 )
@@ -2593,6 +2624,7 @@ def test_passed_unrequested_metadata(func, extra_args):
         )
 
 
+@skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize(
     "func, extra_args",
     [
@@ -2600,7 +2632,7 @@ def test_passed_unrequested_metadata(func, extra_args):
         (cross_val_score, {}),
         (cross_val_predict, {}),
         (learning_curve, {}),
-        (permutation_test_score, {}),
+        (permutation_test_score, {"n_permutations": 20}),
         (validation_curve, {"param_name": "alpha", "param_range": np.array([1])}),
     ],
 )
@@ -2617,8 +2649,12 @@ def test_validation_functions_routing(func, extra_args):
         groups="split_groups", metadata="split_metadata"
     )
     estimator_registry = _Registry()
-    estimator = ConsumingClassifier(registry=estimator_registry).set_fit_request(
-        sample_weight="fit_sample_weight", metadata="fit_metadata"
+    estimator = (
+        ConsumingClassifier(registry=estimator_registry)
+        .set_fit_request(sample_weight="fit_sample_weight", metadata="fit_metadata")
+        .set_partial_fit_request(
+            sample_weight="fit_sample_weight", metadata="fit_metadata"
+        )
     )
 
     n_samples = _num_samples(X)
@@ -2668,7 +2704,7 @@ def test_validation_functions_routing(func, extra_args):
     for _scorer in scorer_registry:
         check_recorded_metadata(
             obj=_scorer,
-            method="score",
+            method="consuming_metric",
             parent=func.__name__,
             split_params=("sample_weight", "metadata"),
             sample_weight=score_weights,
@@ -2697,6 +2733,7 @@ def test_validation_functions_routing(func, extra_args):
         )
 
 
+@skip_if_use_threading_backend_with_high_parallelism
 @config_context(enable_metadata_routing=True)
 def test_learning_curve_exploit_incremental_learning_routing():
     """Test that learning_curve routes metadata to the estimator correctly while
@@ -2737,3 +2774,75 @@ def test_learning_curve_exploit_incremental_learning_routing():
 
 # End of metadata routing tests
 # =============================
+
+
+@pytest.mark.parametrize(
+    "estimator",
+    [Ridge(), LinearDiscriminantAnalysis()],
+    ids=["Ridge", "LinearDiscriminantAnalysis"],
+)
+@pytest.mark.parametrize("cv", [None, 3, 5])
+@pytest.mark.parametrize(
+    "namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_cross_val_predict_array_api_compliance(
+    estimator, cv, namespace, device_name, dtype_name
+):
+    """Test that `cross_val_predict` functions correctly with the array API
+    with both a classifier and a regressor."""
+
+    xp, device = _array_api_for_tests(namespace, device_name, dtype_name)
+    if is_classifier(estimator):
+        X, y = make_classification(
+            n_samples=1000, n_features=5, n_classes=3, n_informative=3, random_state=42
+        )
+    else:
+        X, y = make_regression(
+            n_samples=1000, n_features=5, n_informative=3, random_state=42
+        )
+
+    X_np = X.astype(dtype_name)
+    y_np = y.astype(dtype_name)
+    X_xp = xp.asarray(X_np, device=device)
+    y_xp = xp.asarray(y_np, device=device)
+
+    with config_context(array_api_dispatch=True):
+        pred_xp = cross_val_predict(estimator, X_xp, y_xp, cv=cv)
+
+    with config_context(array_api_dispatch=False):
+        pred_np = cross_val_predict(estimator, X_np, y_np, cv=cv)
+    assert_allclose(
+        move_to(pred_xp, xp=np, device="cpu"), pred_np, atol=_atol_for_type(dtype_name)
+    )
+
+
+@pytest.mark.parametrize("y_is_string", [False, True])
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_cross_validate_array_api_mixed_inputs(
+    array_namespace, device_name, dtype_name, y_is_string
+):
+    """Check cross_validate works with array API `X` and NumPy `y`.
+
+    `cross_validate` is a function so it is not covered by the common
+    `check_array_api_*` estimator checks.
+    """
+    xp, device = _array_api_for_tests(array_namespace, device_name)
+
+    X_np = np.arange(100).reshape((10, 10)).astype(dtype_name)
+    X_xp = xp.asarray(X_np, device=device)
+    y_np = np.array([0] * 5 + [1] * 5)
+    if y_is_string:
+        y_np = np.array(["a", "b"])[y_np]
+
+    with config_context(array_api_dispatch=True):
+        cross_validate(
+            LogisticRegression(),
+            X_xp,
+            y_np,
+            cv=2,
+            error_score="raise",
+        )

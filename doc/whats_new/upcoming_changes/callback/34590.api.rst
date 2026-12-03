@@ -1,0 +1,3 @@
+- :class:`callback.ScoringMonitor` no longer accepts `scoring=None`, which used the
+  default scorer of the estimator. A scoring must now be specified explicitly.
+  By :user:`François Paugam <FrancoisPgm>`.

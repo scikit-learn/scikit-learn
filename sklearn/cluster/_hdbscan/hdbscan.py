@@ -93,7 +93,7 @@ def _brute_mst(mutual_reachability, min_samples):
 
     Parameters
     ----------
-    mututal_reachability_graph: {ndarray, sparse matrix} of shape \
+    mutual_reachability : {ndarray, sparse matrix} of shape \
             (n_samples, n_samples)
         Weighted adjacency matrix of the mutual reachability graph.
 
@@ -527,12 +527,16 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
           depend on a euclidean metric.
         - `"both"` which computes and stores both forms of centers.
 
-    copy : bool, default=False
+    copy : bool, default=True
         If `copy=True` then any time an in-place modifications would be made
         that would overwrite data passed to :term:`fit`, a copy will first be
         made, guaranteeing that the original data will be unchanged.
         Currently, it only applies when `metric="precomputed"`, when passing
         a dense array or a CSR sparse matrix and when `algorithm="brute"`.
+
+        .. versionchanged:: 1.10
+            The default value for `copy` changed from `False` to `True`
+            in version 1.10.
 
     Attributes
     ----------
@@ -613,7 +617,7 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
 
     .. [4] `Moulavi, D., Jaskowiak, P.A., Campello, R.J., Zimek, A. and
        Sander, J. Density-Based Clustering Validation.
-       <https://www.dbs.ifi.lmu.de/~zimek/publications/SDM2014/DBCV.pdf>`_
+       <https://epubs.siam.org/doi/pdf/10.1137/1.9781611973440.96>`_
 
     .. [5] :arxiv:`Malzer, C., & Baum, M. "A Hybrid Approach To Hierarchical
        Density-based Cluster Selection."<1911.02282>`.
@@ -673,7 +677,7 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
         cluster_selection_method="eom",
         allow_single_cluster=False,
         store_centers=None,
-        copy=False,
+        copy=True,
     ):
         self.min_cluster_size = min_cluster_size
         self.min_samples = min_samples

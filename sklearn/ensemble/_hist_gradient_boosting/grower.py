@@ -14,9 +14,6 @@ from timeit import default_timer as time
 
 import numpy as np
 
-from sklearn.ensemble._hist_gradient_boosting._bitset import (
-    set_raw_bitset_from_binned_bitset,
-)
 from sklearn.ensemble._hist_gradient_boosting.common import (
     PREDICTOR_RECORD_DTYPE,
     X_BITSET_INNER_DTYPE,
@@ -25,6 +22,7 @@ from sklearn.ensemble._hist_gradient_boosting.common import (
 from sklearn.ensemble._hist_gradient_boosting.histogram import HistogramBuilder
 from sklearn.ensemble._hist_gradient_boosting.predictor import TreePredictor
 from sklearn.ensemble._hist_gradient_boosting.splitting import Splitter
+from sklearn.utils._bitset import set_raw_bitset_from_binned_bitset
 from sklearn.utils._openmp_helpers import _openmp_effective_n_threads
 
 
@@ -218,7 +216,12 @@ class TreeGrower:
         Number of OpenMP threads to use. `_openmp_effective_n_threads` is called
         to determine the effective number of threads use, which takes cgroups CPU
         quotes into account. See the docstring of `_openmp_effective_n_threads`
-        for details.
+        for details. HGB's `fit` passes a thread count already sized down to the
+        data, see `_get_heuristic_optimal_n_threads`.
+    active_wait : bool, default=False
+        Whether idle OpenMP threads spin rather than sleep while waiting for
+        work (see `_openmp_uses_active_wait`), which makes multi-threading
+        worth it on smaller workloads.
 
     Attributes
     ----------
@@ -264,6 +267,10 @@ class TreeGrower:
         rng=np.random.default_rng(),
         shrinkage=1.0,
         n_threads=None,
+        active_wait=False,
+        partition_buffer=None,
+        left_indices_buffer=None,
+        right_indices_buffer=None,
     ):
         self._validate_parameters(
             X_binned,
@@ -331,6 +338,10 @@ class TreeGrower:
             feature_fraction_per_split=feature_fraction_per_split,
             rng=rng,
             n_threads=n_threads,
+            active_wait=active_wait,
+            partition_buffer=partition_buffer,
+            left_indices_buffer=left_indices_buffer,
+            right_indices_buffer=right_indices_buffer,
         )
         self.X_binned = X_binned
         self.max_leaf_nodes = max_leaf_nodes
@@ -661,7 +672,7 @@ class TreeGrower:
         / \ / \      Right split at feature 2 has only group {1, 2} from now on.
 
         LightGBM uses the same logic for overlapping groups. See
-        https://github.com/microsoft/LightGBM/issues/4481 for details.
+        https://github.com/lightgbm-org/LightGBM/issues/4481 for details.
 
         Parameters:
         ----------

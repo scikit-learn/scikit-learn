@@ -2,6 +2,7 @@
 
 import pickle
 import re
+import warnings
 
 import numpy as np
 import pytest
@@ -36,6 +37,7 @@ X, _ = make_blobs(
 )
 
 
+@pytest.mark.no_check_spmatrix  # pickle breaks check_spmatrix
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 @pytest.mark.parametrize("eigen_solver", ("arpack", "lobpcg"))
 @pytest.mark.parametrize("assign_labels", ("kmeans", "discretize", "cluster_qr"))
@@ -104,28 +106,26 @@ def test_spectral_clustering_sparse(assign_labels, coo_container, global_random_
 def test_precomputed_nearest_neighbors_filtering(global_random_seed):
     # Test precomputed graph filtering when containing too many neighbors
     X, y = make_blobs(
-        n_samples=250,
+        n_samples=300,
         random_state=global_random_seed,
-        centers=[[1, 1, 1], [-1, -1, -1]],
+        centers=[[5, 5, 5], [-5, -5, -5]],
         cluster_std=0.01,
     )
 
-    n_neighbors = 2
+    n_neighbors = 10
     results = []
     for additional_neighbors in [0, 10]:
         nn = NearestNeighbors(n_neighbors=n_neighbors + additional_neighbors).fit(X)
         graph = nn.kneighbors_graph(X, mode="distance")
-        labels = (
-            SpectralClustering(
-                random_state=global_random_seed,
-                n_clusters=2,
-                affinity="precomputed_nearest_neighbors",
-                n_neighbors=n_neighbors,
-            )
-            .fit(graph)
-            .labels_
+        sp = SpectralClustering(
+            random_state=global_random_seed,
+            n_clusters=2,
+            affinity="precomputed_nearest_neighbors",
+            n_neighbors=n_neighbors,
         )
-        results.append(labels)
+        with pytest.warns(UserWarning, match="Graph is not fully connected"):
+            sp.fit(graph)
+        results.append(sp.labels_)
 
     assert_array_equal(results[0], results[1])
 
@@ -311,8 +311,11 @@ def test_verbose(assign_labels, capsys):
 
 def test_spectral_clustering_np_matrix_raises():
     """Check that spectral_clustering raises an informative error when passed
-    a np.matrix. See #10993"""
-    X = np.matrix([[0.0, 2.0], [2.0, 0.0]])
+    an np.matrix. See #10993"""
+    with warnings.catch_warnings():
+        # numpy emits a PendingDeprecationWarning when creating an np.matrix
+        warnings.simplefilter("ignore", PendingDeprecationWarning)
+        X = np.matrix([[0.0, 2.0], [2.0, 0.0]])
 
     msg = r"np\.matrix is not supported. Please convert to a numpy array"
     with pytest.raises(TypeError, match=msg):
