@@ -174,7 +174,7 @@ class _BinaryClassifierCurveDisplayMixin:
         curve_kwargs : list of dict
             Validated kwargs, including "label", for each curve.
         """
-        curve_kwargs = _resolve_deprecated_curve_kwargs(
+        curve_kwargs = _check_deprecated_curve_kwargs(
             curve_kwargs, kwargs, removed_version
         )
 
@@ -203,8 +203,8 @@ class _BinaryClassifierCurveDisplayMixin:
         if n_curves > 1:
             defaults.update(default_multi_curve_kwargs or {})
 
+        # Multiple curves but single summary legend entry, on the first curve only
         if n_curves > 1 and not per_curve_style:
-            # Single legend entry, on the first curve only
             if metric is not None:
                 mean, std = np.mean(metric), np.std(metric)
             else:
@@ -212,6 +212,7 @@ class _BinaryClassifierCurveDisplayMixin:
             labels = [cls._get_legend_label(mean, names[0], metric_name, std)]
             labels += [None] * (n_curves - 1)
         else:
+            # Single curve, or per curve legend entries
             metrics = metric if metric is not None else [None] * n_curves
             labels = [
                 cls._get_legend_label(curve_metric, curve_name, metric_name)
@@ -225,7 +226,7 @@ class _BinaryClassifierCurveDisplayMixin:
 
 
 # TODO: Remove once kwargs deprecated on all displays
-def _resolve_deprecated_curve_kwargs(curve_kwargs, kwargs, removed_version):
+def _check_deprecated_curve_kwargs(curve_kwargs, kwargs, removed_version):
     """Return `curve_kwargs`, falling back to deprecated `**kwargs` with a warning."""
     if not kwargs:
         return curve_kwargs
