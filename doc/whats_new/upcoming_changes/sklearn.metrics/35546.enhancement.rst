@@ -1,4 +1,4 @@
-- :func:`metrics.det_curve` now emits an
-  :class:`~exceptions.UndefinedMetricWarning` when `y_true` contains no positive or
-  no negative samples.
+- :func:`metrics.det_curve` no longer raises an error when `y_true` contains only one
+  class. When there are no positive or no negative samples, it now emits an
+  :class:`~exceptions.UndefinedMetricWarning` and returns `nan` for the undefined rate.
   By :user:`Anne Beyer <AnneBeyer>`.
