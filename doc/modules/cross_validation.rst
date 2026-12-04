@@ -29,6 +29,8 @@ The best parameters can be determined by
    :alt: Grid Search Workflow
    :align: center
 
+   Grid Search Workflow
+
    Here, "parameters" are the :term:`parameters <parameter>` passed to an
    estimator's constructor. They include what are often called hyperparameters,
    such as the ``max_depth`` of a decision tree, as well as other configuration
