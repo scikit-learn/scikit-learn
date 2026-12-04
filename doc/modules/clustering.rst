@@ -267,7 +267,7 @@ threads, please refer to our :ref:`parallelism` notes.
 .. dropdown:: References
 
   * `"k-means++: The advantages of careful seeding"
-    <http://ilpubs.stanford.edu:8090/778/1/2006-13.pdf>`_
+    <https://theory.stanford.edu/~sergei/papers/kMeansPP-soda.pdf>`_
     Arthur, David, and Sergei Vassilvitskii,
     *Proceedings of the eighteenth annual ACM-SIAM symposium on Discrete
     algorithms*, Society for Industrial and Applied Mathematics (2007)
@@ -1069,9 +1069,9 @@ hyperparameter.
 
 HDBSCAN can be smoothed with an additional hyperparameter `min_cluster_size`
 which specifies that during the hierarchical clustering, components with fewer
-than `minimum_cluster_size` many samples are considered noise. In practice, one
-can set `minimum_cluster_size = min_samples` to couple the parameters and
-simplify the hyperparameter space.
+than `min_cluster_size` samples are considered noise. By default
+(`min_samples=None`), `min_samples` is set to `min_cluster_size`, which couples
+the two parameters and simplifies the hyperparameter space.
 
 .. rubric:: References
 
