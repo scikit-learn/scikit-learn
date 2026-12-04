@@ -221,15 +221,14 @@ with config_context(enable_metadata_routing=True):
 # instance when varying data folds and hyperparameters for tuning and model
 # evaluation purposes.
 #
-# Other notable speed-ups, on the same desktop CPU:
+# Other notable speed-ups:
 #
 # - The k-means++ initialization of :class:`~cluster.KMeans` and
-#   :class:`~cluster.MiniBatchKMeans` now runs in parallel: a `KMeans` fit on
-#   1,000,000 x 50 samples with 100 clusters goes from 6.3 to 1.2 seconds with 24
-#   threads.
+#   :class:`~cluster.MiniBatchKMeans` now runs in parallel: a `KMeans` fit is up to
+#   5 times faster on many threads.
 # - Queries on :class:`~neighbors.KDTree` and :class:`~neighbors.BallTree` now scale
 #   with the number of threads: a :class:`~neighbors.KNeighborsClassifier` prediction
-#   goes from 7.3 to 0.34 seconds with 24 threads (6.0 to 4.0 with one).
+#   is up to 20 times faster on many threads.
 # - :class:`~preprocessing.OneHotEncoder`, :class:`~preprocessing.OrdinalEncoder` and
 #   :class:`~preprocessing.TargetEncoder` are up to 2 times faster on integer
 #   categories, and up to 4 times faster on strings with `min_frequency`.
