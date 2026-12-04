@@ -380,6 +380,20 @@ def test_hdbscan_allow_single_cluster_with_epsilon():
     assert counts[unique_labels == -1] == 2
 
 
+def test_hdbscan_allow_single_cluster_with_one_non_root_cluster():
+    """
+    Tests that `allow_single_cluster` does not fail when the only selected
+    cluster is not the root, and that the points outside of it are noise.
+    """
+    X = np.array([[4.0], [8.0], [16.0], [21.0], [27.0]])
+    params = dict(min_cluster_size=2, min_samples=1, max_cluster_size=2)
+
+    labels = HDBSCAN(allow_single_cluster=True, **params).fit_predict(X)
+
+    assert_array_equal(labels, [0, 0, -1, -1, -1])
+    assert_array_equal(labels, HDBSCAN(**params).fit_predict(X))
+
+
 def test_hdbscan_better_than_dbscan():
     """
     Validate that HDBSCAN can properly cluster this difficult synthetic
