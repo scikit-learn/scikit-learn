@@ -173,7 +173,7 @@ def _parallel_build_trees(
 
 
 class BaseForest(
-    CallbackSupportMixin, MultiOutputMixin, BaseEnsemble, metaclass=ABCMeta
+    CallbackSupportMixin, MultiOutputMixin, BaseEnsemble, metaclass=ABCMeta,
     _TreeInputValidationMixin, MultiOutputMixin, BaseEnsemble, metaclass=ABCMeta
 ):
     """
