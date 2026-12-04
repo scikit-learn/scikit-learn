@@ -216,10 +216,8 @@ with config_context(enable_metadata_routing=True):
 # :class:`~ensemble.HistGradientBoostingRegressor` bin features and build histograms
 # much more efficiently and optimize their internal use of threading based on the
 # shape of the data. This can result in up to 20x speedups on datasets with many rows
-# but small number of features on machines with many CPU cores. Similar speed-ups can
-# be observed when iteratively fitting many GBDT models on smaller datasets for
-# instance when varying data folds and hyperparameters for tuning and model
-# evaluation purposes.
+# but small number of features on machines with many CPU cores. 
+# Single-threaded fits are also faster: 10 to 50% depending on the dataset and the parameters.
 #
 # Other notable speed-ups:
 #
