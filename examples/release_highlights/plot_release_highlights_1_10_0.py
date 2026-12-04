@@ -233,10 +233,8 @@ with config_context(enable_metadata_routing=True):
 #   :class:`~preprocessing.TargetEncoder` are up to 2 times faster on integer
 #   categories, and up to 4 times faster on strings with `min_frequency`.
 # - With :ref:`array API support <array_api>` enabled, :class:`~linear_model.Ridge`
-#   now uses its `"cholesky"` solver on GPU arrays. Fitting 200,000 x 5,000 float32
-#   samples with PyTorch takes 0.9 seconds on the Intel Arc B580 GPU of this machine,
-#   against 4.3 seconds with NumPy on its CPU (1.1 against 13.5 seconds for an NVIDIA
-#   L4 GPU and the 8 vCPUs of its cloud instance).
+#   now uses its `"cholesky"` solver on GPU arrays: fitting with PyTorch on a GPU is
+#   up to 12 times faster than with NumPy on the CPU.
 # - :class:`~linear_model.ElasticNetCV` and :class:`~linear_model.LassoCV` are up to
 #   4 times faster on sparse data, and :class:`~isotonic.IsotonicRegression` is 3
 #   times faster to fit.
