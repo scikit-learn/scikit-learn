@@ -213,22 +213,13 @@ with config_context(enable_metadata_routing=True):
 # fit benefit more from all the cores of the machine.
 #
 # :class:`~ensemble.HistGradientBoostingClassifier` and
-# :class:`~ensemble.HistGradientBoostingRegressor` got most of the attention. Fit
-# times below are in seconds, with scikit-learn 1.9.1 → 1.10:
-#
-# - Binning the data and building the histograms are faster: on a single thread, a
-#   fit is 10 to 50% faster depending on the dataset, with the largest gains on
-#   categorical or binary features.
-# - Fitting with `sample_weight` on fewer than 200,000 samples no longer spends most
-#   of its time in binning: 5.2 → 0.9 for 100,000 x 30 samples on a single thread.
-# - The number of threads is now chosen from the size of the data instead of always
-#   using all the cores. This matters most with the conda-forge packages, whose
-#   OpenMP runtime lets idle threads sleep on recent desktop and laptop CPUs: on a
-#   desktop CPU with 24 cores, the covertype dataset (581,012 x 12) goes from 187 to
-#   7.9 (6.6 → 4.2 with the wheels from PyPI).
-# - It also helps on machines with many cores: on a server with 2 x 86 cores,
-#   covertype goes from 59 to 19, and the SUSY dataset (4,500,000 x 18) from 22 to
-#   11, even if a single fit is still not the best way to use such a machine.
+# :class:`~ensemble.HistGradientBoostingRegressor` bin features and build histograms
+# much more efficiently and optimize their internal use of threading based on the
+# shape of the data. This can result in up to 20x speedups on datasets with many rows
+# but small number of features on machines with many CPU cores. Similar speed-ups can
+# be observed when iteratively fitting many GBDT models on smaller datasets for
+# instance when varying data folds and hyperparameters for tuning and model
+# evaluation purposes.
 #
 # Other notable speed-ups, on the same desktop CPU:
 #
