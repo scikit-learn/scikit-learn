@@ -20,7 +20,7 @@ from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import scale
+from sklearn.preprocessing import KBinsDiscretizer, scale
 from sklearn.svm import NuSVR
 from sklearn.tree._utils import SPLIT_CATEGORICAL_BITSET
 from sklearn.utils import check_random_state
@@ -1718,7 +1718,9 @@ def test_predict_stages_matches_trees_predict(GradientBoosting):
     """predict_stages routes categorical splits and missing values like trees."""
     X, y = _make_categorical_data_with_missing_values()
     if GradientBoosting is GradientBoostingClassifier:
-        y = np.digitize(y, [-5, 3])  # 3 classes
+        discretizer = KBinsDiscretizer(n_bins=3, encode="ordinal")
+        y = discretizer.fit_transform(y.reshape(-1, 1)).ravel()
+        assert np.unique(y).size == 3
     est = GradientBoosting(
         n_estimators=10, max_depth=3, categorical_features=[0], random_state=0
     ).fit(X, y)
