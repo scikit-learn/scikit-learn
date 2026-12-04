@@ -850,7 +850,7 @@ def _check_chance_level(
         chance_level_kw.get("label", default_label) if plot_chance_level else None
     )
 
-    # Curve has its default label unless user passes `label=None`
+    # Curve has its default label unless user passes `label=None`, thus the `True`
     curve_labelled = curve_kwargs.get("label", True) is not None
     chance_labelled = chance_label is not None
     legend = display.ax_.get_legend()
