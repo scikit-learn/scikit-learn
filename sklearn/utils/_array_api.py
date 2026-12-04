@@ -1139,7 +1139,9 @@ def move_estimator_to(estimator, xp, device):
 # The other estimators still read their fitted attributes in the namespace of `X`.
 # TODO(#34604): remove this once the inference methods of all estimators with array
 # API support use `_get_fitted_attribute`.
-_NUMPY_FITTED_ATTRS = frozenset({"LogisticRegression", "LogisticRegressionCV"})
+_NUMPY_FITTED_ATTRS = frozenset(
+    {"LogisticRegression", "LogisticRegressionCV", "CalibratedClassifierCV"}
+)
 
 
 def _stores_fitted_attributes_as_numpy(estimator):
