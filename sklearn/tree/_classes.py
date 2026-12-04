@@ -1125,7 +1125,7 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
         .. versionchanged:: 1.9
             Criterion `"friedman_mse"` was deprecated.
 
-        .. versionadded:: 1.10
+        .. versionadded:: 1.11
            Quantile/Pinball loss criterion
 
     splitter : {"best", "random"}, default="best"
@@ -1250,7 +1250,7 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
         for a discussion and tune these by cross-validation on the pinball
         loss for the target quantile level.
 
-        .. versionadded:: 1.10
+        .. versionadded:: 1.11
 
     categorical_features : array-like of {bool, int, str} of shape (n_features,) or \
         (n_categorical_features,), or "from_dtype", default=None
@@ -1814,8 +1814,8 @@ class ExtraTreeRegressor(DecisionTreeRegressor):
         .. versionchanged:: 1.9
             Criterion `"friedman_mse"` was deprecated.
 
-        .. versionadded:: 1.10
-           Quantile/Pinball loss criterion
+        .. versionadded:: 1.11
+           Quantile/Pinball loss criterion.
 
     splitter : {"random", "best"}, default="random"
         The strategy used to choose the split at each node. Supported

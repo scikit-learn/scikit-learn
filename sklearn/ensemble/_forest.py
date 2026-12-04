@@ -1590,7 +1590,7 @@ class RandomForestRegressor(ForestRegressor):
         .. versionchanged:: 1.9
             Criterion `"friedman_mse"` was deprecated.
 
-        .. versionadded:: 1.10
+        .. versionadded:: 1.11
            Quantile/Pinball loss criterion
 
     max_depth : int, default=None
@@ -1753,6 +1753,7 @@ class RandomForestRegressor(ForestRegressor):
         for a discussion and tune these by cross-validation on the pinball
         loss for the target quantile level.
 
+    .. versionadded:: 1.11
     categorical_features : array-like of {bool, int, str} of shape (n_features,) or \
         (n_categorical_features,), or "from_dtype", default=None
         Indicates which features are treated as categorical.
@@ -2410,7 +2411,7 @@ class ExtraTreesRegressor(ForestRegressor):
         .. versionchanged:: 1.9
             Criterion `"friedman_mse"` was deprecated.
 
-        .. versionadded:: 1.10
+        .. versionadded:: 1.11
            Quantile/Pinball loss criterion
 
     max_depth : int, default=None
