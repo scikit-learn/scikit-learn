@@ -17,7 +17,7 @@ from sklearn.metrics import (
     PredictionErrorDisplay,
     RocCurveDisplay,
 )
-from sklearn.model_selection import cross_validate, train_test_split
+from sklearn.model_selection import KFold, cross_validate, train_test_split
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -832,6 +832,174 @@ def test_display_from_cv_results_curve_kwargs_default_kwargs(
             assert color == "red"
         else:
             assert color == curve_kwargs[idx]["c"]
+
+
+def _check_chance_level(
+    display,
+    plot_chance_level,
+    chance_level_kw,
+    curve_kwargs,
+    expected_ydata,
+    default_label,
+):
+    """Check chance level behaviour."""
+    import matplotlib as mpl
+
+    chance_level_kw = chance_level_kw or {}
+    chance_label = (
+        chance_level_kw.get("label", default_label) if plot_chance_level else None
+    )
+
+    # Curve has its default label unless user passes `label=None`
+    curve_labelled = curve_kwargs.get("label", True) is not None
+    chance_labelled = chance_label is not None
+    legend = display.ax_.get_legend()
+    if curve_labelled or chance_labelled:
+        assert len(legend.get_texts()) == curve_labelled + chance_labelled
+    else:
+        assert legend is None
+
+    if not plot_chance_level:
+        assert display.chance_level_ is None
+        return
+
+    lines = display.chance_level_
+    if len(expected_ydata) == 1:
+        # Single line is returned as an artist, not a list
+        assert isinstance(lines, mpl.lines.Line2D)
+        lines = [lines]
+    else:
+        assert isinstance(lines, list)
+        assert all(isinstance(line, mpl.lines.Line2D) for line in lines)
+    assert len(lines) == len(expected_ydata)
+
+    if chance_label is not None:
+        # Only the first chance line is labelled, to get a single legend entry
+        assert lines[0].get_label() == chance_label
+
+    expected_color = chance_level_kw.get("c", chance_level_kw.get("color", "k"))
+    for line, ydata in zip(lines, expected_ydata):
+        assert tuple(line.get_xdata()) == (0, 1)
+        assert tuple(line.get_ydata()) == pytest.approx(ydata)
+        assert line.get_color() == expected_color
+
+
+@pytest.mark.parametrize(
+    "Display, expected_ydata, default_label",
+    [
+        (RocCurveDisplay, [(0, 1)], "Chance level (AUC = 0.5)"),
+        (PrecisionRecallDisplay, [(0.25, 0.25)], "Chance level (AP = 0.25)"),
+    ],
+)
+@pytest.mark.parametrize("constructor_name", ["from_estimator", "from_predictions"])
+@pytest.mark.parametrize("plot_chance_level", [True, False])
+@pytest.mark.parametrize(
+    "chance_level_kw",
+    [
+        None,
+        {"c": "red", "label": "DummyEstimator"},
+        {"color": "blue", "label": None},
+    ],
+)
+# Checks interaction between curve label and chance label when creating legend
+@pytest.mark.parametrize("curve_kwargs", [{}, {"label": None}])
+def test_display_chance_level_line(
+    pyplot,
+    Display,
+    expected_ydata,
+    default_label,
+    constructor_name,
+    plot_chance_level,
+    chance_level_kw,
+    curve_kwargs,
+):
+    """Check chance level line behaviour and legend."""
+    # Positive class prevalence of 0.25
+    X = np.arange(8).reshape(-1, 1)
+    y = np.array([1, 0, 0, 0, 1, 0, 0, 0])
+    clf = LogisticRegression().fit(X, y)
+
+    common_kwargs = dict(
+        curve_kwargs=curve_kwargs,
+        plot_chance_level=plot_chance_level,
+        chance_level_kw=chance_level_kw,
+    )
+    if constructor_name == "from_estimator":
+        display = Display.from_estimator(clf, X, y, **common_kwargs)
+    else:
+        y_score = clf.predict_proba(X)[:, 1]
+        display = Display.from_predictions(y, y_score, **common_kwargs)
+
+    _check_chance_level(
+        display,
+        plot_chance_level,
+        chance_level_kw,
+        curve_kwargs,
+        expected_ydata,
+        default_label,
+    )
+
+
+@pytest.mark.parametrize(
+    "Display, expected_ydata, default_label",
+    [
+        (RocCurveDisplay, [(0, 1)], "Chance level (AUC = 0.5)"),
+        (
+            PrecisionRecallDisplay,
+            # Positive class prevalence in each test fold
+            [(0.25, 0.25), (0.5, 0.5), (0.75, 0.75)],
+            "Chance level (AP = 0.50 +/- 0.20)",
+        ),
+    ],
+)
+@pytest.mark.parametrize("plot_chance_level", [True, False])
+@pytest.mark.parametrize(
+    "chance_level_kw",
+    [
+        None,
+        {"c": "red", "label": "DummyEstimator"},
+        {"color": "blue", "label": None},
+    ],
+)
+@pytest.mark.parametrize("curve_kwargs", [{}, {"label": None}])
+def test_display_chance_level_line_from_cv_results(
+    pyplot,
+    Display,
+    expected_ydata,
+    default_label,
+    plot_chance_level,
+    chance_level_kw,
+    curve_kwargs,
+):
+    """Check chance level line(s) and legend interaction with curve labels."""
+    # 3 test folds of 4 samples, with positive class prevalence 0.25, 0.5, 0.75
+    X = np.arange(12).reshape(-1, 1)
+    y = np.array([1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0])
+    cv_results = cross_validate(
+        LogisticRegression(),
+        X,
+        y,
+        cv=KFold(n_splits=3),
+        return_estimator=True,
+        return_indices=True,
+    )
+    display = Display.from_cv_results(
+        cv_results,
+        X,
+        y,
+        curve_kwargs=curve_kwargs,
+        plot_chance_level=plot_chance_level,
+        chance_level_kwargs=chance_level_kw,
+    )
+
+    _check_chance_level(
+        display,
+        plot_chance_level,
+        chance_level_kw,
+        curve_kwargs,
+        expected_ydata,
+        default_label,
+    )
 
 
 @pytest.mark.parametrize(
