@@ -971,7 +971,7 @@ def test_display_chance_level_line_from_cv_results(
     chance_level_kw,
     curve_kwargs,
 ):
-    """Check chance level line(s) and legend interaction with curve labels."""
+    """Check chance level line behaviour and legend with `from_cv_results`."""
     # 3 test folds of 4 samples, with positive class prevalence 0.25, 0.5, 0.75
     X = np.arange(12).reshape(-1, 1)
     y = np.array([1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0])
