@@ -340,52 +340,45 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
                     "to automatically set prevalence_pos_label"
                 )
 
+            if n_curves == 1:
+                default_label = f"Chance level (AP = {prevalence_pos_label[0]:0.2f})"
+            else:
+                default_label = (
+                    f"Chance level (AP = {np.mean(prevalence_pos_label):0.2f} "
+                    f"+/- {np.std(prevalence_pos_label):0.2f})"
+                )
             default_chance_level_kwargs = {
+                "label": default_label,
                 "color": "k",
                 "linestyle": "--",
             }
             if n_curves > 1:
                 default_chance_level_kwargs["alpha"] = 0.3
 
-            if chance_level_kw is None:
-                chance_level_kw = {}
-
             chance_level_kw = _validate_style_kwargs(
-                default_chance_level_kwargs, chance_level_kw
+                default_chance_level_kwargs, chance_level_kw or {}
             )
-            self.chance_level_ = []
-            for prevalence in prevalence_pos_label:
-                self.chance_level_.extend(
-                    self.ax_.plot(
-                        (0, 1),
-                        (prevalence, prevalence),
-                        **chance_level_kw,
-                    )
-                )
+            chance_level_label = chance_level_kw.pop("label")
 
-            if "label" not in chance_level_kw:
-                label = (
-                    f"Chance level (AP = {prevalence_pos_label[0]:0.2f})"
-                    if n_curves == 1
-                    else f"Chance level (AP = {np.mean(prevalence_pos_label):0.2f} "
-                    f"+/- {np.std(prevalence_pos_label):0.2f})"
-                )
-                # Only label first curve with mean AP, to get single legend entry
-                self.chance_level_[0].set_label(label)
+            self.chance_level_ = [
+                self.ax_.plot((0, 1), (prevalence, prevalence), **chance_level_kw)[0]
+                for prevalence in prevalence_pos_label
+            ]
+            # Label only the first line, to get a single legend entry
+            self.chance_level_[0].set_label(chance_level_label)
 
             if n_curves == 1:
                 # Return single artist if only one curve is plotted
                 self.chance_level_ = self.chance_level_[0]
         else:
             self.chance_level_ = None
+            chance_level_label = None
 
         if despine:
             _despine(self.ax_)
 
         # Note: if 'label' present in one `line_kwargs`, it should be present in all
-        if curve_kwargs[0].get("label") is not None or (
-            plot_chance_level and chance_level_kw.get("label") is not None
-        ):
+        if curve_kwargs[0].get("label") is not None or chance_level_label is not None:
             self.ax_.legend(loc="lower left")
 
         return self
