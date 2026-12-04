@@ -1602,8 +1602,6 @@ def test_det_curve_perfect_scores(y_true):
     [
         ([0, 1], [0, 0.5, 1], "inconsistent numbers of samples"),
         ([0, 1, 1], [0, 0.5], "inconsistent numbers of samples"),
-        ([0, 0, 0], [0, 0.5, 1], "Only one class is present in y_true"),
-        ([1, 1, 1], [0, 0.5, 1], "Only one class is present in y_true"),
         (
             ["cancer", "cancer", "not cancer"],
             [0.2, 0.3, 0.8],
@@ -1618,19 +1616,23 @@ def test_det_curve_bad_input(y_true, y_pred, err_msg):
 
 
 @pytest.mark.parametrize(
-    "class_label, rate, sample_weight, expected_fpr, expected_fnr",
+    "class_label, rate, y_true, sample_weight, expected_fpr, expected_fnr",
     [
-        ("positive", "false negative", [1, 0], [0], [np.nan]),
-        ("negative", "false positive", [0, 1], [np.nan], [0]),
+        # all samples of one class have zero weight
+        ("positive", "false negative", [0, 1], [1, 0], [1, 0], [np.nan] * 2),
+        ("negative", "false positive", [0, 1], [0, 1], [np.nan] * 2, [0, 1]),
+        # only the positive class in `y_true`
+        ("negative", "false positive", [1, 1], None, [np.nan] * 3, [0, 0.5, 1]),
+        # no positive class in `y_true` should raise a pos label error instead
     ],
 )
 def test_det_curve_no_samples_for_one_class(
-    class_label, rate, sample_weight, expected_fpr, expected_fnr
+    class_label, rate, y_true, sample_weight, expected_fpr, expected_fnr
 ):
-    """Check the warning and undefined rate when one class has zero total weight."""
+    """Check the warning and undefined rate when one class has no samples."""
     msg = f"No {class_label} samples in y_true, {rate} rate should be meaningless"
     with pytest.warns(UndefinedMetricWarning, match=msg):
-        fpr, fnr, _ = det_curve([0, 1], [0.25, 0.75], sample_weight=sample_weight)
+        fpr, fnr, _ = det_curve(y_true, [0.25, 0.75], sample_weight=sample_weight)
 
     assert_allclose(fpr, expected_fpr)
     assert_allclose(fnr, expected_fnr)
