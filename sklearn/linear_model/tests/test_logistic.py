@@ -3449,6 +3449,8 @@ def test_newton_cholesky_array_api_near_singular_warning(
     # investigation distinct while warning expectations are discussed.
     if not warned and (array_namespace, device_name, dtype_name) in {
         ("array_api_strict", "CPU_DEVICE", "float64"),
+        # Reproduced without a warning on Linux/OpenBLAS; Mac/Accelerate warns.
+        ("array_api_strict", "device1", "float32"),
         ("torch", "cpu", "float64"),
         ("torch", "cuda", "float64"),
         ("cupy", None, None),
