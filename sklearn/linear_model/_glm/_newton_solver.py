@@ -863,6 +863,32 @@ class NewtonCholeskySolver(NewtonSolver):
                     )
                 else:
                     self.coef_newton = _solve_spd(hessian, -gradient, xp)
+                    # Check the computed linear system, not the accuracy of forming
+                    # the Hessian or convergence of the eventual fitted model.
+                    # A small residual alone does not bound the step error
+                    # when the Hessian is ill-conditioned.
+                    eps = xp.finfo(gradient.dtype).eps
+                    tolerance = eps**0.5 * xp.max(xp.abs(gradient))
+                    residual = hessian @ self.coef_newton + gradient
+                    if not xp.all(xp.isfinite(residual)):
+                        raise _SingularMatrixError("Non-finite Newton-step residual.")
+
+                    residual_error = xp.max(xp.abs(residual))
+                    if residual_error > tolerance:
+                        raise _SingularMatrixError(
+                            "Newton step does not solve the system accurately."
+                        )
+
+                    # Cancellation can make the residual look small. Include
+                    # a heuristic estimate of floating-point roundoff.
+                    roundoff_estimate = eps * (
+                        xp.abs(hessian) @ xp.abs(self.coef_newton)
+                    )
+                    estimated_error = xp.max(xp.abs(residual) + roundoff_estimate)
+                    if estimated_error > tolerance:
+                        raise _SingularMatrixError(
+                            "Newton step is sensitive to floating-point roundoff."
+                        )
                 if self.is_multinomial_no_penalty:
                     n_classes = self.linear_loss.base_loss.n_classes
                     n_dof = self.coef.shape[0] // n_classes

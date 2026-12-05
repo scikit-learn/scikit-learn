@@ -3492,3 +3492,43 @@ def _check_newton_cholesky_fallback(X, y, array_namespace, device_name, dtype_na
     assert_allclose(
         move_to(probabilities, xp=np, device="cpu"), expected, atol=atol, rtol=rtol
     )
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    # This regression concerns cancellation at float32 precision. In float64,
+    # the tiny feature differences remain informative and can change the fit.
+    [
+        combination
+        for combination in yield_namespace_device_dtype_combinations()
+        if combination[2] == "float32"
+    ],
+)
+def test_newton_cholesky_array_api_unreliable_step(
+    array_namespace, device_name, dtype_name
+):
+    """Reject inaccurate Newton steps before they damage the fitted predictions."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(240, 4))
+    noise = rng.normal(size=len(X))
+    y = (X[:, 0] + rng.normal(size=len(X)) > 0).astype(int)
+    X_test = rng.normal(size=(1000, 4))
+    test_noise = rng.normal(size=len(X_test))
+    X = np.column_stack((X, X[:, 0] + 1e-8 * noise)).astype(dtype_name)
+    X_test = np.column_stack((X_test, X_test[:, 0] + 1e-8 * test_noise)).astype(
+        dtype_name
+    )
+    with config_context(array_api_dispatch=False):
+        reference = LogisticRegression(solver="lbfgs", alpha=0, tol=1e-6).fit(X, y)
+        expected = reference.predict_proba(X_test)
+    with config_context(array_api_dispatch=True):
+        fitted = LogisticRegression(solver="newton-cholesky", alpha=0, tol=1e-6).fit(
+            xp.asarray(X, device=device), xp.asarray(y, device=device)
+        )
+        probabilities = fitted.predict_proba(xp.asarray(X_test, device=device))
+    # Allow float32 convergence differences after fallback, but not the large
+    # prediction errors caused by accepting an inaccurate Newton step.
+    assert_allclose(
+        move_to(probabilities, xp=np, device="cpu"), expected, atol=5e-4, rtol=0
+    )
