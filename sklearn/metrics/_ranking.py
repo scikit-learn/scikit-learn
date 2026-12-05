@@ -437,31 +437,40 @@ def det_curve(
         tps = tps[optimal_idxs]
         thresholds = thresholds[optimal_idxs]
 
-    xp_y_true, _ = get_namespace(y_true)
-    if xp_y_true.unique_values(y_true).shape[0] != 2:
-        raise ValueError(
-            "Only one class is present in y_true. Detection error "
-            "tradeoff curve is not defined in that case."
-        )
-
     fns = tps[-1] - tps
     p_count = tps[-1]
     n_count = fps[-1]
 
-    # start with false positives zero, which may be at a finite threshold
-    first_ind = (
-        xp.searchsorted(fps, fps[0], side="right") - 1
-        if xp.searchsorted(fps, fps[0], side="right") > 0
-        else None
-    )
-    # stop with false negatives zero
-    last_ind = xp.searchsorted(tps, tps[-1]) + 1
+    # An undefined rate is set to NaN and all thresholds are kept on that side.
+    if n_count <= 0:
+        warnings.warn(
+            "No negative samples in y_true, false positive rate should be meaningless.",
+            UndefinedMetricWarning,
+        )
+        fpr = xp.full(fps.shape, xp.nan, device=device)
+        first_ind = None
+    else:
+        fpr = fps / n_count
+        # start with false positives zero, which may be at a finite threshold
+        first_ind = xp.searchsorted(fps, fps[0], side="right") - 1
+
+    if p_count <= 0:
+        warnings.warn(
+            "No positive samples in y_true, false negative rate should be meaningless.",
+            UndefinedMetricWarning,
+        )
+        fnr = xp.full(fns.shape, xp.nan, device=device)
+        last_ind = None
+    else:
+        fnr = fns / p_count
+        # stop with false negatives zero
+        last_ind = xp.searchsorted(tps, tps[-1]) + 1
     sl = slice(first_ind, last_ind)
 
     # reverse the output such that list of false positives is decreasing
     return (
-        xp.flip(fps[sl]) / n_count,
-        xp.flip(fns[sl]) / p_count,
+        xp.flip(fpr[sl]),
+        xp.flip(fnr[sl]),
         xp.flip(thresholds[sl]),
     )
 
