@@ -40,3 +40,4 @@ dependencies:
   - towncrier
   - jupyterlite-sphinx
   - jupyterlite-pyodide-kernel
+  - ipympl

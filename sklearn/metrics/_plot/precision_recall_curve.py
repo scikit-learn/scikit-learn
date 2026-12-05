@@ -10,12 +10,13 @@ from sklearn.utils._plotting import (
     _check_param_lengths,
     _convert_to_list_leaving_none,
     _despine,
+    _LineTooltipMixin,
     _validate_style_kwargs,
 )
 from sklearn.utils._response import _get_response_values_binary
 
 
-class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
+class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
     """Precision Recall visualization.
 
     It is recommended to use
@@ -44,6 +45,13 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
 
         .. versionchanged:: 1.9
             Now accepts a list for plotting multiple curves.
+
+    thresholds : ndarray or list of ndarrays, default=None
+        The thresholds at which the fpr and tpr have been computed. Each ndarray should
+        contain values for a single curve. If plotting multiple curves, list should be
+        of same length as `fpr` and `tpr`.
+        Only used to display the threshold values along the curve as a tooltip. If None,
+        only the fpr and tpr values are displayed.
 
     average_precision : float or list of floats, default=None
         Average precision, used for labeling each curve in the legend.
@@ -159,6 +167,7 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
         precision,
         recall,
         *,
+        thresholds=None,
         average_precision=None,
         name=None,
         pos_label=None,
@@ -166,6 +175,7 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
     ):
         self.precision = precision
         self.recall = recall
+        self.thresholds = thresholds
         self.average_precision = average_precision
         self.name = name
         self.pos_label = pos_label
@@ -314,6 +324,10 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
         # Return single artist if only one curve is plotted
         if len(self.line_) == 1:
             self.line_ = self.line_[0]
+
+        self._add_line_tooltip(
+            x_label="R", y_label="P", t_label="threshold", t_vals=[self.thresholds]
+        )
 
         info_pos_label = (
             f" (Positive label: {self.pos_label})" if self.pos_label is not None else ""
@@ -681,7 +695,7 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
             y_true, y_score, sample_weight=sample_weight, pos_label=pos_label, name=name
         )
 
-        precision, recall, _ = precision_recall_curve(
+        precision, recall, thresholds = precision_recall_curve(
             y_true,
             y_score,
             pos_label=pos_label,
@@ -697,6 +711,7 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
         viz = cls(
             precision=precision,
             recall=recall,
+            thresholds=thresholds,
             average_precision=average_precision,
             name=name,
             pos_label=pos_label,
