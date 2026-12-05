@@ -670,13 +670,15 @@ class CalibratedClassifierCV(ClassifierMixin, MetaEstimatorMixin, BaseEstimator)
         C : ndarray of shape (n_samples,)
             The predicted class.
         """
-        xp, _ = get_namespace(X)
+        xp, _, device = get_namespace_and_device(X)
         check_is_fitted(self)
         class_indices = xp.argmax(self.predict_proba(X), axis=1)
-        if isinstance(self.classes_[0], str):
-            class_indices = move_to(class_indices, xp=np, device="cpu")
-
-        return self.classes_[class_indices]
+        # `classes_` is a NumPy array, so it is indexed with NumPy indices.
+        class_indices = move_to(class_indices, xp=np, device="cpu")
+        labels = self.classes_[class_indices]
+        if isinstance(labels[0], str):
+            return labels
+        return move_to(labels, xp=xp, device=device)
 
     def get_metadata_routing(self):
         """Get metadata routing of this object.
@@ -1273,9 +1275,7 @@ class _TemperatureScaling(RegressorMixin, BaseEstimator):
                 f"{log_beta_minimizer.message}"
             )
 
-        self.beta_ = xp.exp(
-            xp.asarray(log_beta_minimizer.x, dtype=dtype_, device=xp_device)
-        )
+        self.beta_ = float(np.exp(log_beta_minimizer.x))
 
         return self
 
