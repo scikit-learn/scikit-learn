@@ -8,6 +8,7 @@ Testing for the forest module (sklearn.ensemble.forest).
 import itertools
 import math
 import pickle
+import threading
 from collections import defaultdict
 from functools import partial
 from itertools import combinations, product
@@ -22,6 +23,11 @@ from scipy.special import comb
 
 import sklearn
 from sklearn import clone, datasets
+from sklearn.callback._testing.callbacks import (
+    RecordingAutoPropagatedCallback,
+    RecordingCallback,
+    StopFitCallback,
+)
 from sklearn.datasets import make_classification, make_hastie_10_2, make_regression
 from sklearn.decomposition import TruncatedSVD
 from sklearn.dummy import DummyRegressor
@@ -51,6 +57,7 @@ from sklearn.utils._testing import (
     assert_array_almost_equal,
     assert_array_equal,
     ignore_warnings,
+    skip_callback_test_if_wasm,
     skip_if_no_parallel,
     skip_if_use_threading_backend_with_high_parallelism,
 )
@@ -119,6 +126,150 @@ FOREST_CLASSIFIERS_REGRESSORS.update(FOREST_REGRESSORS)
 
 CLF_CRITERIONS = ("gini", "log_loss")
 REG_CRITERIONS = ("squared_error", "absolute_error", "friedman_mse", "poisson")
+
+
+@pytest.mark.parametrize("name", FOREST_ESTIMATORS)
+@pytest.mark.parametrize("backend", ["threading", "loky"])
+@skip_callback_test_if_wasm
+def test_forest_callback_tree_subcontexts(name, backend):
+    Forest = FOREST_ESTIMATORS[name]
+    cb = RecordingCallback()
+    forest = Forest(n_estimators=3, n_jobs=2, random_state=0).set_callbacks(cb)
+    sample_weight = np.ones(len(y))
+    with joblib.parallel_backend(backend):
+        forest.fit(X, y, sample_weight=sample_weight)
+
+    begins = [r for r in cb.record if r["name"] == "on_fit_task_begin"]
+    ends = [r for r in cb.record if r["name"] == "on_fit_task_end"]
+    assert len(begins) == len(ends) == 4
+    root = begins[0]["context"]
+    assert root.max_subtasks == 3
+    assert not root.sequential_subtasks
+    children = [r for r in ends if r["context"].parent is root]
+    assert sorted(r["context"].task_id for r in children) == [0, 1, 2]
+    assert all(r["context"].task_name == "tree" for r in children)
+    assert all(r["kwargs"]["fitted_estimator"] is None for r in children)
+    assert cb.count_hooks("teardown") == 1
+    assert_array_equal(ends[-1]["kwargs"]["metadata"]["sample_weight"], sample_weight)
+    if name in FOREST_CLASSIFIERS_REGRESSORS:
+        fitted = ends[-1]["kwargs"]["fitted_estimator"]
+        assert_array_equal(fitted.predict(X), forest.predict(X))
+        assert_array_equal(ends[-1]["kwargs"]["y"], y)
+    else:
+        assert ends[-1]["kwargs"]["fitted_estimator"] is None
+
+    reference = Forest(n_estimators=3, n_jobs=2, random_state=0).fit(
+        X, y, sample_weight=sample_weight
+    )
+    assert_array_equal(forest.apply(X), reference.apply(X))
+
+
+@skip_callback_test_if_wasm
+@skip_if_no_parallel
+def test_forest_callback_multiprocessing_backend():
+    cb = RecordingCallback()
+    forest = RandomForestClassifier(n_estimators=2, n_jobs=2, random_state=0)
+    with joblib.parallel_backend("multiprocessing"):
+        with pytest.warns(UserWarning, match="does not support streaming"):
+            forest.set_callbacks(cb).fit(X, y)
+    assert cb.count_hooks("on_fit_task_begin") == 3
+    assert cb.count_hooks("on_fit_task_end") == 3
+    assert len(forest.estimators_) == 2
+
+
+@skip_callback_test_if_wasm
+def test_forest_callback_warm_start_and_stop_request():
+    forest = RandomForestClassifier(n_estimators=2, warm_start=True, random_state=0)
+    forest.fit(X, y)
+    cb = StopFitCallback()
+    forest.set_params(n_estimators=4).set_callbacks(cb)
+    with pytest.warns(UserWarning, match="Stopping.*not supported"):
+        forest.fit(X, y)
+    root = next(r["context"] for r in cb.record if r["name"] == "setup")
+    assert root.max_subtasks == 2
+    assert cb.count_hooks("on_fit_task_end") == 3
+    assert len(forest.estimators_) == 4
+
+
+@skip_callback_test_if_wasm
+def test_forest_callback_no_new_trees():
+    forest = RandomForestRegressor(n_estimators=2, warm_start=True, random_state=0)
+    forest.fit(X, y)
+    cb = RecordingCallback()
+    forest.set_callbacks(cb)
+    with pytest.warns(UserWarning, match="Warm-start fitting"):
+        forest.fit(X, y)
+    root = next(r["context"] for r in cb.record if r["name"] == "setup")
+    assert root.max_subtasks == 0
+    assert cb.count_hooks("on_fit_task_begin") == 1
+    assert cb.count_hooks("on_fit_task_end") == 1
+
+
+@skip_callback_test_if_wasm
+def test_forest_callback_teardown_on_tree_failure(monkeypatch):
+    def fail_build(*args, **kwargs):
+        raise ValueError("tree failed")
+
+    monkeypatch.setattr("sklearn.ensemble._forest._parallel_build_trees", fail_build)
+    cb = RecordingCallback()
+    forest = RandomForestClassifier(n_estimators=2, n_jobs=1).set_callbacks(cb)
+    with pytest.raises(ValueError, match="tree failed"):
+        forest.fit(X, y)
+    assert cb.count_hooks("teardown") == 1
+    assert not hasattr(forest, "_callback_fit_ctx")
+
+
+@skip_callback_test_if_wasm
+def test_forest_callback_reports_unordered_completion(monkeypatch):
+    from sklearn.ensemble import _forest
+
+    tree_completed = threading.Event()
+    build_tree = _forest._parallel_build_trees
+
+    def wait_for_callback(*args, **kwargs):
+        if args[5] == 0 and not tree_completed.wait(timeout=10):
+            raise RuntimeError("tree 1 completion was not reported")
+        return build_tree(*args, **kwargs)
+
+    class SignalCallback(RecordingCallback):
+        def on_fit_task_end(self, estimator, context):
+            super().on_fit_task_end(estimator, context)
+            if context.task_name == "tree" and context.task_id == 1:
+                tree_completed.set()
+
+    monkeypatch.setattr(_forest, "_parallel_build_trees", wait_for_callback)
+    cb = SignalCallback()
+    RandomForestClassifier(n_estimators=2, n_jobs=2, random_state=0).set_callbacks(
+        cb
+    ).fit(X, y)
+    tree_ends = [
+        r["context"].task_id
+        for r in cb.record
+        if r["name"] == "on_fit_task_end" and r["context"].task_name == "tree"
+    ]
+    assert tree_ends == [1, 0]
+
+
+@skip_callback_test_if_wasm
+def test_forest_callback_propagation():
+    cb = RecordingAutoPropagatedCallback()
+    search = GridSearchCV(
+        RandomForestClassifier(n_estimators=2, random_state=0),
+        {"max_depth": [1]},
+        cv=2,
+    ).set_callbacks(cb)
+    search.fit(X, y)
+    tree_ends = [
+        r
+        for r in cb.record
+        if r["name"] == "on_fit_task_end" and r["context"].task_name == "tree"
+    ]
+    assert len(tree_ends) == 6
+    assert all(
+        r["context"].parent.estimator_name == "RandomForestClassifier"
+        for r in tree_ends
+    )
+    assert cb.count_hooks("setup") == cb.count_hooks("teardown") == 1
 
 
 @pytest.mark.parametrize("name", FOREST_CLASSIFIERS)
