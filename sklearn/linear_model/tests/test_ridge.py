@@ -31,7 +31,12 @@ from sklearn.linear_model._ridge import (
     _solve_svd,
     _X_CenterStackOp,
 )
-from sklearn.metrics import get_scorer, make_scorer, mean_squared_error
+from sklearn.metrics import (
+    explained_variance_score,
+    get_scorer,
+    make_scorer,
+    mean_squared_error,
+)
 from sklearn.model_selection import (
     GridSearchCV,
     GroupKFold,
@@ -1079,7 +1084,14 @@ def test_regularization_limits_ridge_gcv(
 
 
 def test_ridge_loo_cv_asym_scoring():
-    # checking on asymmetric scoring
+    # With an asymmetric scorer such as `explained_variance` (computed on all
+    # predictions at once, not averaged over folds), RidgeCV's efficient
+    # leave-one-out (GCV) must select the same alpha as an explicit
+    # leave-one-out that aggregates the held-out predictions before scoring.
+    # Non-regression test for
+    # https://github.com/scikit-learn/scikit-learn/issues/16041: the previous
+    # reference used `cv=n_samples`, so `explained_variance` was evaluated on
+    # single-sample folds where it is always 1.0 and the test passed vacuously.
     scoring = "explained_variance"
     n_samples, n_features = 10, 5
     n_targets = 1
@@ -1094,20 +1106,26 @@ def test_ridge_loo_cv_asym_scoring():
     )
 
     alphas = [1e-3, 0.1, 1.0, 10.0, 1e3]
-    loo_ridge = RidgeCV(
-        cv=n_samples, fit_intercept=True, alphas=alphas, scoring=scoring
-    )
-
     gcv_ridge = RidgeCV(fit_intercept=True, alphas=alphas, scoring=scoring)
-
-    loo_ridge.fit(X, y)
     gcv_ridge.fit(X, y)
 
-    assert gcv_ridge.alpha_ == pytest.approx(loo_ridge.alpha_), (
-        f"{gcv_ridge.alpha_=}, {loo_ridge.alpha_=}"
-    )
-    assert_allclose(gcv_ridge.coef_, loo_ridge.coef_, rtol=1e-3)
-    assert_allclose(gcv_ridge.intercept_, loo_ridge.intercept_, rtol=1e-3)
+    # explicit leave-one-out reference: aggregate the held-out predictions for
+    # each alpha and score once, since explained_variance is not the mean of
+    # per-fold scores.
+    loo = LeaveOneOut()
+    loo_scores = [
+        explained_variance_score(
+            y, cross_val_predict(Ridge(alpha=alpha, fit_intercept=True), X, y, cv=loo)
+        )
+        for alpha in alphas
+    ]
+    expected_alpha = alphas[np.argmax(loo_scores)]
+
+    assert gcv_ridge.alpha_ == pytest.approx(expected_alpha)
+    # the final estimator is refit at the selected alpha
+    expected_ridge = Ridge(alpha=expected_alpha, fit_intercept=True).fit(X, y)
+    assert_allclose(gcv_ridge.coef_, expected_ridge.coef_, rtol=1e-3)
+    assert_allclose(gcv_ridge.intercept_, expected_ridge.intercept_, rtol=1e-3)
 
 
 @pytest.mark.parametrize("gcv_mode", ["svd", "eigen"])
