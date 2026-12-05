@@ -311,6 +311,13 @@ the required packages.
 
               $ sudo pacman -S gcc
 
+          * On SLES/openSUSE, install `gcc` and `gcc-c++` for C and C++, as well as
+            the Python header files:
+
+            .. code-block:: console
+
+              $ sudo zypper install gcc gcc-c++ python3-devel
+
           Now create a virtual environment (venv_) and install the required python packages:
 
           .. code-block:: console
