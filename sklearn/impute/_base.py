@@ -725,9 +725,18 @@ class SimpleImputer(_BaseImputer):
         X_original[:, self.indicator_.features_] = missing_mask
         full_mask = X_original.astype(bool)
 
+        # Features with no observed value at `fit` time are dropped from the
+        # transformed data when `keep_empty_features=False` (their entry in
+        # `statistics_` is NaN), so they have no column in `array_imputed`.
+        # Skip them while walking the imputed columns to avoid shifting the
+        # remaining features left, and restore them as `missing_values`.
+        empty_features = _get_mask(self.statistics_, np.nan)
+
         imputed_idx, original_idx = 0, 0
         while imputed_idx < len(array_imputed.T):
-            if not np.all(X_original[:, original_idx]):
+            if empty_features[original_idx]:
+                original_idx += 1
+            elif not np.all(X_original[:, original_idx]):
                 X_original[:, original_idx] = array_imputed.T[imputed_idx]
                 imputed_idx += 1
                 original_idx += 1
@@ -735,6 +744,7 @@ class SimpleImputer(_BaseImputer):
                 original_idx += 1
 
         X_original[full_mask] = self.missing_values
+        X_original[:, empty_features] = self.missing_values
         return X_original
 
     def __sklearn_tags__(self):

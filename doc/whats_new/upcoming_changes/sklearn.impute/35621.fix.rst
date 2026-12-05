@@ -1,0 +1,5 @@
+- :class:`impute.SimpleImputer` now correctly inverts `inverse_transform` when a
+  feature was empty (only missing values) at `fit` time and
+  `keep_empty_features=False`. The remaining features are no longer shifted and
+  the empty feature is restored as `missing_values`.
+  By :user:`Saidakbar Narzullayev <menarzullayev>`.
