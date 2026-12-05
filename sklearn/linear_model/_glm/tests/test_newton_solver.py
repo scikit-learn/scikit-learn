@@ -46,8 +46,11 @@ def test_newton_cholesky_array_api_zero_curvature():
         base_loss=HalfPoissonLossArrayAPI(xp=xp, device=device), fit_intercept=True
     )
     solver = NewtonCholeskySolver(coef=coef, linear_loss=linear_loss)
-    # The predicted rates underflow to zero, while the gradient is finite.
     solver.raw_prediction = X @ coef[:-1] + coef[-1]
+    # The predicted Poisson means exp(raw_prediction) underflow to zero,
+    # giving zero curvature while the gradient remains finite.
+    assert_allclose(_convert_to_numpy(solver.raw_prediction, xp), [-1000.0, -2000.0])
+    assert_array_equal(_convert_to_numpy(xp.exp(solver.raw_prediction), xp), [0.0, 0.0])
 
     with config_context(array_api_dispatch=True):
         solver.update_gradient_hessian(X, y, sample_weight=None)
