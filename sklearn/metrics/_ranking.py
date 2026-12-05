@@ -1511,7 +1511,7 @@ def label_ranking_average_precision_score(y_true, y_score, *, sample_weight=None
 
 @validate_params(
     {
-        "y_true": ["array-like"],
+        "y_true": ["array-like", "sparse matrix"],
         "y_score": ["array-like"],
         "sample_weight": ["array-like", None],
     },
@@ -1535,8 +1535,9 @@ def coverage_error(y_true, y_score, *, sample_weight=None):
 
     Parameters
     ----------
-    y_true : array-like of shape (n_samples, n_labels)
-        True binary labels in :term:`label indicator format`.
+    y_true : {array-like, sparse matrix} of shape (n_samples, n_labels)
+        True binary labels in :term:`label indicator format`. Sparse labels are
+        supported when ``y_score`` uses the NumPy namespace.
 
     y_score : array-like of shape (n_samples, n_labels)
         Target scores, can either be probability estimates of the positive
@@ -1569,9 +1570,14 @@ def coverage_error(y_true, y_score, *, sample_weight=None):
     """
     xp, _, device = get_namespace_and_device(y_score)
     y_true, sample_weight = move_to(y_true, sample_weight, xp=xp, device=device)
-    y_true = check_array(y_true, ensure_2d=True)
+    y_true = check_array(y_true, accept_sparse="csr", ensure_2d=True)
     y_score = check_array(y_score, ensure_2d=True)
     check_consistent_length(y_true, y_score, sample_weight)
+
+    sparse_y_true = issparse(y_true)
+    if sparse_y_true and not y_true.has_canonical_format:
+        y_true = y_true.copy()
+        y_true.sum_duplicates()
 
     y_type = type_of_target(y_true, input_name="y_true")
     if y_type != "multilabel-indicator":
@@ -1580,10 +1586,18 @@ def coverage_error(y_true, y_score, *, sample_weight=None):
     if y_true.shape != y_score.shape:
         raise ValueError("y_true and y_score have different shape")
 
-    y_true_bool = xp.astype(y_true, xp.bool, device=device, copy=False)
-    y_score_masked = xp.where(y_true_bool, y_score, xp.inf)
-    y_min_relevant = xp.reshape(xp.min(y_score_masked, axis=1), (-1, 1))
-    coverage = xp.count_nonzero(y_score >= y_min_relevant, axis=1)
+    if sparse_y_true:
+        rows, labels = y_true.nonzero()
+        # Rows without relevant labels retain infinity and have zero coverage.
+        y_min_relevant = np.full(
+            y_true.shape[0], np.inf, dtype=np.result_type(y_score, np.inf)
+        )
+        np.minimum.at(y_min_relevant, rows, y_score[rows, labels])
+    else:
+        y_true_bool = xp.astype(y_true, xp.bool, device=device, copy=False)
+        y_score_masked = xp.where(y_true_bool, y_score, xp.inf)
+        y_min_relevant = xp.min(y_score_masked, axis=1)
+    coverage = xp.count_nonzero(y_score >= xp.reshape(y_min_relevant, (-1, 1)), axis=1)
 
     return float(_average(coverage, weights=sample_weight, xp=xp))
 
