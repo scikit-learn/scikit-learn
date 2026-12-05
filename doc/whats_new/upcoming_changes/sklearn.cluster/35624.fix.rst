@@ -1,0 +1,5 @@
+- :class:`cluster.HDBSCAN` with `allow_single_cluster=True` no longer raises a
+  `KeyError` when the only selected cluster is not the root, which can happen
+  with `max_cluster_size`. Points outside of that cluster are now labelled as
+  noise.
+  By :user:`Ricardo Carvalho Santos <RicardoSantos-99>`.
