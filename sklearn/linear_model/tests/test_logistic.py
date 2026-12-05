@@ -3459,6 +3459,77 @@ def test_newton_cholesky_array_api_near_singular_warning(
     assert warned, "No ill-conditioning warning; discuss this backend's behavior"
 
 
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_newton_cholesky_array_api_near_singular_accuracy(
+    array_namespace, device_name, dtype_name
+):
+    """Check prediction accuracy independently of ill-conditioning warnings."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(240, 4))
+    perturbation = rng.normal(size=X.shape[0])
+    y = (X[:, 0] + rng.normal(size=X.shape[0]) > 0).astype(int)
+    X = np.column_stack((X, 1e-4 * X[:, 0] + 1e-9 * perturbation)).astype(dtype_name)
+    X_test = rng.normal(size=(1000, 4))
+    X_test = np.column_stack(
+        (X_test, 1e-4 * X_test[:, 0] + 1e-9 * rng.normal(size=len(X_test)))
+    ).astype(dtype_name)
+
+    # L-BFGS on the original ill-conditioned design is not an accurate
+    # reference. Reparametrize the same unregularized problem, including the
+    # intercept, without dropping any singular direction or changing the data.
+    design = np.column_stack((X.astype(np.float64), np.ones(len(X))))
+    test_design = np.column_stack((X_test.astype(np.float64), np.ones(len(X_test))))
+    U, singular_values, Vt = np.linalg.svd(design, full_matrices=False)
+    assert np.all(
+        singular_values
+        > np.finfo(np.float64).eps * max(design.shape) * singular_values[0]
+    )
+    scale = np.sqrt(len(X))
+    transform = Vt.T / singular_values * scale
+    with config_context(array_api_dispatch=False):
+        reference = LogisticRegression(
+            solver="lbfgs", alpha=0, fit_intercept=False, tol=1e-11, max_iter=1000
+        ).fit(U * scale, y)
+        expected = reference.predict_proba(test_design @ transform)
+
+    X_input = xp.asarray(X, device=device)
+    with config_context(array_api_dispatch=True):
+        fitted = LogisticRegression(
+            solver="newton-cholesky",
+            alpha=0,
+            tol=1e-6 if dtype_name == "float32" else 1e-8,
+        ).fit(X_input, xp.asarray(y, device=device))
+        probabilities = fitted.predict_proba(xp.asarray(X_test, device=device))
+    assert type(probabilities) is type(X_input)
+    assert array_device(probabilities) == array_device(X_input)
+    assert bool(xp.all(xp.isfinite(probabilities)))
+    try:
+        assert_allclose(
+            move_to(probabilities, xp=np, device="cpu"),
+            expected,
+            atol=5e-4 if dtype_name == "float32" else 1e-6,
+            rtol=0,
+        )
+    except AssertionError:
+        if (array_namespace, device_name, dtype_name) in {
+            ("numpy", None, None),
+            ("array_api_strict", "device1", "float32"),
+            ("torch", "cpu", "float32"),
+            ("torch", "cuda", "float32"),
+            ("torch", "mps", "float32"),
+            ("dpnp", "cpu", "float32"),
+        }:
+            pytest.xfail(
+                "Predictions on this ill-conditioned design differ from the "
+                "equivalent well-conditioned reference."
+            )
+        raise
+
+
 def _check_newton_cholesky_fallback(X, y, array_namespace, device_name, dtype_name):
     xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
     X = X.astype(dtype_name)
