@@ -3240,13 +3240,13 @@ def test_logistic_regression_callback_fitted_estimator(n_classes, fit_intercept)
 
     iter_begins = [
         rec
-        for rec in cb.record
-        if rec["name"] == "on_fit_task_begin" and "iter" in rec["context"].task_name
+        for rec in cb.get_records("on_fit_task_begin")
+        if "iter" in rec["context"].task_name
     ]
     iter_ends = [
         rec
-        for rec in cb.record
-        if rec["name"] == "on_fit_task_end" and "iter" in rec["context"].task_name
+        for rec in cb.get_records("on_fit_task_end")
+        if "iter" in rec["context"].task_name
     ]
 
     for i, (iter_begin, iter_end) in enumerate(zip(iter_begins, iter_ends)):
@@ -3289,8 +3289,8 @@ def test_logistic_regression_fit_stopped_by_callback():
         lr.fit(X, y)
     assert lr.n_iter_ == 1
     # Every task that was begun is ended exactly once.
-    begins = [rec["context"] for rec in cb.record if rec["name"] == "on_fit_task_begin"]
-    ends = [rec["context"] for rec in cb.record if rec["name"] == "on_fit_task_end"]
+    begins = [rec["context"] for rec in cb.get_records("on_fit_task_begin")]
+    ends = [rec["context"] for rec in cb.get_records("on_fit_task_end")]
     assert sorted(map(id, begins)) == sorted(map(id, ends))
 
 
@@ -3338,13 +3338,10 @@ def test_logistic_regression_callback_metadata(solver):
     )
     task_begin_metadatas = [
         rec["kwargs"]["requested_arg_begin"]
-        for rec in cb.record
-        if rec["name"] == "on_fit_task_begin"
+        for rec in cb.get_records("on_fit_task_begin")
     ]
     task_end_metadatas = [
-        rec["kwargs"]["requested_arg_end"]
-        for rec in cb.record
-        if rec["name"] == "on_fit_task_end"
+        rec["kwargs"]["requested_arg_end"] for rec in cb.get_records("on_fit_task_end")
     ]
     assert task_begin_metadatas
     assert task_end_metadatas
@@ -3364,8 +3361,8 @@ def test_logistic_regression_callbacks_receive_sample_weight():
     sample_weight = np.random.RandomState(0).randint(0, 5, size=y.shape[0])
     lr.fit(X, y, sample_weight=sample_weight)
 
-    rec_begin = [rec for rec in cb.record if rec["name"] == "on_fit_task_begin"]
-    rec_end = [rec for rec in cb.record if rec["name"] == "on_fit_task_end"]
+    rec_begin = cb.get_records("on_fit_task_begin")
+    rec_end = cb.get_records("on_fit_task_end")
 
     assert rec_begin
     assert rec_end
