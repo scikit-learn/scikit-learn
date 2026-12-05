@@ -1966,6 +1966,23 @@ def test_coverage_error():
     )
 
 
+@pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
+@pytest.mark.parametrize("sample_weight, expected", [(None, 5 / 3), ([2, 1, 3], 2.0)])
+def test_coverage_error_sparse_y_true(csr_container, sample_weight, expected):
+    y_true = [[1, 0, 1, 0], [0, 0, 0, 0], [0, 1, 0, 0]]
+    y_score = [[0.8, 0.1, 0.3, 0.3], [0.4, 0.3, 0.2, 0.1], [0.9, 0.9, 0.1, 0.0]]
+    # Include a duplicate entry that sums to zero and an explicitly stored zero.
+    y_true_sparse = csr_container(
+        ([1, 1, -1, 1, 0, 1], [0, 1, 1, 2, 1, 1], [0, 4, 5, 6]), shape=(3, 4)
+    )
+
+    dense_result = coverage_error(y_true, y_score, sample_weight=sample_weight)
+    sparse_result = coverage_error(y_true_sparse, y_score, sample_weight=sample_weight)
+    assert dense_result == pytest.approx(expected)
+    assert sparse_result == pytest.approx(expected)
+    assert not y_true_sparse.has_canonical_format
+
+
 def test_coverage_tie_handling():
     assert_almost_equal(coverage_error([[0, 0]], [[0.5, 0.5]]), 0)
     assert_almost_equal(coverage_error([[1, 0]], [[0.5, 0.5]]), 2)
