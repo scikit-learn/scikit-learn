@@ -40,7 +40,6 @@ from sklearn.svm import l1_min_c
 from sklearn.utils import compute_class_weight, shuffle
 from sklearn.utils._array_api import (
     _atol_for_type,
-    _convert_to_numpy,
     array_device,
     move_to,
     yield_namespace_device_dtype_combinations,
@@ -2771,7 +2770,14 @@ def test_use_legacy_attributes_deprecated(value):
         lr.fit(X, y)
 
 
-@pytest.mark.parametrize("solver", ["auto", "lbfgs", "newton-cg", "newton-cholesky"])
+@pytest.mark.parametrize(
+    "solver, alpha",
+    [(solver, 1e2) for solver in ("auto", "lbfgs", "newton-cg", "newton-cholesky")]
+    # Also exercise the unregularized multinomial Hessian handling introduced
+    # by the Array API Newton-Cholesky implementation.
+    + [("newton-cholesky", 0.0)],
+)
+@pytest.mark.parametrize("fit_intercept", [False, True])
 @pytest.mark.parametrize("binary", [False, True])
 @pytest.mark.parametrize("use_str_y", [False, True])
 @pytest.mark.parametrize("use_sample_weight", [False, True])
@@ -2782,6 +2788,8 @@ def test_use_legacy_attributes_deprecated(value):
 )
 def test_logistic_regression_array_api_compliance(
     solver,
+    fit_intercept,
+    alpha,
     binary,
     use_str_y,
     use_sample_weight,
@@ -2792,28 +2800,40 @@ def test_logistic_regression_array_api_compliance(
 ):
     """Check fitted attributes and predictions against NumPy across backends."""
     xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
-    X_np = iris.data.astype(dtype_name, copy=True)
+    if alpha == 0:
+        # Avoid separable data, whose unregularized optimum is not finite.
+        X, target = make_classification(
+            n_samples=150,
+            n_features=4,
+            n_informative=3,
+            n_redundant=0,
+            n_classes=2 if binary else 3,
+            n_clusters_per_class=1,
+            flip_y=0.1,
+            random_state=42,
+        )
+    else:
+        X = iris.data
+        target = (iris.target > 0).astype(np.int64) if binary else iris.target
+    X_np = X.astype(dtype_name, copy=True)
     n_samples, _ = X_np.shape
     X_xp = xp.asarray(X_np, device=device)
     if use_str_y:
         if binary:
-            target = (iris.target > 0).astype(np.int64)
             target = np.array(["setosa", "not-setosa"])[target]
             if class_weight == "dict":
                 class_weight = {"setosa": 1.0, "not-setosa": 3.0}
         else:
-            target = iris.target_names[iris.target]
+            target = iris.target_names[target]
             if class_weight == "dict":
                 class_weight = {"virginica": 1.0, "setosa": 2.0, "versicolor": 3.0}
         y_np = target.copy()
         y_xp_or_np = np.asarray(y_np, copy=True)
     else:
         if binary:
-            target = (iris.target > 0).astype(np.int64)
             if class_weight == "dict":
                 class_weight = {0: 1.0, 1: 3.0}
         else:
-            target = iris.target
             if class_weight == "dict":
                 class_weight = {0: 1.0, 1: 2.0, 2: 3.0}
         y_np = target.astype(dtype_name)
@@ -2829,17 +2849,11 @@ def test_logistic_regression_array_api_compliance(
     else:
         sample_weight = None
 
-    # Use a strong regularization to ensure coef_ can be identified to a higher
-    # precision even when taking into account the iterated discrepancies when
-    # the gradient is computed in float32. This is only necessary because the
-    # iris dataset is perfectly separable.
-    # We selected a high value of alpha (high coef_ regularization) to be able
-    # to identify coef_ to some strict enough precision level. However we
-    # also want to make sure that this choice of regularization does not
-    # constrain the fitted models to a trivial baseline classifier where only
-    # the intercept would be non-zero.
+    # For iris, strong regularization makes coefficients identifiable despite
+    # float32 rounding, without reducing the model to an intercept-only fit.
     lr_params = dict(
-        alpha=1e2,
+        alpha=alpha,
+        fit_intercept=fit_intercept,
         solver=solver,
         max_iter=500,
         class_weight=class_weight,
@@ -2872,7 +2886,13 @@ def test_logistic_regression_array_api_compliance(
 
     with config_context(array_api_dispatch=True):
         lr_xp = LogisticRegression(**lr_params).fit(
-            X_xp, y_xp_or_np, sample_weight=sample_weight
+            X_xp,
+            y_xp_or_np,
+            sample_weight=(
+                xp.asarray(sample_weight, device=device)
+                if sample_weight is not None
+                else None
+            ),
         )
         # Make sure that we converge when using the namespace/device specific fit.
         assert lr_xp.n_iter_.shape == lr_np.n_iter_.shape
@@ -3373,49 +3393,6 @@ def test_intercept_scaling_deprecated(est, intercept_scaling):
         lr.fit(X, y)
 
 
-@pytest.mark.parametrize(
-    "namespace, device_name",
-    [("torch", "cpu"), ("torch", "cuda"), ("array_api_strict", "device1")],
-)
-@pytest.mark.parametrize("fit_intercept", [False, True])
-@pytest.mark.parametrize("dtype_name", ["float32", "float64"])
-def test_newton_cholesky_array_api_binary(
-    namespace, device_name, fit_intercept, dtype_name
-):
-    """Check weighted binary fits against NumPy with and without an intercept."""
-    xp, device = _array_api_for_tests(namespace, device_name, dtype_name)
-    X, y = make_classification(
-        n_samples=200, n_features=5, n_redundant=2, random_state=42
-    )
-    X = X.astype(dtype_name)
-    sample_weight = np.linspace(0, 2, len(y), dtype=dtype_name)
-    X_xp = xp.asarray(X, device=device)
-    y_xp = xp.asarray(y, device=device)
-    weights_xp = xp.asarray(sample_weight, device=device)
-    options = {
-        "solver": "newton-cholesky",
-        "alpha": 1,
-        "fit_intercept": fit_intercept,
-        "tol": 1e-7,
-    }
-    reference = LogisticRegression(**options).fit(X, y, sample_weight=sample_weight)
-    with config_context(array_api_dispatch=True):
-        fitted = LogisticRegression(**options).fit(X_xp, y_xp, sample_weight=weights_xp)
-        probabilities = fitted.predict_proba(X_xp)
-    for result in (fitted.coef_, fitted.intercept_, probabilities):
-        assert type(result) is type(X_xp)
-        assert array_device(result) == array_device(X_xp)
-    assert_allclose(
-        _convert_to_numpy(fitted.coef_, xp), reference.coef_, rtol=1e-4, atol=2e-5
-    )
-    assert_allclose(
-        _convert_to_numpy(probabilities, xp),
-        reference.predict_proba(X),
-        rtol=1e-4,
-        atol=2e-5,
-    )
-
-
 @pytest.mark.parametrize("array_namespace", ["numpy", "torch"])
 @pytest.mark.parametrize("n_classes", [2, 3])
 def test_newton_cholesky_array_api_singular(array_namespace, n_classes):
@@ -3477,58 +3454,3 @@ def _check_newton_cholesky_fallback(X, y, array_namespace):
     assert type(probabilities) is type(X_input)
     assert array_device(probabilities) == array_device(X_input)
     assert_allclose(probabilities, reference.predict_proba(X), atol=2e-6, rtol=0)
-
-
-@pytest.mark.parametrize(
-    "namespace, device_name",
-    [("torch", "cpu"), ("torch", "cuda"), ("array_api_strict", "device1")],
-)
-@pytest.mark.parametrize("dtype_name", ["float32", "float64"])
-@pytest.mark.parametrize("fit_intercept", [False, True])
-@pytest.mark.parametrize("alpha", [0.0, 1.0])
-def test_newton_cholesky_array_api_multinomial(
-    namespace, device_name, dtype_name, fit_intercept, alpha
-):
-    """Check weighted multiclass fits with and without L2 or an intercept."""
-    xp, device = _array_api_for_tests(namespace, device_name, dtype_name)
-    X, y = make_classification(
-        n_samples=240,
-        n_features=6,
-        n_informative=4,
-        n_redundant=0,
-        n_classes=3,
-        random_state=42,
-    )
-    X = X.astype(dtype_name)
-    sample_weight = np.linspace(0, 2, len(y), dtype=dtype_name)
-    X_xp = xp.asarray(X, device=device)
-    y_xp = xp.asarray(y, device=device)
-    weights_xp = xp.asarray(sample_weight, device=device)
-    options = {
-        "solver": "newton-cholesky",
-        "alpha": alpha,
-        "fit_intercept": fit_intercept,
-        "tol": 1e-6 if dtype_name == "float32" else 1e-9,
-    }
-    reference = LogisticRegression(**options).fit(X, y, sample_weight=sample_weight)
-    with config_context(array_api_dispatch=True):
-        fitted = LogisticRegression(**options).fit(X_xp, y_xp, sample_weight=weights_xp)
-        probabilities = fitted.predict_proba(X_xp)
-    for result in (fitted.coef_, fitted.intercept_, probabilities):
-        assert type(result) is type(X_xp)
-        assert array_device(result) == array_device(X_xp)
-    assert_allclose(
-        _convert_to_numpy(fitted.coef_, xp), reference.coef_, atol=2e-5, rtol=1e-4
-    )
-    assert_allclose(
-        _convert_to_numpy(fitted.intercept_, xp),
-        reference.intercept_,
-        atol=2e-5,
-        rtol=1e-4,
-    )
-    assert_allclose(
-        _convert_to_numpy(probabilities, xp),
-        reference.predict_proba(X),
-        atol=2e-5,
-        rtol=1e-4,
-    )
