@@ -3,14 +3,9 @@
 Gaussian Mixture Model Selection
 ================================
 
-This example shows that model selection can be performed with Gaussian Mixture
-Models (GMM) using :ref:`information-theory criteria <aic_bic>`. Model selection
-concerns both the covariance type and the number of components in the model.
-
-In this case, both the Akaike Information Criterion (AIC) and the Bayes
-Information Criterion (BIC) provide the right result, but we only demo the
-latter as BIC is better suited to identify the true model among a set of
-candidates. Unlike Bayesian procedures, such inferences are prior-free.
+This example selects the covariance type and number of components of a
+Gaussian mixture model (GMM) using the Bayesian Information Criterion
+(:ref:`BIC <aic_bic>`) and cross-validated log-likelihood.
 
 """
 
@@ -22,17 +17,17 @@ candidates. Unlike Bayesian procedures, such inferences are prior-free.
 # ---------------
 #
 # We generate two components (each one containing `n_samples`) by randomly
-# sampling the standard normal distribution as returned by `numpy.random.randn`.
+# sampling the standard normal distribution.
 # One component is kept spherical yet shifted and re-scaled. The other one is
 # deformed to have a more general covariance matrix.
 
 import numpy as np
 
 n_samples = 500
-np.random.seed(0)
+rng = np.random.default_rng(0)
 C = np.array([[0.0, -0.1], [1.7, 0.4]])
-component_1 = np.dot(np.random.randn(n_samples, 2), C)  # general
-component_2 = 0.7 * np.random.randn(n_samples, 2) + np.array([-4, 1])  # spherical
+component_1 = rng.normal(size=(n_samples, 2)) @ C  # general
+component_2 = 0.7 * rng.normal(size=(n_samples, 2)) + np.array([-4, 1])  # spherical
 
 X = np.concatenate([component_1, component_2])
 
@@ -48,8 +43,8 @@ plt.axis("equal")
 plt.show()
 
 # %%
-# Model training and selection
-# ----------------------------
+# Model selection with BIC
+# ------------------------
 #
 # We vary the number of components from 1 to 6 and the type of covariance
 # parameters to use:
@@ -59,76 +54,92 @@ plt.show()
 # - `"diag"`: each component has its own diagonal covariance matrix.
 # - `"spherical"`: each component has its own single variance.
 #
-# We score the different models and keep the best model (the lowest BIC). This
-# is done by using :class:`~sklearn.model_selection.GridSearchCV` and a
-# user-defined score function which returns the negative BIC score, as
-# :class:`~sklearn.model_selection.GridSearchCV` is designed to **maximize** a
-# score (maximizing the negative BIC is equivalent to minimizing the BIC).
-#
-# The best set of parameters and estimator are stored in `best_parameters_` and
-# `best_estimator_`, respectively.
+# BIC balances the log-likelihood on the training data against a penalty
+# based on the number of fitted parameters and the number of samples. We fit
+# each candidate once on the full dataset and compute its BIC on that same
+# dataset. Lower values indicate a better trade-off between fit and complexity.
+
+import pandas as pd
 
 from sklearn.mixture import GaussianMixture
-from sklearn.model_selection import GridSearchCV
-
-
-def gmm_bic_score(estimator, X):
-    """Callable to pass to GridSearchCV that will use the BIC score."""
-    # Make it negative since GridSearchCV expects a score to maximize
-    return -estimator.bic(X)
-
+from sklearn.model_selection import ParameterGrid
 
 param_grid = {
     "n_components": range(1, 7),
     "covariance_type": ["spherical", "tied", "diag", "full"],
 }
-grid_search = GridSearchCV(
-    GaussianMixture(), param_grid=param_grid, scoring=gmm_bic_score
-)
-grid_search.fit(X)
+
+bic_results = []
+for params in ParameterGrid(param_grid):
+    model = GaussianMixture(**params, random_state=0).fit(X)
+    bic_results.append({**params, "BIC": model.bic(X)})
+
+bic_results = pd.DataFrame(bic_results)
+bic_results.sort_values("BIC").head()
 
 # %%
 # Plot the BIC scores
 # -------------------
-#
-# To ease the plotting we can create a `pandas.DataFrame` from the results of
-# the cross-validation done by the grid search. We re-inverse the sign of the
-# BIC score to show the effect of minimizing it.
-
-import pandas as pd
-
-df = pd.DataFrame(grid_search.cv_results_)[
-    ["param_n_components", "param_covariance_type", "mean_test_score"]
-]
-df["mean_test_score"] = -df["mean_test_score"]
-df = df.rename(
-    columns={
-        "param_n_components": "Number of components",
-        "param_covariance_type": "Type of covariance",
-        "mean_test_score": "BIC score",
-    }
-)
-df.sort_values(by="BIC score").head()
-
-# %%
 import seaborn as sns
 
-sns.catplot(
-    data=df,
+g = sns.catplot(
+    data=bic_results,
     kind="bar",
-    x="Number of components",
-    y="BIC score",
-    hue="Type of covariance",
+    x="n_components",
+    y="BIC",
+    hue="covariance_type",
 )
+g.set_axis_labels("Number of components", "BIC (lower is better)")
+g.legend.set_title("Covariance type")
 plt.show()
 
 # %%
-# In the present case, the model with 2 components and full covariance (which
-# corresponds to the true generative model) has the lowest BIC score and is
-# therefore selected by the grid search.
+# Model selection with cross-validated log-likelihood
+# ---------------------------------------------------
 #
+# As an alternative, we can evaluate how well each candidate assigns
+# probability density to unseen samples. By default,
+# :class:`~sklearn.model_selection.GridSearchCV` uses
+# :meth:`~sklearn.mixture.GaussianMixture.score`, which returns the average
+# log-likelihood per sample on each held-out fold. The grid search selects the
+# candidate with the highest mean score across folds. We shuffle the splits
+# because the samples in `X` are ordered by their generating component.
+
+from sklearn.model_selection import GridSearchCV, KFold
+
+cv = KFold(n_splits=5, shuffle=True, random_state=0)
+grid_search = GridSearchCV(GaussianMixture(random_state=0), param_grid, cv=cv)
+grid_search.fit(X)
+
+cv_results = pd.DataFrame(grid_search.cv_results_)
+
+# %%
+# Plot the cross-validated scores
+# -------------------------------
+
+g = sns.relplot(
+    data=cv_results,
+    kind="line",
+    x="param_n_components",
+    y="mean_test_score",
+    hue="param_covariance_type",
+    marker="o",
+)
+g.set_axis_labels("Number of components", "Mean held-out log-likelihood per sample")
+g.legend.set_title("Covariance type")
+plt.show()
+
+# %%
+# Both methods select a model with two components and full covariance on this
+# dataset. BIC requires one fit per candidate, while cross-validation fits each
+# candidate once per fold to estimate performance on unseen samples.
+
+# %%
 # Plot the best model
 # -------------------
+#
+# The grid search refits the selected model on the full dataset. Its
+# `best_estimator_` attribute holds the fitted model used below.
 #
 # We plot an ellipse to show each Gaussian component of the selected model. For
 # such purpose, one needs to find the eigenvalues of the covariance matrices as
