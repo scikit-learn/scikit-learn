@@ -10,13 +10,15 @@ import itertools
 from numbers import Integral, Real
 
 import numpy as np
-from scipy.special import gammainc
+from scipy.spatial.distance import cdist
+from scipy.special import gammainc, logsumexp
 
 from sklearn.base import BaseEstimator, _fit_context
 from sklearn.neighbors._ball_tree import BallTree
 from sklearn.neighbors._base import VALID_METRICS
 from sklearn.neighbors._kd_tree import KDTree
-from sklearn.utils import check_random_state
+from sklearn.utils import check_random_state, gen_batches
+from sklearn.utils._chunking import get_chunk_n_rows
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.extmath import row_norms
 from sklearn.utils.validation import (
@@ -270,6 +272,37 @@ class KernelDensity(BaseEstimator):
             N = self.tree_.data.shape[0]
         else:
             N = self.tree_.sum_weight
+        if (
+            self.kernel == "gaussian"
+            and self.metric in ("euclidean", "l2")
+            and not self.metric_params
+            and self.atol == self.rtol == 0
+        ):
+            # Accumulate contributions in log space. Subtracting tree bounds
+            # can lose the entire remaining density in the tails.
+            data = np.asarray(self.tree_.data)
+            weights = self.tree_.sample_weight
+            if weights is not None:
+                weights = np.asarray(weights)
+                with np.errstate(divide="ignore"):
+                    log_weights = np.log(weights)
+            log_density = np.empty(X.shape[0])
+            batch_size = get_chunk_n_rows(
+                row_bytes=2 * data.shape[0] * X.itemsize, max_n_rows=X.shape[0]
+            )
+            for batch in gen_batches(X.shape[0], batch_size):
+                contributions = cdist(X[batch], data, metric="sqeuclidean")
+                contributions /= self.bandwidth_
+                contributions /= self.bandwidth_
+                contributions *= -0.5
+                if weights is not None:
+                    contributions += log_weights
+                log_density[batch] = logsumexp(contributions, axis=1)
+            log_norm = X.shape[1] * (
+                np.log(self.bandwidth_) + 0.5 * np.log(2 * np.pi)
+            )
+            return log_density - log_norm - np.log(N)
+
         atol_N = self.atol * N
         log_density = self.tree_.kernel_density(
             X,
