@@ -23,7 +23,12 @@ from sklearn._loss.loss import (
     PinballLoss,
 )
 from sklearn.base import BaseEstimator, TransformerMixin, clone, is_regressor
-from sklearn.callback._testing.callbacks import RecordingCallback, StopFitCallback
+from sklearn.callback import ScoringMonitor
+from sklearn.callback._testing.callbacks import (
+    RecordingCallback,
+    SampleWeightCallback,
+    StopFitCallback,
+)
 from sklearn.compose import make_column_transformer
 from sklearn.datasets import make_classification, make_low_rank_matrix, make_regression
 from sklearn.dummy import DummyRegressor
@@ -1562,7 +1567,7 @@ def test_X_val_auto_request_hgb(HistGradientBoosting):
     with config_context(enable_metadata_auto_requests=True):
         hist = HistGradientBoosting()
         assert all(
-            get_routing_for_object(hist).fit.requests[k] is True
+            get_routing_for_object(hist)._self_request.fit.requests[k] is True
             for k in ("X_val", "y_val", "sample_weight_val")
         )
 
@@ -2072,6 +2077,68 @@ def test_callback_warm_start():
     assert [rec["context"].task_id for rec in ends] == [0, 1]
     # The fitted estimators include the iterations of the previous fit.
     assert [rec["kwargs"]["fitted_estimator"].n_iter_ for rec in ends] == [4, 5]
+
+
+@skip_callback_test_if_wasm
+@config_context(enable_metadata_routing=True)
+def test_callback_metadata_routing():
+    """Check that the metadata requested by the callbacks is routed to all hooks."""
+    cb = (
+        RecordingCallback()
+        .set_on_fit_task_begin_request(requested_arg_begin=True)
+        .set_on_fit_task_end_request(requested_arg_end="alias")
+    )
+    HistGradientBoostingClassifier(max_iter=3).set_callbacks(cb).fit(
+        X_classification,
+        y_classification,
+        requested_arg_begin="val_begin",
+        alias="val_end",
+    )
+
+    begins = [rec for rec in cb.record if rec["name"] == "on_fit_task_begin"]
+    ends = [rec for rec in cb.record if rec["name"] == "on_fit_task_end"]
+    assert len(begins) == len(ends) == 4  # root task + 3 boosting iterations
+    assert all(rec["kwargs"]["requested_arg_begin"] == "val_begin" for rec in begins)
+    assert all(rec["kwargs"]["requested_arg_end"] == "val_end" for rec in ends)
+
+
+@skip_callback_test_if_wasm
+def test_callbacks_receive_sample_weight():
+    """Check that sample_weight is forwarded to callbacks when routing is disabled."""
+    X, y = X_classification, y_classification
+    sample_weight = np.random.RandomState(0).randint(1, 5, size=y.shape[0])
+    cb = SampleWeightCallback()
+    HistGradientBoostingClassifier(max_iter=3).set_callbacks(cb).fit(
+        X, y, sample_weight=sample_weight
+    )
+
+    begins = [rec for rec in cb.record if rec["name"] == "on_fit_task_begin"]
+    ends = [rec for rec in cb.record if rec["name"] == "on_fit_task_end"]
+    assert len(begins) == len(ends) == 4  # root task + 3 boosting iterations
+    for rec in begins:
+        assert_array_equal(rec["kwargs"]["requested_arg_begin"], sample_weight)
+    for rec in ends:
+        assert_array_equal(rec["kwargs"]["requested_arg_end"], sample_weight)
+
+
+@skip_callback_test_if_wasm
+@config_context(enable_metadata_routing=True)
+def test_callback_scoring_monitor_val_data():
+    """Check that the X_val and y_val passed to fit are routed to the callbacks."""
+    X_train, X_val, y_train, y_val = train_test_split(
+        X_classification, y_classification, random_state=0
+    )
+    cb = ScoringMonitor(scoring_val="accuracy")
+    # X_val can only be passed to fit when early stopping is enabled.
+    est = HistGradientBoostingClassifier(
+        max_iter=3, early_stopping=True, n_iter_no_change=10, random_state=0
+    )
+    est.set_callbacks(cb).fit(X_train, y_train, X_val=X_val, y_val=y_val)
+
+    val_scores = cb.get_logs().val_scores
+    assert len(val_scores) == 1 + est.n_iter_  # root task + boosting iterations
+    # The last score is computed on the fully fitted estimator.
+    assert val_scores[-1]["accuracy"] == pytest.approx(est.score(X_val, y_val))
 
 
 def test_patch_raw_predict_restores_estimator():

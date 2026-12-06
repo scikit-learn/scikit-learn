@@ -48,6 +48,13 @@ from sklearn.utils._openmp_helpers import (
     _openmp_uses_active_wait,
 )
 from sklearn.utils._param_validation import Interval, RealNotInt, StrOptions
+from sklearn.utils.metadata_routing import (
+    MetadataRouter,
+    _manual_routing,
+    _raise_for_params,
+    _routing_enabled,
+    process_routing,
+)
 from sklearn.utils.multiclass import check_classification_targets
 from sklearn.utils.validation import (
     _check_categorical_features,
@@ -164,9 +171,7 @@ def _patch_raw_predict(estimator, raw_predictions):
     if had_instance_attr:
         estimator._raw_predict = orig_raw_predict
     else:
-        # Remove the patch instead of storing the bound method on the instance: a
-        # shallow copy of the estimator (e.g. the `fitted_estimator` passed to
-        # callbacks) would otherwise keep calling the `_raw_predict` of the original.
+        # Don't leave a bound method on the instance, shallow copies would share it.
         del estimator._raw_predict
 
 
@@ -430,6 +435,7 @@ class BaseHistGradientBoosting(CallbackSupportMixin, BaseEstimator, ABC):
         X_val=None,
         y_val=None,
         sample_weight_val=None,
+        **params,
     ):
         """Fit the gradient boosting model.
 
@@ -466,11 +472,16 @@ class BaseHistGradientBoosting(CallbackSupportMixin, BaseEstimator, ABC):
 
             .. versionadded:: 1.7
 
+        **params : dict
+            Parameters safely routed to the callbacks if `enable_metadata_routing=True`.
+
         Returns
         -------
         self : object
             Fitted estimator.
         """
+        _raise_for_params(params, self, "fit")
+
         fit_start_time = time()
         acc_find_split_time = 0.0  # time spent finding the best splits
         acc_apply_split_time = 0.0  # time spent splitting nodes
@@ -479,13 +490,22 @@ class BaseHistGradientBoosting(CallbackSupportMixin, BaseEstimator, ABC):
         acc_prediction_time = 0.0
 
         # Keep references to the data as passed by the user, before any
-        # preprocessing (encoding of y, binning and reordering of X, ...). Callbacks
-        # may evaluate a fitted copy of the estimator on these data, so they must be
-        # in the same format as the data passed to predict.
+        # preprocessing, to pass it to callbacks.
         callback_X, callback_y = X, y
-        callback_metadata = (
-            {"sample_weight": sample_weight} if sample_weight is not None else None
-        )
+        if _routing_enabled():
+            routed_params = process_routing(
+                self,
+                "fit",
+                sample_weight=sample_weight,
+                X_val=X_val,
+                y_val=y_val,
+                sample_weight_val=sample_weight_val,
+                **params,
+            )
+        else:
+            routed_params = _manual_routing(
+                {"callback": self._get_manual_callback_params(sample_weight)}
+            )
 
         X, known_categories = self._preprocess_X(X, reset=True)
         y = _check_y(y, estimator=self)
@@ -824,13 +844,15 @@ class BaseHistGradientBoosting(CallbackSupportMixin, BaseEstimator, ABC):
 
             begin_at_stage = self.n_iter_
 
-        # The root task of fit has one subtask per boosting iteration. With
-        # warm_start, only the remaining iterations are performed.
+        # One subtask per boosting iteration (only the remaining ones with warm_start).
         callback_ctx = self._init_callback_context(
             max_subtasks=self.max_iter - begin_at_stage
         )
         callback_ctx.call_on_fit_task_begin(
-            estimator=self, X=callback_X, y=callback_y, metadata=callback_metadata
+            estimator=self,
+            X=callback_X,
+            y=callback_y,
+            metadata=routed_params.callback.on_fit_task_begin,
         )
 
         # Allocate arrays only once for reuse in every boosting round. They are used in
@@ -846,15 +868,12 @@ class BaseHistGradientBoosting(CallbackSupportMixin, BaseEstimator, ABC):
         )
 
         for iteration in range(begin_at_stage, self.max_iter):
-            # Each boosting iteration is a subtask (a leaf) of the fit task.
             iter_ctx = callback_ctx.subcontext(task_name="boosting-iter")
             iter_ctx.call_on_fit_task_begin(
                 estimator=self,
                 X=callback_X,
                 y=callback_y,
-                metadata=callback_metadata,
-                # Passed as a callable to only build the fitted estimator if a
-                # callback requires it.
+                metadata=routed_params.callback.on_fit_task_begin,
                 reconstruction_attributes=self._get_callback_reconstruction_attributes,
             )
 
@@ -999,7 +1018,7 @@ class BaseHistGradientBoosting(CallbackSupportMixin, BaseEstimator, ABC):
                 estimator=self,
                 X=callback_X,
                 y=callback_y,
-                metadata=callback_metadata,
+                metadata=routed_params.callback.on_fit_task_end,
                 reconstruction_attributes=self._get_callback_reconstruction_attributes,
             )
 
@@ -1046,31 +1065,21 @@ class BaseHistGradientBoosting(CallbackSupportMixin, BaseEstimator, ABC):
         self.validation_score_ = np.asarray(self.validation_score_)
         del self._in_fit  # hard delete so we're sure it can't be used anymore
 
-        # The estimator is fully fitted at this point, so no additional attribute is
-        # needed to make it ready to predict.
         callback_ctx.call_on_fit_task_end(
             estimator=self,
             X=callback_X,
             y=callback_y,
-            metadata=callback_metadata,
-            reconstruction_attributes={},
+            metadata=routed_params.callback.on_fit_task_end,
+            reconstruction_attributes={},  # The estimator is fully fitted.
         )
         return self
 
     def _get_callback_reconstruction_attributes(self):
-        """Attributes making a copy of the estimator ready to predict mid-fit.
-
-        The callback context sets these attributes on a copy of the estimator to build
-        the `fitted_estimator` passed to the callbacks, i.e. the model as if fit had
-        stopped after the boosting iterations done so far.
-        """
+        """Attributes to make a copy of the estimator ready to predict mid-fit."""
         return {
-            # Copy the list: the original one keeps growing during fit.
+            "_in_fit": False,  # Predict on raw, not binned, data.
+            # Copy the lists, they keep growing during fit.
             "_predictors": list(self._predictors),
-            # Predictions must be made on raw (not binned) data.
-            "_in_fit": False,
-            # Snapshot as arrays, as in a fitted estimator. During fit these are lists
-            # that keep growing.
             "train_score_": np.asarray(self.train_score_),
             "validation_score_": np.asarray(self.validation_score_),
         }
@@ -1550,13 +1559,14 @@ class BaseHistGradientBoosting(CallbackSupportMixin, BaseEstimator, ABC):
 
         Returns
         -------
-        routing : MetadataRequest
-            A :class:`~sklearn.utils.metadata_routing.MetadataRequest` encapsulating
+        routing : MetadataRouter
+            A :class:`~sklearn.utils.metadata_routing.MetadataRouter` encapsulating
             routing information.
         """
-        requests = super().get_metadata_routing()
-        requests.fit.add_auto_request("X_val", "y_val", "sample_weight_val")
-        return requests
+        request = self._get_metadata_request()
+        request.fit.add_auto_request("X_val", "y_val", "sample_weight_val")
+        router = MetadataRouter(owner=self).add_self_request(request)
+        return self._add_callback_routing(router)
 
 
 class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
