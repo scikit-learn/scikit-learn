@@ -128,7 +128,7 @@ def fit(
     cache_size : float64, default=100
         Cache size for gram matrix columns (in megabytes).
 
-    max_iter : int (-1 for no limit), default=-1
+    max_iter : int (-1 for max(10_000_000, 100 * n_samples)), default=-1
         Stop solver after this many iterations regardless of accuracy
         (XXX Currently there is no API to know whether this kicked in.)
 
@@ -821,7 +821,7 @@ def cross_validation(
     cache_size : float64, default=100
         Cache size for gram matrix columns (in megabytes).
 
-    max_iter : int (-1 for no limit), default=-1
+    max_iter : int (-1 for max(10_000_000, 100 * n_samples)), default=-1
         Stop solver after this many iterations regardless of accuracy
         (XXX Currently there is no API to know whether this kicked in.)
 
