@@ -79,8 +79,8 @@ print(f"Splits needed on ordinal codes for accuracy 1.00: {n_splits}")
 #
 # Two new solvers
 # ~~~~~~~~~~~~~~~
-# `"newton-cd"` and `"newton-cd-gram"` support :math:`\ell_1` and
-# Elastic-Net penalties. They are available for the three models above as well as for
+# `"newton-cd"` and `"newton-cd-gram"` support :math:`\ell_1` and Elastic-Net
+# penalties. They are available for the three models above as well as for
 # :class:`~linear_model.LogisticRegression` and
 # :class:`~linear_model.LogisticRegressionCV`. Both run Newton iterations around the
 # coordinate descent solver of :class:`~linear_model.ElasticNet`, and so benefit from
@@ -106,8 +106,8 @@ print(f"Splits needed on ordinal codes for accuracy 1.00: {n_splits}")
 #
 # No need to choose a solver
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~
-# The new default `solver="auto"` always selects a
-# solver that works with the chosen `l1_ratio` (or `l1_ratios` in
+# The new default `solver="auto"` always selects a solver that works with the chosen
+# `l1_ratio` (or `l1_ratios` in
 # :class:`~linear_model.LogisticRegressionCV`). Switching from an :math:`\ell_2` to an
 # :math:`\ell_1` or Elastic-Net penalty is now a matter of changing `l1_ratio` and
 # nothing else. With the default `l1_ratio=0` (pure :math:`\ell_2` penalty), `"auto"`
@@ -117,8 +117,8 @@ print(f"Splits needed on ordinal codes for accuracy 1.00: {n_splits}")
 #
 # Penalty strength alpha instead of C
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# The penalty strength of
-# :class:`~linear_model.LogisticRegression` is now set by `alpha = 1 / C`, as in
+# The penalty strength of :class:`~linear_model.LogisticRegression` is now set by
+# `alpha = 1 / C`, as in
 # :class:`~linear_model.Ridge`, :class:`~linear_model.Lasso` and almost all other
 # penalized linear models: the larger `alpha`, the stronger the penalty. The default
 # `alpha=1.0` gives the same model as the previous default `C=1.0`. `C` is deprecated
@@ -209,16 +209,15 @@ with config_context(enable_metadata_routing=True):
 # ------------------
 # Many estimators are faster in this release, without any change in user code. Some
 # improvements speed up a single core, which helps most when many models are fitted
-# in parallel, e.g. in a hyper-parameter search with `n_jobs=-1`. Others let a single
+# in parallel, e.g. in a hyperparameter search with `n_jobs=-1`. Others let a single
 # fit benefit more from all the cores of the machine.
 #
 # :class:`~ensemble.HistGradientBoostingClassifier` and
 # :class:`~ensemble.HistGradientBoostingRegressor` bin features and build histograms
 # much more efficiently and optimize their internal use of threading based on the
-# shape of the data. This can result in up to 20x speedups on datasets with many rows
-# but small number of features on machines with many CPU cores.
-# Single-threaded fits are also faster: 10 to 50% depending on the dataset and the
-# parameters.
+# shape of the data. On machines with many CPU cores, fits can be up to 20 times
+# faster on datasets with many rows but a small number of features. Single-threaded
+# fits are also faster, by 10 to 50% depending on the dataset and the parameters.
 #
 # Other notable speed-ups:
 #
@@ -235,8 +234,8 @@ with config_context(enable_metadata_routing=True):
 #   now uses its `"cholesky"` solver on GPU arrays: fitting with PyTorch on a GPU is
 #   up to 12 times faster than with NumPy on the CPU.
 # - :class:`~linear_model.ElasticNetCV` and :class:`~linear_model.LassoCV` are up to
-#   4 times faster on sparse data, and :class:`~isotonic.IsotonicRegression` is 3
-#   times faster to fit.
+#   4 times faster on sparse data.
+# - :class:`~isotonic.IsotonicRegression` is up to 3 times faster to fit.
 #
 # See the "Efficiency" entries of the :ref:`release notes <release_notes_1_10>` for
 # the full list.
