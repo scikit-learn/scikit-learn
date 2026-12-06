@@ -1924,6 +1924,7 @@ def test_path_function_deprecated_n_alphas(path_func):
         path_func(X, y, alphas=5)
 
 
+# TODO(1.13): remove test
 @pytest.mark.parametrize(
     "Estimator",
     [

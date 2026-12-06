@@ -1097,6 +1097,7 @@ class ElasticNet(RegressorMixin, MultiOutputLinearModel):
         "selection": [StrOptions({"cyclic", "random"})],
     }
 
+    # TODO(1.13): remove
     path = staticmethod(
         deprecated(
             "The static method 'path' was deprecated in version 1.11 and will be "
@@ -1755,6 +1756,7 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
     def _path(X, y, **kwargs):
         """Compute path with coordinate descent."""
 
+    # TODO(1.13): remove
     path = staticmethod(
         deprecated(
             "The static method 'path' was deprecated in version 1.11 and will be "
