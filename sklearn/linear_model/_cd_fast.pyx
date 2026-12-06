@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 from libc.math cimport fabs, sqrt
-from libc.stdlib cimport free, malloc
 from libc.string cimport memset
 import numpy as np
 
@@ -2297,8 +2296,6 @@ cdef (floating, floating) gap_enet_multinomial(
     const floating[::1, :] y,
     const floating[::1, :] R,  # current residual b - A @ w
     const floating[::1, :] LD_R,  # LD_R = LDL.L_sqrt_D_matmul(R.copy()) * sqrt_sw[:, None]
-    const floating[::1, :] H00_pinv_H0,
-    bint fit_intercept,
     floating[::1, :] XtA,  # XtA = (X.T @ LD_R).T - beta * w is calculated inplace
     bint gap_smaller_eps,
 ) noexcept nogil:
@@ -2315,8 +2312,7 @@ cdef (floating, floating) gap_enet_multinomial(
     cdef unsigned int n_classes = w.shape[0]
     cdef unsigned int n_features = w.shape[1]
     cdef unsigned int n_samples = R.shape[0]
-    cdef floating* LD_R_sum0
-    cdef unsigned int i, j, k
+    cdef unsigned int j, k
     cdef int32_t i_ind
 
     if floating is float:
@@ -2351,22 +2347,11 @@ cdef (floating, floating) gap_enet_multinomial(
                 for k in range(n_classes):
                     XtA[k, j] += X_data[i_ind] * LD_R[X_indices[i_ind], k]
 
-    if fit_intercept:
-        # temporary memory
-        LD_R_sum0 = <floating *> malloc(sizeof(floating) * (n_classes - 1))
-        # XtA -= (H00_pinv_H0.T @ LD_R[:, :-1].sum(axis=0)).reshape(
-        #     n_classes, -1, order="F"
-        # )
-        for k in  range(n_classes - 1):
-            LD_R_sum0[k] = 0
-            for i in range(n_samples):
-                LD_R_sum0[k] += LD_R[i, k]
-        _gemv(
-            ColMajor, Trans, n_classes - 1, n_classes * n_features,
-            -1.0, &H00_pinv_H0[0, 0],
-            n_classes - 1, &LD_R_sum0[0], 1, 1.0, &XtA[0, 0], 1,
-        )
-        free(LD_R_sum0)
+    # Note: With fit_intercept=True, np.sum(LD_R, axis=0) == 0. So the additional term
+    #   XtA -= (H00_pinv_H0.T @ LD_R[:, :-1].sum(axis=0)).reshape(
+    #       n_classes, -1, order="F"
+    #   )
+    # is zero.
     # End XtA
 
     if alpha == 0:
@@ -2856,8 +2841,6 @@ def enet_coordinate_descent_multinomial(
         y=b_,
         R=R_,
         LD_R=LD_R_,
-        H00_pinv_H0=H00_pinv_H0_,
-        fit_intercept=fit_intercept,
         XtA=XtA_,
         gap_smaller_eps=False,
     )
@@ -3084,8 +3067,6 @@ def enet_coordinate_descent_multinomial(
                     y=b_,
                     R=R_,
                     LD_R=LD_R_,
-                    H00_pinv_H0=H00_pinv_H0_,
-                    fit_intercept=fit_intercept,
                     XtA=XtA_,
                     gap_smaller_eps=True,
                 )
