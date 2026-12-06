@@ -2305,7 +2305,7 @@ def test_validation_set_auto_request():
         assert all(
             get_routing_for_object(pipe)
             ._route_mappings["histgradientboostingclassifier"]
-            .router.fit.requests[k]
+            .router._self_request.fit.requests[k]
             is None
             for k in ("X_val", "y_val", "sample_weight_val")
         )
@@ -2330,7 +2330,7 @@ def test_validation_set_auto_request():
         assert all(
             get_routing_for_object(pipe)
             ._route_mappings["histgradientboostingclassifier"]
-            .router.fit.requests[k]
+            .router._self_request.fit.requests[k]
             is True
             for k in ("X_val", "y_val", "sample_weight_val")
         )
