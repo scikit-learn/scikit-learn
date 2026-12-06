@@ -33,6 +33,7 @@ from sklearn.utils._param_validation import (
     validate_params,
 )
 from sklearn.utils._sparse import _align_api_if_sparse
+from sklearn.utils.deprecation import deprecated
 from sklearn.utils.extmath import safe_sparse_dot
 from sklearn.utils.metadata_routing import (
     _manual_routing,
@@ -1096,7 +1097,12 @@ class ElasticNet(RegressorMixin, MultiOutputLinearModel):
         "selection": [StrOptions({"cyclic", "random"})],
     }
 
-    path = staticmethod(enet_path)
+    path = staticmethod(
+        deprecated(
+            "The static method 'path' was deprecated in version 1.11 and will be "
+            "removed in 1.13. Use function 'enet_path' instead."
+        )(enet_path)
+    )
 
     def __init__(
         self,
@@ -1275,7 +1281,7 @@ class ElasticNet(RegressorMixin, MultiOutputLinearModel):
                 this_Xy = Xy[:, k]
             else:
                 this_Xy = None
-            _, this_coef, this_dual_gap, this_iter = self.path(
+            _, this_coef, this_dual_gap, this_iter = enet_path(
                 X,
                 y[:, k],
                 l1_ratio=self.l1_ratio,
@@ -1512,8 +1518,6 @@ class Lasso(ElasticNet):
     }
     _parameter_constraints.pop("l1_ratio")
 
-    path = staticmethod(enet_path)
-
     def __init__(
         self,
         alpha=1.0,
@@ -1746,9 +1750,17 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
         """Bool indicating if class is meant for multidimensional target."""
 
     @staticmethod
-    @abstractmethod
-    def path(X, y, **kwargs):
+    # TODO(1.13): Make it an abstractmethod again.
+    # @abstractmethod
+    def _path(X, y, **kwargs):
         """Compute path with coordinate descent."""
+
+    path = staticmethod(
+        deprecated(
+            "The static method 'path' was deprecated in version 1.11 and will be "
+            "removed in 1.13. Use function 'enet_path' instead."
+        )(_path)
+    )
 
     @_fit_context(prefer_skip_nested_validation=True)
     def fit(self, X, y, sample_weight=None, **params):
@@ -1950,7 +1962,7 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
                 train,
                 test,
                 self.fit_intercept,
-                self.path,
+                self._path,
                 path_params,
                 alphas=this_alphas,
                 l1_ratio=this_l1_ratio,
@@ -2215,7 +2227,7 @@ class LassoCV(RegressorMixin, LinearModelCV):
     array([-79.4755331])
     """
 
-    path = staticmethod(lasso_path)
+    _path = staticmethod(lasso_path)
 
     def __init__(
         self,
@@ -2487,7 +2499,7 @@ class ElasticNetCV(RegressorMixin, LinearModelCV):
         "l1_ratio": [Interval(Real, 0, 1, closed="both"), "array-like"],
     }
 
-    path = staticmethod(enet_path)
+    _path = staticmethod(enet_path)
 
     def __init__(
         self,
@@ -3187,7 +3199,7 @@ class MultiTaskElasticNetCV(RegressorMixin, LinearModelCV):
     _parameter_constraints.pop("precompute")
     _parameter_constraints.pop("positive")
 
-    path = staticmethod(enet_path)
+    _path = staticmethod(enet_path)
 
     def __init__(
         self,
@@ -3383,7 +3395,7 @@ class MultiTaskLassoCV(RegressorMixin, LinearModelCV):
     _parameter_constraints.pop("precompute")
     _parameter_constraints.pop("positive")
 
-    path = staticmethod(lasso_path)
+    _path = staticmethod(lasso_path)
 
     def __init__(
         self,
