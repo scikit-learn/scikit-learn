@@ -1754,7 +1754,21 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
     # TODO(1.13): Make it an abstractmethod again.
     # @abstractmethod
     def _path(X, y, **kwargs):
-        """Compute path with coordinate descent."""
+        """Compute path with coordinate descent.
+
+        Parameters
+        ----------
+        X : {array-like, sparse matrix} of shape (n_samples, n_features)
+            Training data. Pass directly as Fortran-contiguous data to avoid
+            unnecessary memory duplication. If ``y`` is mono-output then ``X``
+            can be sparse.
+
+        y : {array-like, sparse matrix} of shape (n_samples,) or (n_samples, n_targets)
+            Target values.
+
+        **kwargs :
+            Further arguments, see :func:`~sklearn.linear_models.enet_path`.
+        """
 
     # TODO(1.13): remove
     path = staticmethod(
