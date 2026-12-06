@@ -1,0 +1,3 @@
+- :class:`kernel_approximation.AdditiveChi2Sampler` now converts integer `X` to
+  float in `transform`, instead of returning a feature map truncated to integers.
+  By :user:`Asadullah Maliyawala <AsadullahMaliyawala>`.
