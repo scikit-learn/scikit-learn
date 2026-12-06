@@ -159,6 +159,29 @@ def test_additive_chi2_sampler_sample_steps(method, sample_steps):
     assert transformer.sample_interval == sample_interval
 
 
+@pytest.mark.parametrize("csr_container", [None] + CSR_CONTAINERS)
+@pytest.mark.parametrize("sample_steps", range(1, 4))
+def test_additive_chi2_sampler_integer_input(csr_container, sample_steps):
+    """Check that integer X gives the same result as the same X as float.
+
+    Non-regression test: the feature map was written into arrays of the input
+    dtype, so the values were truncated to integers for integer X.
+    """
+    X_int = np.array([[0, 1, 2], [3, 4, 0], [5, 0, 7]])
+    X_float = X_int.astype(np.float64)
+    if csr_container is not None:
+        X_int, X_float = csr_container(X_int), csr_container(X_float)
+
+    transformer = AdditiveChi2Sampler(sample_steps=sample_steps)
+    X_trans_int = transformer.fit_transform(X_int)
+    X_trans_float = transformer.fit_transform(X_float)
+
+    assert X_trans_int.dtype == np.float64
+    if csr_container is not None:
+        X_trans_int, X_trans_float = X_trans_int.toarray(), X_trans_float.toarray()
+    assert_allclose(X_trans_int, X_trans_float)
+
+
 @pytest.mark.parametrize("method", ["fit", "fit_transform", "transform"])
 def test_additive_chi2_sampler_wrong_sample_steps(method):
     """Check that we raise a ValueError on invalid sample_steps"""
