@@ -171,22 +171,18 @@ with config_context(enable_metadata_routing=True):
     print(f"CV accuracy, zero-weight samples ignored: {search.best_score_:.2f}")
 
 # %%
-# An explicit `set_{method}_request` still takes precedence over the auto-requests:
-# `set_fit_request(sample_weight=False)` opts out of receiving `sample_weight`.
-# `set_config(enable_metadata_auto_requests=False)` restores the previous behaviour,
-# where passing metadata that was not explicitly requested raises an
-# `UnsetMetadataPassedError`.
+# To opt out for a single estimator, use `set_fit_request(sample_weight=False)`. To
+# turn auto-requests off everywhere, use
+# `set_config(enable_metadata_auto_requests=False)`. See :ref:`auto-requested metadata
+# <metadata_routing_auto_request_user>` for details, and
+# :ref:`metadata_routing_auto_request` for how third-party estimators can support it.
 #
-# A validation set for the early stopping of
+# Validation sets are routed the same way:
 # :class:`~ensemble.HistGradientBoostingClassifier` and
-# :class:`~ensemble.HistGradientBoostingRegressor` travels the same way: pass `X_val`
-# and `y_val` to `fit`. Inside a :class:`~pipeline.Pipeline`, `X_val` is now
-# transformed by the preceding steps by default (`transform_input=("X_val",)`). See
+# :class:`~ensemble.HistGradientBoostingRegressor` auto-request `X_val` and `y_val`
+# for early stopping. Note that :class:`~pipeline.Pipeline` now transforms `X_val`
+# with the preceding steps by default, see
 # :ref:`sphx_glr_auto_examples_compose_plot_metadata_routing_validation_set.py`.
-#
-# For more details, see :ref:`auto-requested metadata
-# <metadata_routing_auto_request_user>`. Third-party estimators do not auto-request
-# metadata unless they implement it; see :ref:`metadata_routing_auto_request`.
 
 # %%
 # Performance update
