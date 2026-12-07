@@ -417,6 +417,9 @@ build_metadata_list = [
         ],
         "package_constraints": {
             "python": "3.14",
+            # TODO: unpin in the future, for more details see:
+            # https://github.com/scikit-learn/scikit-learn/pull/35639
+            "jupyterlite-sphinx": "<0.23",
         },
     },
     {
