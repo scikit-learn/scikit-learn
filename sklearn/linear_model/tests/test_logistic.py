@@ -3415,6 +3415,41 @@ def test_newton_cd_scipy_below_1_16_raises(csr_container):
         ).fit(X, y)
 
 
+@pytest.mark.parametrize("fit_intercept", [True, False])
+@pytest.mark.parametrize("l1_ratio", [0, 0.5, 1])
+def test_newton_cd_multiclass_zero_sample_weight(
+    fit_intercept, l1_ratio, global_random_seed
+):
+    """Check that zero sample weights are equivalent to removing the samples."""
+    X, y = make_classification(
+        n_samples=100,
+        n_features=5,
+        n_informative=3,
+        n_classes=3,
+        random_state=global_random_seed,
+    )
+    rng = np.random.RandomState(global_random_seed)
+    sample_weight = rng.randint(0, 3, size=X.shape[0]).astype(X.dtype)
+    keep = sample_weight > 0
+    params = dict(
+        solver="newton-cd",
+        alpha=0.05,
+        l1_ratio=l1_ratio,
+        fit_intercept=fit_intercept,
+        tol=1e-10,
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        clf_zero = LogisticRegression(**params).fit(X, y, sample_weight=sample_weight)
+    clf_removed = LogisticRegression(**params).fit(
+        X[keep], y[keep], sample_weight=sample_weight[keep]
+    )
+
+    assert_allclose(clf_zero.coef_, clf_removed.coef_, rtol=1e-6, atol=1e-8)
+    assert_allclose(clf_zero.intercept_, clf_removed.intercept_, rtol=1e-6, atol=1e-8)
+
+
 # TODO(1.11): remove filter after deprecation cycle.
 @pytest.mark.filterwarnings("ignore:.*default.*scoring.*:FutureWarning")
 # TODO(1.12): remove test when liblinear is removed
