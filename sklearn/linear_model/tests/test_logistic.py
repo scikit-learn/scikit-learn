@@ -1880,26 +1880,41 @@ def test_saga_vs_liblinear(global_random_seed, csr_container, l1_ratio):
 @pytest.mark.filterwarnings("ignore:The solver 'liblinear':FutureWarning")
 @pytest.mark.parametrize("solver", SOLVERS)
 @pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("y", [Y1, Y2], ids=["binary", "multiclass"])
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
-def test_dtype_match(solver, fit_intercept, csr_container):
+def test_dtype_match(solver, fit_intercept, y, csr_container):
     # Test that np.float32 input data is not cast to np.float64 when possible
     # and that the output is approximately the same no matter the input format.
+    # TODO(1.12): remove this skip when liblinear is removed
+    if solver == "liblinear" and len(set(y)) > 2:
+        pytest.skip("liblinear does not support multiclass classification")
+    # TODO(scipy 1.17): remove once scipy >= 1.17 is minimal version.
+    if (
+        solver == "newton-cd"
+        and len(set(y)) > 2
+        and sp_version < parse_version("1.17.0")
+    ):
+        pytest.skip("newton-cd needs scipy >= 1.17 for sparse multiclass")
 
     out32_type = np.float64 if solver == "liblinear" else np.float32
 
     X_32 = np.array(X).astype(np.float32)
-    y_32 = np.array(Y1).astype(np.float32)
+    y_32 = np.array(y).astype(np.float32)
     X_64 = np.array(X).astype(np.float64)
-    y_64 = np.array(Y1).astype(np.float64)
+    y_64 = np.array(y).astype(np.float64)
     X_sparse_32 = csr_container(X, dtype=np.float32)
     X_sparse_64 = csr_container(X, dtype=np.float64)
-    solver_tol = 5e-4
+    if solver in ("sag", "saga"):
+        solver_tol, max_iter = 1e-6, 100_000
+    else:
+        solver_tol, max_iter = 5e-4, 100
 
     lr_templ = LogisticRegression(
         alpha=1e-1,  # penalty large enough for good convergence
         solver=solver,
         random_state=42,
         tol=solver_tol,
+        max_iter=max_iter,
         fit_intercept=fit_intercept,
     )
 
@@ -1932,8 +1947,8 @@ def test_dtype_match(solver, fit_intercept, csr_container):
     # In [8]: np.linalg.norm(np.diag([0,2,2]) + np.linalg.inv((Z.T @ Z)/4))
     # Out[8]: 1.7193336918135917
 
-    # factor of 2 to get the ball diameter
-    atol = 2 * 1.72 * solver_tol
+    # factor of 2 to get the ball diameter, and no less than what float32 allows
+    atol = max(2 * 1.72 * solver_tol, 1e-4)
     if os.name == "nt" and _IS_32BIT:
         # FIXME
         atol = 1e-2
@@ -1942,9 +1957,9 @@ def test_dtype_match(solver, fit_intercept, csr_container):
     assert_allclose(lr_32.coef_, lr_64.coef_.astype(np.float32), atol=atol)
 
     if solver in ("sag", "saga") and fit_intercept:
-        # FIXME: SAGA on sparse data fits the intercept inaccurately with the
-        # default tol and max_iter parameters.
-        atol = 2e-1
+        # For the same tol, sag and saga stop further from the optimum on sparse
+        # data when fitting an intercept.
+        atol = 1e-2
 
     assert_allclose(lr_32.coef_, lr_32_sparse.coef_, atol=atol)
     assert_allclose(lr_64.coef_, lr_64_sparse.coef_, atol=atol)
