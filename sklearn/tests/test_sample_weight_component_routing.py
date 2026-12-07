@@ -45,12 +45,7 @@ class RecordFitSampleWeight(BaseEstimator):
         self.records = records
 
     def __sklearn_clone__(self):
-        """Clone the wrapper and keep ``records`` as the same list.
-
-        ``clone`` copies constructor parameters, so each cross-validation copy
-        would otherwise append to its own list. The test reads the list it
-        passed in.
-        """
+        """Clone the wrapper but share ``records`` across clones."""
         cloned = super().__sklearn_clone__()
         cloned.records = self.records
         return cloned
