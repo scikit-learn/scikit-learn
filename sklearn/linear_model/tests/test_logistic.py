@@ -1904,13 +1904,20 @@ def test_dtype_match(solver, fit_intercept, y, csr_container):
     y_64 = np.array(y).astype(np.float64)
     X_sparse_32 = csr_container(X, dtype=np.float32)
     X_sparse_64 = csr_container(X, dtype=np.float64)
-    solver_tol = 5e-4
+    if solver in ("sag", "saga"):
+        # On sparse data, sag and saga scale the intercept updates by
+        # SPARSE_INTERCEPT_DECAY = 0.01 and stop far from the optimum with a
+        # larger tol.
+        solver_tol, max_iter = 1e-6, 100_000
+    else:
+        solver_tol, max_iter = 5e-4, 100
 
     lr_templ = LogisticRegression(
         alpha=1e-1,  # penalty large enough for good convergence
         solver=solver,
         random_state=42,
         tol=solver_tol,
+        max_iter=max_iter,
         fit_intercept=fit_intercept,
     )
 
@@ -1943,8 +1950,8 @@ def test_dtype_match(solver, fit_intercept, y, csr_container):
     # In [8]: np.linalg.norm(np.diag([0,2,2]) + np.linalg.inv((Z.T @ Z)/4))
     # Out[8]: 1.7193336918135917
 
-    # factor of 2 to get the ball diameter
-    atol = 2 * 1.72 * solver_tol
+    # factor of 2 to get the ball diameter, and no less than what float32 allows
+    atol = max(2 * 1.72 * solver_tol, 1e-4)
     if os.name == "nt" and _IS_32BIT:
         # FIXME
         atol = 1e-2
@@ -1953,9 +1960,9 @@ def test_dtype_match(solver, fit_intercept, y, csr_container):
     assert_allclose(lr_32.coef_, lr_64.coef_.astype(np.float32), atol=atol)
 
     if solver in ("sag", "saga") and fit_intercept:
-        # FIXME: SAGA on sparse data fits the intercept inaccurately with the
-        # default tol and max_iter parameters.
-        atol = 2e-1 if len(set(y)) == 2 else 5e-1
+        # With its intercept updates scaled by 0.01, the sparse fit stops about
+        # 100 times further from the optimum than the dense fit for the same tol.
+        atol = 1e-2
 
     assert_allclose(lr_32.coef_, lr_32_sparse.coef_, atol=atol)
     assert_allclose(lr_64.coef_, lr_64_sparse.coef_, atol=atol)
