@@ -62,11 +62,10 @@ n_splits = ordinal_deep.get_n_leaves() - 1
 print(f"Splits needed on ordinal codes for accuracy 1.00: {n_splits}")
 
 # %%
-# Decision trees (with the default `splitter="best"`) and random forests support
-# categorical features for binary classification and single-output regression, with
-# up to 255 categories per feature. Extra trees use random splits and also support
-# multiclass and multi-output targets, with up to ``2**24 - 1`` categories per
-# feature.
+# Some limitations apply, for instance on the number of categories and the type of
+# target. See the `categorical_features` parameter of
+# :class:`~tree.DecisionTreeClassifier` and :class:`~ensemble.RandomForestClassifier`
+# for details.
 
 # %%
 # Lasso and Elastic-Net penalties for GLMs and new solvers
