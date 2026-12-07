@@ -1957,9 +1957,8 @@ def test_dtype_match(solver, fit_intercept, y, csr_container):
     assert_allclose(lr_32.coef_, lr_64.coef_.astype(np.float32), atol=atol)
 
     if solver in ("sag", "saga") and fit_intercept:
-        # On sparse data, sag and saga scale the intercept updates by
-        # SPARSE_INTERCEPT_DECAY = 0.01, so the sparse fit stops about 100 times
-        # further from the optimum than the dense fit for the same tol.
+        # For the same tol, sag and saga stop further from the optimum on sparse
+        # data when fitting an intercept.
         atol = 1e-2
 
     assert_allclose(lr_32.coef_, lr_32_sparse.coef_, atol=atol)
