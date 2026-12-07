@@ -191,8 +191,8 @@ with config_context(enable_metadata_routing=True):
 # ------------------
 # Many estimators are faster in this release, without any change in user code. Some
 # improvements speed up a single core, which helps most when many models are fitted
-# in parallel, e.g. in a hyperparameter search with `n_jobs=-1`. Others let a single
-# fit benefit more from all the cores of the machine.
+# in parallel, for example in a hyperparameter search with `n_jobs=-1`. Others let a
+# single fit benefit more from all the cores of the machine.
 #
 # :class:`~ensemble.HistGradientBoostingClassifier` and
 # :class:`~ensemble.HistGradientBoostingRegressor` bin features and build histograms
