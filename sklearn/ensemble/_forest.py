@@ -1866,6 +1866,13 @@ class RandomForestRegressor(ForestRegressor):
     rather than ``n_features / 3``. The latter was originally suggested in
     [1]_, whereas the former was more recently justified empirically in [2]_.
 
+    With ``criterion="quantile"``, each tree is grown to minimize the pinball
+    loss, each leaf stores the quantile of its training targets, and the forest
+    predicts the average of the per-tree quantile estimates. This differs from
+    the "Quantile Regression Forests" of [3]_, which grow the trees with the
+    squared error and predict the quantile of the training targets pooled over
+    the leaves of all the trees.
+
     References
     ----------
     .. [1] :doi:`L. Breiman, "Random Forests", Machine Learning, 45(1), 5-32, 2001.
@@ -1873,6 +1880,9 @@ class RandomForestRegressor(ForestRegressor):
 
     .. [2] P. Geurts, D. Ernst., and L. Wehenkel, "Extremely randomized
            trees", Machine Learning, 63(1), 3-42, 2006.
+
+    .. [3] N. Meinshausen, "Quantile Regression Forests", Journal of Machine
+           Learning Research, 7, 983-999, 2006.
 
     Examples
     --------
@@ -2677,10 +2687,20 @@ class ExtraTreesRegressor(ForestRegressor):
     reduce memory consumption, the complexity and size of the trees should be
     controlled by setting those parameter values.
 
+    With ``criterion="quantile"``, each tree is grown to minimize the pinball
+    loss, each leaf stores the quantile of its training targets, and the forest
+    predicts the average of the per-tree quantile estimates. This differs from
+    the "Quantile Regression Forests" of [2]_, which grow the trees with the
+    squared error and predict the quantile of the training targets pooled over
+    the leaves of all the trees.
+
     References
     ----------
     .. [1] P. Geurts, D. Ernst., and L. Wehenkel, "Extremely randomized trees",
            Machine Learning, 63(1), 3-42, 2006.
+
+    .. [2] N. Meinshausen, "Quantile Regression Forests", Journal of Machine
+           Learning Research, 7, 983-999, 2006.
 
     Examples
     --------
