@@ -127,8 +127,11 @@ def _assert_unweighted_calls(records, method, clone_ids):
     by_clone = records[method]
     assert list(by_clone) == list(clone_ids)
     for clone_id, calls in by_clone.items():
+        # check ``method`` ran on a clone that was also fitted.
         assert clone_id in records["fit"]
+        # check ``method`` ran at least one call
         assert calls
+        # check every call was forwarded with no sample_weight
         assert all(call is None for call in calls)
 
 
