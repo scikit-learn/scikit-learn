@@ -1905,9 +1905,6 @@ def test_dtype_match(solver, fit_intercept, y, csr_container):
     X_sparse_32 = csr_container(X, dtype=np.float32)
     X_sparse_64 = csr_container(X, dtype=np.float64)
     if solver in ("sag", "saga"):
-        # On sparse data, sag and saga scale the intercept updates by
-        # SPARSE_INTERCEPT_DECAY = 0.01 and stop far from the optimum with a
-        # larger tol.
         solver_tol, max_iter = 1e-6, 100_000
     else:
         solver_tol, max_iter = 5e-4, 100
