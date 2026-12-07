@@ -1,7 +1,7 @@
 """
-============================================
-Prediction Intervals for Quantile Regression
-============================================
+==========================================
+Prediction intervals from regression trees
+==========================================
 
 This example shows how quantile regression can be used to create prediction
 intervals with :class:`~sklearn.ensemble.GradientBoostingRegressor`. A
