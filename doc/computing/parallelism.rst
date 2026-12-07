@@ -17,13 +17,16 @@ constructor parameters, this is either done:
 - with lower-level parallelism via BLAS, used by NumPy and SciPy for generic operations
   on arrays.
 
-The ``n_jobs`` parameters of estimators always controls the amount of parallelism
-managed by joblib (processes or threads depending on the joblib backend).
-The thread-level parallelism managed by OpenMP in scikit-learn's own Cython code
-or by BLAS & LAPACK libraries used by NumPy and SciPy operations used in scikit-learn
-is always controlled by environment variables or ``threadpoolctl`` as explained below.
-Note that some estimators can leverage all three kinds of parallelism at different
-points of their training and prediction methods.
+The ``n_jobs`` parameters of estimators always control the amount of
+parallelism managed by joblib (processes or threads depending on the joblib
+backend). The thread-level parallelism managed by OpenMP in scikit-learn's own
+Cython code or by BLAS & LAPACK libraries used by NumPy and SciPy operations
+used in scikit-learn is automatically controlled by ``joblib``, though
+additional limits can be set using environment variables or ``threadpoolctl`` as
+explained below.
+
+Note that some estimators can leverage all three kinds of parallelism at
+different points of their training and prediction methods.
 
 We describe these 3 types of parallelism in the following subsections in more detail.
 
@@ -59,9 +62,9 @@ e.g. "3.15t"), the threaded backend is often faster than ``loky``.
 As a user, you may control the backend that joblib will use (regardless of
 what scikit-learn recommends) by using a context manager::
 
-    from joblib import parallel_backend
+    from joblib import parallel_config
 
-    with parallel_backend('threading', n_jobs=-1):
+    with parallel_config(backend='threading', n_jobs=-1):
         # Your scikit-learn code here
 
 Please refer to the `joblib's docs
@@ -88,7 +91,7 @@ estimators or functions in parallel (see :ref:`oversubscription<oversubscription
 .. note::
 
     Where (and how) parallelization happens in the estimators using joblib by
-    specifying `n_jobs` is currently poorly documented.
+    specifying ``n_jobs`` is currently poorly documented.
     Please help us by improving our docs and tackle `issue 14228
     <https://github.com/scikit-learn/scikit-learn/issues/14228>`_!
 
@@ -101,8 +104,16 @@ OpenMP is used to parallelize code written in Cython or C, relying on
 multi-threading exclusively. By default, the implementations using OpenMP
 will use as many threads as possible, i.e. as many threads as logical cores.
 
+You can control the *maximum* number of threads that are used via the
+``OMP_NUM_THREADS`` environment variable, if set before the process started. For
+instance when running a python script:
+
+  .. code-block:: console
+
+      $ OMP_NUM_THREADS=4 python my_script.py
+
 Within a single Python thread, you can control the exact number of threads that
-are used via `threadpoolctl` as explained by the `threadpoolctl documentation
+are used via ``threadpoolctl`` as explained by the `threadpoolctl documentation
 <https://github.com/joblib/threadpoolctl/#setting-the-maximum-size-of-thread-pools>`_.
 
 Within the context of thread or process pools created by ``joblib``, ``joblib``
@@ -123,6 +134,32 @@ such as MKL, OpenBLAS or BLIS.
 Starting with ``joblib`` 1.7, scikit-learn relies on ``joblib`` to set the
 number of threads in these libraries, and they should be set to reasonable
 values automatically.
+
+You can additionally control the *maximum* number of threads used by BLAS for
+each library using environment variables set before the process starts, namely:
+
+- ``MKL_NUM_THREADS`` sets the number of threads MKL uses,
+- ``OPENBLAS_NUM_THREADS`` sets the number of threads OpenBLAS uses
+- ``BLIS_NUM_THREADS`` sets the number of threads BLIS uses
+
+Note that BLAS & LAPACK implementations can also be impacted by
+``OMP_NUM_THREADS``. To check whether this is the case in your environment,
+you can inspect how the number of threads effectively used by those libraries
+is affected when running the following command in a bash or zsh terminal
+for different values of ``OMP_NUM_THREADS``:
+
+.. code-block:: console
+
+    $ OMP_NUM_THREADS=2 python -m threadpoolctl -i numpy scipy
+
+.. note::
+    At the time of writing (2026), NumPy and SciPy packages which are
+    distributed on pypi.org (i.e. the ones installed via ``pip install``)
+    and on the conda-forge channel (i.e. the ones installed via
+    ``conda install --channel conda-forge``) are linked with OpenBLAS, while
+    NumPy and SciPy packages shipped on the ``defaults`` conda
+    channel from Anaconda.org (i.e. the ones installed via ``conda install``)
+    are linked by default with MKL.
 
 .. _oversubscription:
 
@@ -149,11 +186,12 @@ cores // 2`` workers. Avoid hardcoding a specific number of workers in the inner
 algorithm, e.g. 4, if you're using ``n_jobs=-1`` in the outer algorithm.
 
 For BLAS and OpenMP, scikit-learn together with ``joblib`` 1.7 or later should
-automatically handle this for you.
-Suppose you have a machine with 8 CPUs. Consider a case where you're running a
+automatically handle this for you. Suppose you have a machine with 8 CPUs.
+Consider a case where you're running a
 :class:`~sklearn.model_selection.GridSearchCV` (parallelized with joblib) with
 ``n_jobs=8`` over a :class:`~sklearn.ensemble.HistGradientBoostingClassifier`
-(parallelized with OpenMP). Naively, you'd expect each instance of
+(parallelized with OpenMP). You have used ``joblib.parallel_config()`` to choose
+the threaded backend. Naively, you'd expect each instance of
 :class:`~sklearn.ensemble.HistGradientBoostingClassifier` will spawn 8 threads
 (since you have 8 CPUs). That's a total of ``8 * 8 = 64`` threads, which leads
 to oversubscription of threads for physical CPU resources and thus to scheduling
@@ -164,9 +202,9 @@ backend (the default) or the ``threading`` backend is used, joblib will tell its
 child processes and threads to limit the number of threads they can use, so as
 to avoid oversubscription. (In older versions only ``loky`` is restricted, so
 you will get oversubscription when using threads, so upgrading is recommended if
-you're on an older version.) In practice the heuristic that joblib uses is to
-tell the processes to use ``max_threads = n_cpus // n_jobs``. Back to our
-example from above, since the joblib backend of
+you're on an older version.) In practice the heuristic that joblib uses is (to
+simplify) to tell the workers to use ``max_threads = n_cpus // n_jobs``. Back to
+our example from above, since the joblib backend of
 :class:`~sklearn.model_selection.GridSearchCV` is ``loky``, each process will
 only be able to use 1 thread instead of 8, thus mitigating the oversubscription
 issue.
