@@ -68,67 +68,27 @@ print(f"Splits needed on ordinal codes for accuracy 1.00: {n_splits}")
 # for details.
 
 # %%
-# Lasso and Elastic-Net penalties for GLMs and new solvers
-# ---------------------------------------------------------
+# Lasso and Elastic-Net penalties for GLMs, with automatic solver selection
+# -------------------------------------------------------------------------
 # The generalized linear models :class:`~linear_model.PoissonRegressor`,
 # :class:`~linear_model.GammaRegressor` and :class:`~linear_model.TweedieRegressor`
 # can now fit :math:`\ell_1` (Lasso) and Elastic-Net penalties with the new `l1_ratio`
 # parameter. This brings feature selection to models for counts and for positive,
-# skewed targets. On top of that, you no longer need to pick a solver yourself.
+# skewed targets. A multinomial :class:`~linear_model.LogisticRegression` with an
+# :math:`\ell_1` or Elastic-Net penalty no longer requires the `"saga"` solver.
 #
-# Two new solvers
-# ~~~~~~~~~~~~~~~
-# `"newton-cd"` and `"newton-cd-gram"` support :math:`\ell_1` and Elastic-Net
-# penalties. They are available for the three models above as well as for
-# :class:`~linear_model.LogisticRegression` and
-# :class:`~linear_model.LogisticRegressionCV`. Both run Newton iterations around the
-# coordinate descent solver of :class:`~linear_model.ElasticNet`, and so benefit from
-# its large speed-ups over the last two releases.
+# You do not need to choose a solver: the new default `solver="auto"` selects one that
+# works with the chosen `l1_ratio` and stores it in the new `solver_` attribute. With
+# the default `l1_ratio=0`, it still selects `"lbfgs"`, so existing models do not
+# change. The selection rule may change in future versions without deprecation.
 #
-# - Prefer `"newton-cd-gram"` when `n_samples > n_features`. It builds the full Hessian
-#   matrix, which is square with `n_features` rows.
-# - Prefer `"newton-cd"` when `n_features > n_samples`. It never builds that matrix.
+# This is made possible by two new solvers, `"newton-cd"` and `"newton-cd-gram"`; see
+# :ref:`logistic_regression_solvers` for when to choose one yourself.
 #
-# For multiclass problems, replace `n_features` by `n_features * n_classes` in the
-# two points above (binary classification effectively has `n_classes = 1`).
-#
-# Multiclass included
-# ~~~~~~~~~~~~~~~~~~~
-# Both solvers fit the full multinomial loss of
-# :class:`~linear_model.LogisticRegression`. Until now, `"saga"` was the only solver
-# for a multinomial model with an :math:`\ell_1` or Elastic-Net penalty. Getting
-# coordinate descent there was by far the hardest part of this work, because the
-# Hessian is not diagonal across classes. For instance, `"newton-cd"` uses an
-# analytical :math:`LDL^\top` decomposition of the per-sample Hessian (see
-# :doi:`Tanabe & Sagae (1992) <10.1111/J.2517-6161.1992.TB01875.X>`) to avoid
-# constructing the full Hessian matrix.
-#
-# No need to choose a solver
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~
-# The new default `solver="auto"` always selects a solver that works with the chosen
-# `l1_ratio` (or `l1_ratios` in
-# :class:`~linear_model.LogisticRegressionCV`). Switching from an :math:`\ell_2` to an
-# :math:`\ell_1` or Elastic-Net penalty is now a matter of changing `l1_ratio` and
-# nothing else. With the default `l1_ratio=0` (pure :math:`\ell_2` penalty), `"auto"`
-# still selects `"lbfgs"`, so existing models do not change. The selected solver is
-# stored in the new `solver_` attribute. The selection rule may change in future
-# versions without deprecation.
-#
-# Penalty strength alpha instead of C
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# The penalty strength of :class:`~linear_model.LogisticRegression` is now set by
-# `alpha = 1 / C`, as in
-# :class:`~linear_model.Ridge`, :class:`~linear_model.Lasso` and almost all other
-# penalized linear models: the larger `alpha`, the stronger the penalty. The default
-# `alpha=1.0` gives the same model as the previous default `C=1.0`. `C` is deprecated
-# and will be removed in 1.14.
-#
-# Example
-# ~~~~~~~
-# In the example below, the :math:`\ell_1` penalty sets the coefficients of the
-# features that do not influence the target to exactly zero, for a Poisson regression
-# on counts and for a logistic regression on whether the count is positive. Only
-# `l1_ratio` is set; the solver is selected automatically.
+# In the example below, only `l1_ratio` is set. The :math:`\ell_1` penalty sets the
+# coefficients of the features that do not influence the target to exactly zero, for
+# a Poisson regression on counts and for a logistic regression on whether the count
+# is positive.
 import numpy as np
 
 from sklearn.linear_model import LogisticRegression, PoissonRegressor
