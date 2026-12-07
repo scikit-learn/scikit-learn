@@ -1246,9 +1246,14 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
         Beyond that, calibration of the predicted quantile is sensitive to the
         tree-growth parameters (``max_depth``, ``min_samples_leaf``, etc.),
         especially for quantiles far from 0.5; see
-        :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_forest.py`
+        :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_with_trees.py`
         for a discussion and tune these by cross-validation on the pinball
         loss for the target quantile level.
+
+        ``quantile=0.5`` gives the same splits and predictions as
+        ``criterion="absolute_error"``, but impurities half as large (the
+        pinball loss at 0.5 is half the absolute error). Halve
+        ``min_impurity_decrease`` and ``ccp_alpha`` to get the same trees.
 
         .. versionadded:: 1.11
 
@@ -1927,9 +1932,14 @@ class ExtraTreeRegressor(DecisionTreeRegressor):
         Beyond that, calibration of the predicted quantile is sensitive to the
         tree-growth parameters (``max_depth``, ``min_samples_leaf``, etc.),
         especially for quantiles far from 0.5; see
-        :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_forest.py`
+        :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_with_trees.py`
         for a discussion and tune these by cross-validation on the pinball
         loss for the target quantile level.
+
+        ``quantile=0.5`` gives the same splits and predictions as
+        ``criterion="absolute_error"``, but impurities half as large (the
+        pinball loss at 0.5 is half the absolute error). Halve
+        ``min_impurity_decrease`` and ``ccp_alpha`` to get the same trees.
 
         .. versionadded:: 1.11
 

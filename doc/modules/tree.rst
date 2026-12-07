@@ -648,8 +648,11 @@ Quantile (pinball loss):
 
 Use ``criterion="quantile"`` together with the ``quantile`` parameter to
 choose :math:`\alpha \in (0, 1)`. The special case ``quantile=0.5`` corresponds
-to the median. As it relies on the same implementation as the MAE criterion,
-it is likewise 3–6× slower to fit than the MSE criterion.
+to the median: it gives the same splits and predictions as the MAE criterion,
+but :math:`H(Q_m)` is half as large, which matters for
+``min_impurity_decrease`` and ``ccp_alpha``. As the quantile criterion relies
+on the same implementation as the MAE criterion, it is likewise 3–6× slower to
+fit than the MSE criterion.
 
 .. _tree_missing_value_support:
 
