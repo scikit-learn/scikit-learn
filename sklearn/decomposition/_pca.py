@@ -49,7 +49,8 @@ def _infer_dimension(spectrum, n_samples):
     Returns
     -------
     n_components : int
-        The rank with the highest likelihood, in [1, n_features - 1].
+        The rank with the highest likelihood, in [1, n_features - 1], or 0
+        when no eigenvalue is above the noise floor (or n_features is 1).
 
     References
     ----------
@@ -121,8 +122,8 @@ def _infer_dimension(spectrum, n_samples):
             # pa = logdet(A_Z). Each rank appends one row to each pair sum:
             #   log_diff_sum += sum_{j>=k} log(l(k-1) - l(j))
             #   inv_pair_sum += sum_{i<k-1} log(1/l(k-1) - 1/l(i))
-            # Tied eigenvalues make these log(0); the check on `ll` below
-            # raises on the -inf that propagates from there.
+            # Tied eigenvalues make these log(0): pa is then -inf and ll is
+            # +inf, which the check on `ll` below raises on.
             last = spectrum[rank - 1]
             log_diff_sum += xp.sum(xp.log(last - spectrum[rank:]))
             inv_pair_sum += xp.sum(xp.log(1.0 / last - 1.0 / spectrum[: rank - 1]))
