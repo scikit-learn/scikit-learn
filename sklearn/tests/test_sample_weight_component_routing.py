@@ -61,7 +61,8 @@ class RecordSampleWeight(BaseEstimator):
             .add(caller="transform", callee="transform")
             .add(caller="predict", callee="predict")
             .add(caller="predict_proba", callee="predict_proba")
-            .add(caller="decision_function", callee="decision_function"),
+            .add(caller="decision_function", callee="decision_function")
+            .add(caller="score", callee="score"),
         )
 
     def _record(self, method, routed):
@@ -112,6 +113,12 @@ class RecordSampleWeight(BaseEstimator):
         self._record("decision_function", decision_params)
         return self.estimator_.decision_function(X, **decision_params)
 
+    def score(self, X, y=None, **params):
+        routed_params = process_routing(self, "score", **params)
+        score_params = routed_params["estimator"]["score"]
+        self._record("score", score_params)
+        return self.estimator_.score(X, y, **score_params)
+
 
 def _assert_fit_weights(records, expected):
     """Each clone is fitted once; insertion order matches ``expected``."""
@@ -120,6 +127,22 @@ def _assert_fit_weights(records, expected):
     for calls, target in zip(fit_records.values(), expected):
         assert len(calls) == 1
         assert_allclose(calls[0], target)
+
+
+def _assert_calls(records, method, expected):
+    """Each clone's calls match ``expected``, in insertion order.
+
+    ``expected`` is one list of calls per clone. A call is ``None`` or an array.
+    """
+    by_clone = records[method]
+    assert len(by_clone) == len(expected)
+    for calls, targets in zip(by_clone.values(), expected):
+        assert len(calls) == len(targets)
+        for recorded, target in zip(calls, targets):
+            if target is None:
+                assert recorded is None
+            else:
+                assert_allclose(recorded, target)
 
 
 def _assert_unweighted_calls(records, method, clone_ids):
@@ -234,3 +257,114 @@ def test_calibrated_classifier_passes_train_sample_weight():
     # calibrator. ``decision_function`` is not called.
     assert set(records) == {"fit", "predict_proba"}
     _assert_unweighted_calls(records, "predict_proba", clone_ids=records["fit"])
+
+
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=True)
+def test_gridsearch_predict_and_score_sample_weight():
+    """Top-level ``predict`` drops weights; ``score`` forwards them to ``Ridge``.
+
+    ``scoring=None`` makes ``GridSearchCV.score`` call the refit pipeline's
+    ``score``, which forwards ``sample_weight`` to the final estimator.
+    Cross-validation does the same with each split's test weights.
+    ``GridSearchCV.predict`` takes no metadata, and ``Ridge.predict`` does not
+    request ``sample_weight``. ``StandardScaler.transform`` does not either.
+    """
+    sample_weight = np.array([1, 0, 2, 1, 3, 0, 4, 2])
+    score_weight = np.arange(1, 9)
+    rng = np.random.RandomState(0)
+    X = rng.randn(sample_weight.shape[0], 3)
+    y = rng.randn(sample_weight.shape[0])
+    cv = KFold(n_splits=2)
+    splits = list(cv.split(X, y))
+
+    scaler_records = {}
+    model_records = {}
+    search = GridSearchCV(
+        Pipeline(
+            [
+                ("scale", RecordSampleWeight(StandardScaler(), scaler_records)),
+                ("model", RecordSampleWeight(Ridge(), model_records)),
+            ]
+        ),
+        param_grid={"model__estimator__alpha": [1.0]},
+        scoring=None,
+        cv=cv,
+        n_jobs=1,
+    )
+
+    with parallel_config(backend="threading", n_jobs=1):
+        search.fit(X, y, sample_weight=sample_weight)
+    search.predict(X)
+    search.score(X, y, sample_weight=score_weight)
+
+    fit_weights = [sample_weight[train] for train, _ in splits]
+    fit_weights.append(sample_weight)
+    _assert_fit_weights(scaler_records, fit_weights)
+    _assert_fit_weights(model_records, fit_weights)
+
+    # Each CV scaler is transformed while fitting and again while that split is
+    # scored. The refit scaler is transformed while fitting, then by ``predict``,
+    # then by ``score``.
+    _assert_calls(
+        scaler_records,
+        "transform",
+        [[None, None], [None, None], [None, None, None]],
+    )
+    assert list(scaler_records["transform"]) == list(scaler_records["fit"])
+
+    # CV ``score`` sees each split's test weights. The top-level ``score`` then
+    # calls the refit ridge with ``score_weight``.
+    cv_score_weights = [sample_weight[test] for _, test in splits]
+    _assert_calls(
+        model_records,
+        "score",
+        [[weights] for weights in cv_score_weights] + [[score_weight]],
+    )
+    assert list(model_records["score"]) == list(model_records["fit"])
+
+    # ``predict`` runs only on the refit ridge and records no ``sample_weight``.
+    refit_id = list(model_records["fit"])[-1]
+    _assert_unweighted_calls(model_records, "predict", clone_ids=[refit_id])
+    assert set(scaler_records) == {"fit", "transform"}
+    assert set(model_records) == {"fit", "score", "predict"}
+
+
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=True)
+def test_calibrated_classifier_predict_and_score_sample_weight():
+    """Top-level ``predict`` and ``score`` do not forward ``sample_weight``.
+
+    Both call ``predict_proba`` on every fitted clone. That method does not
+    request ``sample_weight``. ``CalibratedClassifierCV.score`` consumes its
+    own ``sample_weight`` in ``accuracy_score`` and does not call the base
+    estimator's ``score`` or ``predict``.
+    """
+    sample_weight = np.array([1, 0, 2, 1, 3, 0, 4, 2])
+    score_weight = np.arange(1, 9)
+    rng = np.random.RandomState(0)
+    X = rng.randn(sample_weight.shape[0], 3)
+    y = np.array([0, 1, 0, 1, 0, 1, 0, 1])
+    cv = KFold(n_splits=2)
+    splits = list(cv.split(X, y))
+
+    records = {}
+    calibrated = CalibratedClassifierCV(
+        RecordSampleWeight(LogisticRegression(), records),
+        method="sigmoid",
+        cv=cv,
+        ensemble=True,
+        n_jobs=1,
+    )
+
+    with parallel_config(backend="threading", n_jobs=1):
+        calibrated.fit(X, y, sample_weight=sample_weight)
+    calibrated.predict(X)
+    calibrated.score(X, y, sample_weight=score_weight)
+
+    fit_weights = [sample_weight[train] for train, _ in splits]
+    _assert_fit_weights(records, fit_weights)
+
+    # One ``predict_proba`` from calibration, one from ``predict``, and one from
+    # ``score``. ``score_weight`` is not among them.
+    _assert_calls(records, "predict_proba", [[None, None, None], [None, None, None]])
+    assert list(records["predict_proba"]) == list(records["fit"])
+    assert set(records) == {"fit", "predict_proba"}
