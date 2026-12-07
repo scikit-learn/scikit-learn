@@ -34,7 +34,7 @@ When the underlying implementation uses joblib, the number of workers (threads
 or processes) that are spawned in parallel can be controlled via the ``n_jobs``
 parameter. If you choose to enable parallelism, a good starting value for
 ``n_jobs`` is ``-1``, which means "use all available cores." In joblib 1.7 and
-later this will take into account nested thread pools, so available cores will
+later this takes into account nested thread pools, so available cores will
 be smaller in worker pools.
 
 Joblib is able to support both multi-processing and multi-threading. Whether
@@ -54,7 +54,7 @@ backend is preferable. On free-threaded Python, which doesn't have a GIL,
 the threading backend will be enabled in additional cases.
 
 On free-threaded Python (sometimes identified by a "t" suffix on the version,
-e.g. "3.15t"), the threaded backend will often be faster than ``loky``.
+e.g. "3.15t"), the threaded backend is often faster than ``loky``.
 
 As a user, you may control the backend that joblib will use (regardless of
 what scikit-learn recommends) by using a context manager::
@@ -81,8 +81,9 @@ estimators or functions in parallel (see :ref:`oversubscription<oversubscription
     When using ``n_jobs > 1`` (or ``n_jobs=-1``) with a process pool, you may
     observe a delay the first time a parallel function is called. This is
     expected behavior caused by the overhead of starting the Python worker
-    processes. Subsequent calls will be faster as they reuse the existing pool
-    of workers.
+    processes and importing the necessary packages in the new processes.
+    Subsequent calls will be faster as they reuse the existing pool of warm
+    workers.
 
 .. note::
 
@@ -101,12 +102,12 @@ multi-threading exclusively. By default, the implementations using OpenMP
 will use as many threads as possible, i.e. as many threads as logical cores.
 
 Within a single Python thread, you can control the exact number of threads that
-are used via `threadpoolctl` as explained by `this piece of documentation
+are used via `threadpoolctl` as explained by the `threadpoolctl documentation
 <https://github.com/joblib/threadpoolctl/#setting-the-maximum-size-of-thread-pools>`_.
 
 Within the context of thread or process pools created by ``joblib``, ``joblib``
-1.7 and later will manage OpenMP limits appropriately (earlier versions only
-managed process pools).
+1.7 and later manage OpenMP limits appropriately (earlier versions only managed
+OpenMP limits when using process-based joblib backends).
 
 :ref:`SKLEARN_PAIRWISE_DIST_CHUNK_SIZE <envvar_SKLEARN_PAIRWISE_DIST_CHUNK_SIZE>`
 tunes chunk size for OpenMP-parallel pairwise distance kernels in Cython (e.g.
@@ -139,7 +140,7 @@ two mechanisms:
 Starting with ``joblib`` v1.7 both are much less of a concern, though some
 configuration may be required.
 
-For nested parallel algorithms, as long as you configure the inner algorithms
+For nested joblib parallel calls, as long as you configure the inner algorithms
 with ``n_jobs=-1``, meaning "use all available cores", inner algorithms
 parallelism will take into account the number of threads that the outer
 algorithm uses. For example if the outer algorithm uses ``n_jobs=2`` and the
@@ -184,5 +185,5 @@ in `joblib documentation
 You will find additional details about parallelism in numerical python libraries
 in `this document from Thomas J. Fan
 <https://thomasjpfan.github.io/parallelism-python-libraries-design/>`_; some of
-the details may be out of date, given subsequent work on ``joblib`` and
-``threadpoolctl``.
+the details may be out of date, as it was written before ``joblib`` 1.7
+implemented more comprehensive oversubscription protection by default.
