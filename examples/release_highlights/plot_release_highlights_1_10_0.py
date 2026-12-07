@@ -109,6 +109,29 @@ print(f"LogisticRegression selected solver: {clf.solver_}")
 print(f"Non-zero coefficients: {np.flatnonzero(clf.coef_)}")
 
 # %%
+# Penalty strength `alpha` instead of `C` in logistic regression
+# --------------------------------------------------------------
+# The penalty strength of :class:`~linear_model.LogisticRegression` is now set with
+# `alpha = 1 / C`. This is the same convention as in :class:`~linear_model.Ridge`,
+# :class:`~linear_model.Lasso` and almost all other penalized linear models: the
+# larger `alpha`, the stronger the penalty. The default `alpha=1.0` gives the same
+# model as the previous default `C=1.0`.
+#
+# .. code-block:: python
+#
+#    # Before
+#    LogisticRegression(C=10)
+#    # Now
+#    LogisticRegression(alpha=0.1)
+#
+# In :class:`~linear_model.LogisticRegressionCV`, `Cs` is replaced by `alphas`, and
+# the fitted attributes `C_` and `Cs_` by `alpha_` and `alphas_`. An integer keeps its
+# meaning, the number of values in the grid, but an explicit grid must be inverted:
+# `Cs=[0.1, 1, 10]` becomes `alphas=[10, 1, 0.1]`.
+#
+# `C` and `Cs` are deprecated and will be removed in 1.14.
+
+# %%
 # Easier metadata routing through auto-requests
 # ---------------------------------------------
 # Metadata routing no longer needs boilerplate. Once it is enabled, scikit-learn
