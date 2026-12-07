@@ -1539,8 +1539,8 @@ cdef class Pinball(Criterion):
 
 cdef class MAE(Pinball):
     """
-    The median is just the quantile alpha=0.5
-    And the absolute error is twice the pinball_loss (with alpha=0.5)
+    The median is estimated by setting the quantile level to alpha=0.5 and
+    the absolute error is twice the pinball_loss.
     """
 
     def __cinit__(self, intp_t n_outputs, intp_t n_samples):
