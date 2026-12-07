@@ -40,7 +40,7 @@ from sklearn.feature_extraction.text import CountVectorizer
 from sklearn.feature_selection import SelectKBest, f_classif
 from sklearn.impute import SimpleImputer
 from sklearn.kernel_approximation import Nystroem
-from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression
+from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression, Ridge
 from sklearn.metrics import accuracy_score, r2_score
 from sklearn.model_selection import train_test_split
 from sklearn.neighbors import LocalOutlierFactor
@@ -2103,6 +2103,32 @@ def test_feature_union_array_api_support_tag():
     # Only drop and passthrough -> True
     union = make_union("drop", "passthrough")
     assert get_tags(union).array_api_support is True
+
+
+def test_pipeline_array_api_support_tag():
+    """Check that Pipeline.array_api_support tag reflects its steps."""
+    # All steps support Array API -> pipeline supports it
+    pipe = Pipeline([("scaler", StandardScaler()), ("ridge", Ridge())])
+    assert get_tags(pipe).array_api_support is True
+
+    # One step does not support Array API -> pipeline does not
+    pipe = Pipeline([("scaler", StandardScaler()), ("svc", SVC())])
+    assert get_tags(pipe).array_api_support is False
+
+    pipe = Pipeline([("svd", TruncatedSVD(n_components=2)), ("ridge", Ridge())])
+    assert get_tags(pipe).array_api_support is False
+
+    # passthrough and None steps are ignored
+    pipe = Pipeline(
+        [("pass", "passthrough"), ("scaler", StandardScaler()), ("n", None)]
+    )
+    assert get_tags(pipe).array_api_support is True
+
+    # Nested pipelines propagate the tag
+    nested = Pipeline([("inner", make_pipeline(StandardScaler(), Ridge()))])
+    assert get_tags(nested).array_api_support is True
+    nested = Pipeline([("inner", make_pipeline(StandardScaler(), SVC()))])
+    assert get_tags(nested).array_api_support is False
 
 
 # transform_input tests

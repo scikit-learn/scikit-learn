@@ -1240,6 +1240,13 @@ class Pipeline(CallbackSupportMixin, _BaseComposition):
                 for name, step in self.steps
                 if step is not None and step != "passthrough"
             )
+            # Every step receives data in the array namespace of `X`, so all of
+            # them need to support the array API.
+            tags.array_api_support = all(
+                get_tags(step).array_api_support
+                for name, step in self.steps
+                if step is not None and step != "passthrough"
+            )
         except (ValueError, AttributeError, TypeError):
             # This happens when the `steps` is not a list of (name, estimator)
             # tuples and `fit` is not called yet to validate the steps.
