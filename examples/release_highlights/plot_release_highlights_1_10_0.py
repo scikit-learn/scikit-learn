@@ -142,9 +142,11 @@ print(f"Non-zero coefficients: {np.flatnonzero(clf.coef_)}")
 #
 # In the example below, 30% of the labels are flipped and those samples get zero
 # weight. A single `sample_weight` argument reaches the scaler, the classifier and the
-# scorer, so the corrupted samples are ignored everywhere. Without metadata routing,
-# the weighted call fails because a :class:`~pipeline.Pipeline` does not know which
-# step should receive the weights.
+# scorer, so the corrupted samples are ignored everywhere. In particular, the second
+# cross-validation score below is computed only on the samples with correct labels,
+# while the first one also counts the flipped labels. Without metadata routing, the
+# weighted call fails because a :class:`~pipeline.Pipeline` does not know which step
+# should receive the weights.
 import numpy as np
 
 from sklearn import config_context
@@ -164,9 +166,9 @@ search = GridSearchCV(pipe, param_grid={"logisticregression__alpha": [0.1, 1, 10
 
 with config_context(enable_metadata_routing=True):
     search.fit(X, y_noisy)
-    print(f"Accuracy without weights: {search.best_score_:.2f}")
+    print(f"CV accuracy, all samples:                 {search.best_score_:.2f}")
     search.fit(X, y_noisy, sample_weight=sample_weight)
-    print(f"Accuracy with weights:    {search.best_score_:.2f}")
+    print(f"CV accuracy, zero-weight samples ignored: {search.best_score_:.2f}")
 
 # %%
 # An explicit `set_{method}_request` still takes precedence over the auto-requests:
