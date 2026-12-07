@@ -21,23 +21,25 @@ from sklearn.utils.metadata_routing import (
 )
 
 
-class RecordFitSampleWeight(BaseEstimator):
-    """Route metadata to a leaf estimator and record the forwarded ``sample_weight``.
+class RecordSampleWeight(BaseEstimator):
+    """Route metadata to a leaf estimator and record forwarded ``sample_weight``.
 
     This wrapper requests no metadata. It is a pure router: it forwards each
     method's metadata to the same method of the wrapped estimator. When
     metadata routing is enabled and that estimator requests ``sample_weight``,
-    parents pass the array through the wrapper, and ``fit`` records the array
-    it forwards.
+    parents pass the array through the wrapper. The method records the array
+    it is about to forward, or ``None`` when the call had no ``sample_weight``.
 
     Parameters
     ----------
     estimator : estimator
         Estimator whose metadata requests are forwarded.
 
-    records : list
-        Appended with a copy of each ``sample_weight`` forwarded to ``fit``.
-        Clones share this list.
+    records : dict
+        ``records[method][id(clone)]`` lists each forwarded ``sample_weight``
+        for that clone and method, in call order. Entries are copies, or
+        ``None`` when the call had no ``sample_weight``. Clones share this
+        dict.
     """
 
     def __init__(self, estimator, records):
@@ -62,14 +64,20 @@ class RecordFitSampleWeight(BaseEstimator):
             .add(caller="decision_function", callee="decision_function"),
         )
 
+    def _record(self, method, routed):
+        """Store the ``sample_weight`` this method is about to forward."""
+        sample_weight = routed.get("sample_weight")
+        if sample_weight is None:
+            recorded = None
+        else:
+            recorded = np.asarray(sample_weight).copy()
+        by_clone = self.records.setdefault(method, {})
+        by_clone.setdefault(id(self), []).append(recorded)
+
     def fit(self, X, y=None, **params):
         routed_params = process_routing(self, "fit", **params)
         fit_params = routed_params["estimator"]["fit"]
-        sample_weight = fit_params.get("sample_weight")
-        if sample_weight is None:
-            self.records.append(None)
-        else:
-            self.records.append(np.asarray(sample_weight).copy())
+        self._record("fit", fit_params)
 
         self.estimator_ = clone(self.estimator)
         self.estimator_.fit(X, y, **fit_params)
@@ -82,29 +90,46 @@ class RecordFitSampleWeight(BaseEstimator):
 
     def transform(self, X, **params):
         routed_params = process_routing(self, "transform", **params)
-        return self.estimator_.transform(X, **routed_params["estimator"]["transform"])
+        transform_params = routed_params["estimator"]["transform"]
+        self._record("transform", transform_params)
+        return self.estimator_.transform(X, **transform_params)
 
     def predict(self, X, **params):
         routed_params = process_routing(self, "predict", **params)
-        return self.estimator_.predict(X, **routed_params["estimator"]["predict"])
+        predict_params = routed_params["estimator"]["predict"]
+        self._record("predict", predict_params)
+        return self.estimator_.predict(X, **predict_params)
 
     def predict_proba(self, X, **params):
         routed_params = process_routing(self, "predict_proba", **params)
-        return self.estimator_.predict_proba(
-            X, **routed_params["estimator"]["predict_proba"]
-        )
+        proba_params = routed_params["estimator"]["predict_proba"]
+        self._record("predict_proba", proba_params)
+        return self.estimator_.predict_proba(X, **proba_params)
 
     def decision_function(self, X, **params):
         routed_params = process_routing(self, "decision_function", **params)
-        return self.estimator_.decision_function(
-            X, **routed_params["estimator"]["decision_function"]
-        )
+        decision_params = routed_params["estimator"]["decision_function"]
+        self._record("decision_function", decision_params)
+        return self.estimator_.decision_function(X, **decision_params)
 
 
-def _assert_weights(records, expected):
-    assert len(records) == len(expected)
-    for recorded, target in zip(records, expected):
-        assert_allclose(recorded, target)
+def _assert_fit_weights(records, expected):
+    """Each clone is fitted once; insertion order matches ``expected``."""
+    fit_records = records["fit"]
+    assert len(fit_records) == len(expected)
+    for calls, target in zip(fit_records.values(), expected):
+        assert len(calls) == 1
+        assert_allclose(calls[0], target)
+
+
+def _assert_unweighted_calls(records, method, clone_ids):
+    """``method`` ran on these fitted clones and got no ``sample_weight``."""
+    by_clone = records[method]
+    assert list(by_clone) == list(clone_ids)
+    for clone_id, calls in by_clone.items():
+        assert clone_id in records["fit"]
+        assert calls
+        assert all(call is None for call in calls)
 
 
 @config_context(enable_metadata_routing=True, enable_metadata_auto_requests=True)
@@ -123,13 +148,13 @@ def test_pipeline_gridsearch_passes_split_sample_weight():
     cv = KFold(n_splits=2)
     splits = list(cv.split(X, y))
 
-    scaler_records = []
-    model_records = []
+    scaler_records = {}
+    model_records = {}
     search = GridSearchCV(
         Pipeline(
             [
-                ("scale", RecordFitSampleWeight(StandardScaler(), scaler_records)),
-                ("model", RecordFitSampleWeight(Ridge(), model_records)),
+                ("scale", RecordSampleWeight(StandardScaler(), scaler_records)),
+                ("model", RecordSampleWeight(Ridge(), model_records)),
             ]
         ),
         param_grid={"model__estimator__alpha": [1.0]},
@@ -138,8 +163,8 @@ def test_pipeline_gridsearch_passes_split_sample_weight():
         n_jobs=1,
     )
 
-    # Threading keeps the shared record lists in this process. The loky
-    # backend would append inside a worker and the test would not see them.
+    # Threading keeps the shared record dict in this process. The loky
+    # backend would record inside a worker and the test would not see it.
     with parallel_config(backend="threading", n_jobs=1):
         search.fit(X, y, sample_weight=sample_weight)
 
@@ -148,8 +173,25 @@ def test_pipeline_gridsearch_passes_split_sample_weight():
     # the full ``sample_weight``.
     fit_weights = [sample_weight[train] for train, _ in splits]
     fit_weights.append(sample_weight)
-    _assert_weights(scaler_records, fit_weights)
-    _assert_weights(model_records, fit_weights)
+    _assert_fit_weights(scaler_records, fit_weights)
+    _assert_fit_weights(model_records, fit_weights)
+
+    # ``Pipeline.fit`` does call ``transform`` on each fitted scaler, and
+    # scoring calls it again, but ``StandardScaler.transform`` does not request
+    # ``sample_weight``, so the recorded value is ``None``. The clone id still
+    # matches that scaler's ``fit`` entry. Scoring calls ``predict`` on the
+    # cross-validation ridge clones only; the refit clone is not scored, and
+    # ``predict`` does not receive ``sample_weight`` either.
+    assert set(scaler_records) == {"fit", "transform"}
+    assert set(model_records) == {"fit", "predict"}
+    _assert_unweighted_calls(
+        scaler_records, "transform", clone_ids=scaler_records["fit"]
+    )
+    _assert_unweighted_calls(
+        model_records,
+        "predict",
+        clone_ids=list(model_records["fit"])[:-1],
+    )
 
 
 @config_context(enable_metadata_routing=True, enable_metadata_auto_requests=True)
@@ -167,9 +209,9 @@ def test_calibrated_classifier_passes_train_sample_weight():
     cv = KFold(n_splits=2)
     splits = list(cv.split(X, y))
 
-    records = []
+    records = {}
     calibrated = CalibratedClassifierCV(
-        RecordFitSampleWeight(LogisticRegression(), records),
+        RecordSampleWeight(LogisticRegression(), records),
         method="sigmoid",
         cv=cv,
         ensemble=True,
@@ -182,4 +224,10 @@ def test_calibrated_classifier_passes_train_sample_weight():
     # ``ensemble=True`` fits the base estimator once per split, on that split's
     # train weights, and does not refit it on the full sample.
     fit_weights = [sample_weight[train] for train, _ in splits]
-    _assert_weights(records, fit_weights)
+    _assert_fit_weights(records, fit_weights)
+
+    # Calibration reads ``predict_proba`` on each fitted clone. That method
+    # does not request ``sample_weight``; the test-fold weights stay on the
+    # calibrator. ``decision_function`` is not called.
+    assert set(records) == {"fit", "predict_proba"}
+    _assert_unweighted_calls(records, "predict_proba", clone_ids=records["fit"])
