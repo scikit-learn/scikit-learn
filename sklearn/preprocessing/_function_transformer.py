@@ -8,7 +8,9 @@ import narwhals.stable.v2 as nw
 import numpy as np
 
 from sklearn.base import BaseEstimator, TransformerMixin, _fit_context
+from sklearn.utils._array_api import _is_numpy_namespace, get_namespace, xpx
 from sklearn.utils._dataframe import is_polars_df
+from sklearn.utils._indexing import _safe_indexing
 from sklearn.utils._param_validation import StrOptions
 from sklearn.utils._repr_html.estimator import _VisualBlock
 from sklearn.utils._set_output import _get_adapter_from_container, _get_output_config
@@ -163,24 +165,37 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
     def _check_inverse_transform(self, X):
         """Check that func and inverse_func are the inverse."""
         idx_selected = slice(None, None, max(1, X.shape[0] // 100))
-        X_round_trip = self.inverse_transform(self.transform(X[idx_selected]))
+        X_selected = _safe_indexing(X, idx_selected)
+        X_round_trip = self.inverse_transform(self.transform(X_selected))
 
-        if hasattr(X, "dtype"):
-            dtypes = [X.dtype]
-        elif hasattr(X, "dtypes"):
-            # Dataframes can have multiple dtypes
-            dtypes = X.dtypes
-
-        # Not all dtypes are numpy dtypes, they can be pandas dtypes as well
-        if not all(
-            isinstance(d, np.dtype) and np.issubdtype(d, np.number) for d in dtypes
-        ):
-            raise ValueError(
-                "'check_inverse' is only supported when all the elements in `X` is"
-                " numerical."
+        xp, is_array_api = get_namespace(X)
+        if is_array_api and not _is_numpy_namespace(xp):
+            if not xp.isdtype(X.dtype, "numeric"):
+                raise ValueError(
+                    "'check_inverse' is only supported when all the elements in `X` is"
+                    " numerical."
+                )
+            inverse_ok = bool(
+                xp.all(xpx.isclose(X_selected, X_round_trip, rtol=1e-7, atol=1e-9))
             )
+        else:
+            if hasattr(X, "dtype"):
+                dtypes = [X.dtype]
+            elif hasattr(X, "dtypes"):
+                # Dataframes can have multiple dtypes
+                dtypes = X.dtypes
 
-        if not _allclose_dense_sparse(X[idx_selected], X_round_trip):
+            # Not all dtypes are numpy dtypes, they can be pandas dtypes as well
+            if not all(
+                isinstance(d, np.dtype) and np.issubdtype(d, np.number) for d in dtypes
+            ):
+                raise ValueError(
+                    "'check_inverse' is only supported when all the elements in `X` is"
+                    " numerical."
+                )
+            inverse_ok = _allclose_dense_sparse(X_selected, X_round_trip)
+
+        if not inverse_ok:
             warnings.warn(
                 (
                     "The provided functions are not strictly"
@@ -377,6 +392,7 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
         tags.no_validation = not self.validate
+        tags.array_api_support = True
         tags.requires_fit = False
         tags.input_tags.sparse = not self.validate or self.accept_sparse
         return tags
