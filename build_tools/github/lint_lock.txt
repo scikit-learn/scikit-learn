@@ -6,13 +6,13 @@
 #
 codespell==2.4.1
     # via -r build_tools/github/lint_requirements.txt
-cython==3.3.1
+cython==3.3.2
     # via cython-lint
 cython-lint==0.21.1
     # via -r build_tools/github/lint_requirements.txt
 iniconfig==2.3.1
     # via pytest
-packaging==26.3
+packaging==26.4
     # via pytest
 pluggy==1.7.0
     # via pytest
@@ -26,7 +26,7 @@ pyrefly==1.2.0
     # via -r build_tools/github/lint_requirements.txt
 pytest==9.1.0
     # via -r build_tools/github/lint_requirements.txt
-regex==2026.11.9
+regex==2026.12.6
     # via sphinx-lint
 ruff==0.12.2
     # via -r build_tools/github/lint_requirements.txt
