@@ -150,18 +150,17 @@ for i_dataset, X in enumerate(datasets):
     X = np.concatenate([X, rng.uniform(low=-6, high=6, size=(n_outliers, 2))], axis=0)
 
     for name, algorithm in anomaly_algorithms:
-        t0 = time.time()
-        algorithm.fit(X)
-        t1 = time.time()
         plt.subplot(len(datasets), len(anomaly_algorithms), plot_num)
         if i_dataset == 0:
             plt.title(name, size=18)
 
         # fit the data and tag outliers
+        t0 = time.time()
         if name == "Local Outlier Factor":
             y_pred = algorithm.fit_predict(X)
         else:
             y_pred = algorithm.fit(X).predict(X)
+        t1 = time.time()
 
         # plot the levels lines and the points
         if name != "Local Outlier Factor":  # LOF does not implement predict
