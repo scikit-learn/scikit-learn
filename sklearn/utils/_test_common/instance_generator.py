@@ -651,10 +651,20 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
         "check_callback_support": dict(solver="lbfgs"),
         "check_sample_weight_equivalence_on_dense_data": [
             dict(solver="lbfgs"),
+            dict(solver="newton-cd"),
+            dict(solver="newton-cd", l1_ratio=0.5),
             dict(solver="newton-cd-gram"),
+            dict(solver="newton-cd-gram", l1_ratio=0.5),
             dict(solver="newton-cg"),
             dict(solver="newton-cholesky"),
             dict(solver="newton-cholesky", class_weight="balanced"),
+        ],
+        "check_sample_weight_equivalence_on_sparse_data": [
+            dict(solver="lbfgs"),
+            dict(solver="newton-cd"),
+            dict(solver="newton-cd", l1_ratio=0.5),
+            dict(solver="newton-cg"),
+            dict(solver="newton-cholesky"),
         ],
     },
     LogisticRegressionCV: {
@@ -1179,15 +1189,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
     },
     LinearSVR: {
         # TODO: replace by a statistical test, see meta-issue #16298
-        "check_sample_weight_equivalence_on_dense_data": (
-            "sample_weight is not equivalent to removing/repeating samples."
-        ),
-        "check_sample_weight_equivalence_on_sparse_data": (
-            "sample_weight is not equivalent to removing/repeating samples."
-        ),
-    },
-    LogisticRegression: {
-        # TODO: fix sample_weight handling of this estimator, see meta-issue #16298
         "check_sample_weight_equivalence_on_dense_data": (
             "sample_weight is not equivalent to removing/repeating samples."
         ),
