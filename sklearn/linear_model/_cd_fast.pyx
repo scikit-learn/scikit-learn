@@ -2646,6 +2646,9 @@ def enet_coordinate_descent_multinomial(
         sw_sum = np.sum(sample_weight)
         sw = sample_weight / sw_sum
     sqrt_sw = np.sqrt(sw)
+    # Samples with zero weight don't contribute: their rows of A, b and R are zero.
+    inv_sqrt_sw = np.zeros_like(sqrt_sw)
+    np.divide(1, sqrt_sw, out=inv_sqrt_sw, where=sqrt_sw > 0)
     norm2_cols_X = np.empty((n_classes, n_features), dtype=dtype, order="C")
     # Note: Full hessian H of LinearModelLoss.gradient_hessian(coef=W, X=X, y=y)
     # divides by sw_sum. So each LDL.XXX_matmul computation must be multiplied by
@@ -2776,7 +2779,7 @@ def enet_coordinate_descent_multinomial(
 
     # residual R = b - A w = -(L sqrt(D))^-1 g
     # R[:, :] = LDL.inverse_L_sqrt_D_matmul(-grad_pointwise / sqrt_sw[:, None])
-    np.divide(-grad_pointwise, sqrt_sw[:, None], out=R)
+    np.multiply(-grad_pointwise, inv_sqrt_sw[:, None], out=R)
     LDL.inverse_L_sqrt_D_matmul(R)
 
     # b = A w - (L sqrt(D))^-1 g
@@ -2798,7 +2801,7 @@ def enet_coordinate_descent_multinomial(
     cdef int32_t[::1] X_indices
     cdef int32_t[::1] X_indptr
     cdef floating[::1, :] b_ = b
-    cdef floating[::1] sqrt_sw_ = sqrt_sw
+    cdef floating[::1] inv_sqrt_sw_ = inv_sqrt_sw
     cdef floating[:, ::1] norm2_cols_X_ = norm2_cols_X
     cdef floating[::1, :] R_ = R
     cdef floating[::1, :] LD_R_ = LD_R
@@ -3051,7 +3054,7 @@ def enet_coordinate_descent_multinomial(
                     memset(&d_w0_[0], 0, n_classes * sizeof(floating))
                 for k in range(n_classes):
                     for i in range(n_samples):
-                        R_[i, k] = LD_R_[i, k] / sqrt_sw_[i]
+                        R_[i, k] = LD_R_[i, k] * inv_sqrt_sw_[i]
                 # LDL.inverse_L_sqrt_D_matmul(R)
                 inverse_L_sqrt_D_matmul(p=proba_, q_inv=q_inv_, sqrt_d=sqrt_d_, x=R_, buffer=x_k_)
                 gap, dual_norm_XtA = gap_enet_multinomial(
