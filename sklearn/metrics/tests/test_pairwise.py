@@ -1863,3 +1863,17 @@ def test_sparse_manhattan_readonly_dataset(csr_container):
     Parallel(n_jobs=2, max_nbytes=0)(
         delayed(manhattan_distances)(m1, m2) for m1, m2 in zip(matrices1, matrices2)
     )
+
+
+@pytest.mark.parametrize("func", [pairwise_distances, pairwise_kernels])
+@pytest.mark.parametrize("fmt", ["coo", "dia", "bsr", "lil", "dok", "csc", "csr"])
+def test_parallel_pairwise_sparse_formats(func, fmt):
+    """Non-subscriptable sparse formats work with n_jobs > 1."""
+    import scipy.sparse as sp
+
+    rng = np.random.RandomState(0)
+    X_dense = rng.rand(20, 5)
+    X = sp.coo_matrix(X_dense).asformat(fmt)
+    expected = func(X_dense, n_jobs=1)
+    assert_allclose(func(X, n_jobs=2), expected)
+    assert_allclose(func(X, X, n_jobs=2), expected)

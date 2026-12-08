@@ -1944,7 +1944,13 @@ def _parallel_pairwise(X, Y, func, n_jobs, **kwds):
 
     if Y is None:
         Y = X
-
+    X_is_Y = X is Y
+    if issparse(X):
+        X = X.tocsr()
+    if X_is_Y:
+        Y = X
+    elif issparse(Y):
+        Y = Y.tocsr()
     if effective_n_jobs(n_jobs) == 1:
         return func(X, Y, **kwds)
 
