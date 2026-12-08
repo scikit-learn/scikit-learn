@@ -74,18 +74,18 @@ print(f"Splits needed on ordinal codes for accuracy 1.00: {n_splits}")
 # :class:`~linear_model.GammaRegressor` and :class:`~linear_model.TweedieRegressor`
 # can now fit :math:`\ell_1` (Lasso) and Elastic-Net penalties with the new `l1_ratio`
 # parameter. This brings feature selection to models for counts and for positive,
-# skewed targets. A multinomial :class:`~linear_model.LogisticRegression` with an
-# :math:`\ell_1` or Elastic-Net penalty no longer requires the `"saga"` solver.
+# skewed targets. Behind it are two new solvers, `"newton-cd"` and
+# `"newton-cd-gram"`. Both are also available for
+# :class:`~linear_model.LogisticRegression`, where they minimize the full multinomial
+# loss for multiclass problems.
 #
 # You do not need to choose a solver: the new default `solver="auto"` selects one that
 # works with the chosen `l1_ratio` and stores it in the new `solver_` attribute. With
 # the default `l1_ratio=0`, it still selects `"lbfgs"`, so existing models do not
-# change. The selection rule may change in future versions without deprecation.
+# change. The selection rule may change in future versions without deprecation. See
+# :ref:`logistic_regression_solvers` for when to choose a solver yourself.
 #
-# This is made possible by two new solvers, `"newton-cd"` and `"newton-cd-gram"`; see
-# :ref:`logistic_regression_solvers` for when to choose one yourself.
-#
-# In the example below, only `l1_ratio` is set. The :math:`\ell_1` penalty sets the
+# In the example below, no solver is specified. The :math:`\ell_1` penalty sets the
 # coefficients of the features that do not influence the target to exactly zero, for
 # a Poisson regression on counts and for a logistic regression on whether the count
 # is positive.
