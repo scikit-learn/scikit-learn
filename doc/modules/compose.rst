@@ -213,7 +213,7 @@ each configuration. The last step will never be cached, even if it is a transfor
 
 The parameter ``memory`` is needed in order to cache the transformers.
 ``memory`` can be either a string containing the directory where to cache the
-transformers or a `joblib.Memory <https://joblib.readthedocs.io/en/latest/memory.html>`_
+transformers or a `joblib.Memory <https://joblib.readthedocs.io/en/latest/user_guide/memory.html>`_
 object::
 
     >>> from tempfile import mkdtemp
