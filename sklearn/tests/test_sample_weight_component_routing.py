@@ -4,7 +4,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import numpy as np
-from joblib import parallel_config
 
 from sklearn import config_context
 from sklearn.base import BaseEstimator, clone
@@ -120,23 +119,15 @@ class RecordSampleWeight(BaseEstimator):
         return self.estimator_.score(X, y, **score_params)
 
 
-def _assert_fit_weights(records, expected):
-    """Each clone is fitted once; insertion order matches ``expected``."""
-    fit_records = records["fit"]
-    assert len(fit_records) == len(expected)
-    for calls, target in zip(fit_records.values(), expected):
-        assert len(calls) == 1
-        assert_allclose(calls[0], target)
+def _assert_equal_calls(actual, expected):
+    """Check the calls recorded for one method.
 
-
-def _assert_calls(records, method, expected):
-    """Each clone's calls match ``expected``, in insertion order.
-
-    ``expected`` is one list of calls per clone. A call is ``None`` or an array.
+    ``actual`` is ``records[method]``, mapping each clone id to the forwarded
+    ``sample_weight`` values in call order. ``expected`` is those lists in
+    clone insertion order. A value is ``None`` or an array.
     """
-    by_clone = records[method]
-    assert len(by_clone) == len(expected)
-    for calls, targets in zip(by_clone.values(), expected):
+    assert len(actual) == len(expected)
+    for calls, targets in zip(actual.values(), expected):
         assert len(calls) == len(targets)
         for recorded, target in zip(calls, targets):
             if target is None:
@@ -145,17 +136,18 @@ def _assert_calls(records, method, expected):
                 assert_allclose(recorded, target)
 
 
-def _assert_unweighted_calls(records, method, clone_ids):
-    """``method`` ran on these fitted clones and got no ``sample_weight``."""
-    by_clone = records[method]
-    assert list(by_clone) == list(clone_ids)
-    for clone_id, calls in by_clone.items():
-        # check ``method`` ran on a clone that was also fitted.
-        assert clone_id in records["fit"]
-        # check ``method`` ran at least one call
-        assert calls
-        # check every call was forwarded with no sample_weight
-        assert all(call is None for call in calls)
+def _assert_equal_clone_ids(actual, expected):
+    """Clone ids match, in insertion order.
+
+    ``actual`` is a ``records[method]`` mapping. ``expected`` is another such
+    mapping, or a sequence of clone ids.
+    """
+    assert list(actual) == list(expected)
+
+
+def _assert_called_methods(records, expected):
+    """These methods were recorded, and no others."""
+    assert set(records) == set(expected)
 
 
 @config_context(enable_metadata_routing=True, enable_metadata_auto_requests=True)
@@ -186,38 +178,36 @@ def test_pipeline_gridsearch_passes_split_sample_weight():
         param_grid={"model__estimator__alpha": [1.0]},
         scoring="neg_mean_squared_error",
         cv=cv,
+        # ``n_jobs=1`` keeps the shared record dict in this process, in split
+        # order. A loky worker would not share it, and threading would reorder it.
         n_jobs=1,
     )
-
-    # Threading keeps the shared record dict in this process. The loky
-    # backend would record inside a worker and the test would not see it.
-    with parallel_config(backend="threading", n_jobs=1):
-        search.fit(X, y, sample_weight=sample_weight)
+    search.fit(X, y, sample_weight=sample_weight)
 
     # One candidate, so each split is fitted once. Both steps receive that
     # split's train weights, in split order, and ``refit`` then fits them on
     # the full ``sample_weight``.
-    fit_weights = [sample_weight[train] for train, _ in splits]
-    fit_weights.append(sample_weight)
-    _assert_fit_weights(scaler_records, fit_weights)
-    _assert_fit_weights(model_records, fit_weights)
+    fit_weights = [[sample_weight[train]] for train, _ in splits]
+    fit_weights.append([sample_weight])
+    _assert_equal_calls(scaler_records["fit"], fit_weights)
+    _assert_equal_calls(model_records["fit"], fit_weights)
 
-    # ``Pipeline.fit`` does call ``transform`` on each fitted scaler, and
-    # scoring calls it again, but ``StandardScaler.transform`` does not request
-    # ``sample_weight``, so the recorded value is ``None``. The clone id still
-    # matches that scaler's ``fit`` entry. Scoring calls ``predict`` on the
-    # cross-validation ridge clones only; the refit clone is not scored, and
-    # ``predict`` does not receive ``sample_weight`` either.
-    assert set(scaler_records) == {"fit", "transform"}
-    assert set(model_records) == {"fit", "predict"}
-    _assert_unweighted_calls(
-        scaler_records, "transform", clone_ids=scaler_records["fit"]
+    # ``Pipeline.fit`` transforms every fitted scaler. Cross-validation scoring
+    # then calls ``predict``, which transforms the two cross-validation scalers
+    # again. The refit scaler is not scored, so it is transformed only once.
+    # ``transform`` does not request ``sample_weight``.
+    _assert_called_methods(scaler_records, {"fit", "transform"})
+    _assert_equal_calls(
+        scaler_records["transform"],
+        [[None, None], [None, None], [None]],
     )
-    _assert_unweighted_calls(
-        model_records,
-        "predict",
-        clone_ids=list(model_records["fit"])[:-1],
-    )
+    _assert_equal_clone_ids(scaler_records["transform"], scaler_records["fit"])
+
+    # That same ``predict`` runs on the cross-validation ridge clones only.
+    # ``predict`` does not request ``sample_weight``.
+    _assert_called_methods(model_records, {"fit", "predict"})
+    _assert_equal_calls(model_records["predict"], [[None], [None]])
+    _assert_equal_clone_ids(model_records["predict"], list(model_records["fit"])[:-1])
 
 
 @config_context(enable_metadata_routing=True, enable_metadata_auto_requests=True)
@@ -241,22 +231,23 @@ def test_calibrated_classifier_passes_train_sample_weight():
         method="sigmoid",
         cv=cv,
         ensemble=True,
+        # ``n_jobs=1`` keeps the shared record dict in this process, in split
+        # order. A loky worker would not share it, and threading would reorder it.
         n_jobs=1,
     )
-
-    with parallel_config(backend="threading", n_jobs=1):
-        calibrated.fit(X, y, sample_weight=sample_weight)
+    calibrated.fit(X, y, sample_weight=sample_weight)
 
     # ``ensemble=True`` fits the base estimator once per split, on that split's
     # train weights, and does not refit it on the full sample.
-    fit_weights = [sample_weight[train] for train, _ in splits]
-    _assert_fit_weights(records, fit_weights)
+    fit_weights = [[sample_weight[train]] for train, _ in splits]
+    _assert_equal_calls(records["fit"], fit_weights)
 
-    # Calibration reads ``predict_proba`` on each fitted clone. That method
+    # Calibration reads ``predict_proba`` once on each fitted clone. That method
     # does not request ``sample_weight``; the test-fold weights stay on the
-    # calibrator. ``decision_function`` is not called.
-    assert set(records) == {"fit", "predict_proba"}
-    _assert_unweighted_calls(records, "predict_proba", clone_ids=records["fit"])
+    # calibrator.
+    _assert_called_methods(records, {"fit", "predict_proba"})
+    _assert_equal_calls(records["predict_proba"], [[None], [None]])
+    _assert_equal_clone_ids(records["predict_proba"], records["fit"])
 
 
 @config_context(enable_metadata_routing=True, enable_metadata_auto_requests=True)
@@ -289,44 +280,43 @@ def test_gridsearch_predict_and_score_sample_weight():
         param_grid={"model__estimator__alpha": [1.0]},
         scoring=None,
         cv=cv,
+        # ``n_jobs=1`` keeps the shared record dict in this process, in split
+        # order. A loky worker would not share it, and threading would reorder it.
         n_jobs=1,
     )
-
-    with parallel_config(backend="threading", n_jobs=1):
-        search.fit(X, y, sample_weight=sample_weight)
+    search.fit(X, y, sample_weight=sample_weight)
     search.predict(X)
     search.score(X, y, sample_weight=score_weight)
 
-    fit_weights = [sample_weight[train] for train, _ in splits]
-    fit_weights.append(sample_weight)
-    _assert_fit_weights(scaler_records, fit_weights)
-    _assert_fit_weights(model_records, fit_weights)
+    fit_weights = [[sample_weight[train]] for train, _ in splits]
+    fit_weights.append([sample_weight])
+    _assert_equal_calls(scaler_records["fit"], fit_weights)
+    _assert_equal_calls(model_records["fit"], fit_weights)
 
     # Each CV scaler is transformed while fitting and again while that split is
     # scored. The refit scaler is transformed while fitting, then by ``predict``,
     # then by ``score``.
-    _assert_calls(
-        scaler_records,
-        "transform",
+    _assert_called_methods(scaler_records, {"fit", "transform"})
+    _assert_equal_calls(
+        scaler_records["transform"],
         [[None, None], [None, None], [None, None, None]],
     )
-    assert list(scaler_records["transform"]) == list(scaler_records["fit"])
+    _assert_equal_clone_ids(scaler_records["transform"], scaler_records["fit"])
 
-    # CV ``score`` sees each split's test weights. The top-level ``score`` then
-    # calls the refit ridge with ``score_weight``.
+    # Cross-validation calls ``score`` with each split's test weights. The
+    # top-level ``score`` then calls the refit ridge with ``score_weight``.
+    _assert_called_methods(model_records, {"fit", "score", "predict"})
     cv_score_weights = [sample_weight[test] for _, test in splits]
-    _assert_calls(
-        model_records,
-        "score",
+    _assert_equal_calls(
+        model_records["score"],
         [[weights] for weights in cv_score_weights] + [[score_weight]],
     )
-    assert list(model_records["score"]) == list(model_records["fit"])
+    _assert_equal_clone_ids(model_records["score"], model_records["fit"])
 
-    # ``predict`` runs only on the refit ridge and records no ``sample_weight``.
-    refit_id = list(model_records["fit"])[-1]
-    _assert_unweighted_calls(model_records, "predict", clone_ids=[refit_id])
-    assert set(scaler_records) == {"fit", "transform"}
-    assert set(model_records) == {"fit", "score", "predict"}
+    # ``predict`` runs only on the refit ridge and does not request
+    # ``sample_weight``.
+    _assert_equal_calls(model_records["predict"], [[None]])
+    _assert_equal_clone_ids(model_records["predict"], list(model_records["fit"])[-1:])
 
 
 @config_context(enable_metadata_routing=True, enable_metadata_auto_requests=True)
@@ -352,19 +342,22 @@ def test_calibrated_classifier_predict_and_score_sample_weight():
         method="sigmoid",
         cv=cv,
         ensemble=True,
+        # ``n_jobs=1`` keeps the shared record dict in this process, in split
+        # order. A loky worker would not share it, and threading would reorder it.
         n_jobs=1,
     )
-
-    with parallel_config(backend="threading", n_jobs=1):
-        calibrated.fit(X, y, sample_weight=sample_weight)
+    calibrated.fit(X, y, sample_weight=sample_weight)
     calibrated.predict(X)
     calibrated.score(X, y, sample_weight=score_weight)
 
-    fit_weights = [sample_weight[train] for train, _ in splits]
-    _assert_fit_weights(records, fit_weights)
+    fit_weights = [[sample_weight[train]] for train, _ in splits]
+    _assert_equal_calls(records["fit"], fit_weights)
 
-    # One ``predict_proba`` from calibration, one from ``predict``, and one from
-    # ``score``. ``score_weight`` is not among them.
-    _assert_calls(records, "predict_proba", [[None, None, None], [None, None, None]])
-    assert list(records["predict_proba"]) == list(records["fit"])
-    assert set(records) == {"fit", "predict_proba"}
+    # ``predict_proba`` is called three times on each fitted clone: once while
+    # calibrating, once from ``predict``, and once from ``score``. It does not
+    # request ``sample_weight``.
+    _assert_called_methods(records, {"fit", "predict_proba"})
+    _assert_equal_calls(
+        records["predict_proba"], [[None, None, None], [None, None, None]]
+    )
+    _assert_equal_clone_ids(records["predict_proba"], records["fit"])
