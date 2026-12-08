@@ -27,6 +27,7 @@ from sklearn.linear_model._ridge import _SingularMatrixError, _solve_spd
 from sklearn.utils._array_api import (
     _is_numpy_namespace,
     _ravel,
+    array_device,
     get_namespace_and_device,
     move_to,
 )
@@ -862,32 +863,32 @@ class NewtonCholeskySolver(NewtonSolver):
                         hessian, -gradient, check_finite=False, assume_a="sym"
                     )
                 else:
-                    self.coef_newton = _solve_spd(hessian, -gradient, xp)
-                    # Check the computed linear system, not the accuracy of forming
-                    # the Hessian or convergence of the eventual fitted model.
-                    # A small residual alone does not bound the step error
-                    # when the Hessian is ill-conditioned.
-                    eps = xp.finfo(gradient.dtype).eps
-                    tolerance = eps**0.5 * xp.max(xp.abs(gradient))
-                    residual = hessian @ self.coef_newton + gradient
-                    if not xp.all(xp.isfinite(residual)):
-                        raise _SingularMatrixError("Non-finite Newton-step residual.")
-
-                    residual_error = xp.max(xp.abs(residual))
-                    if residual_error > tolerance:
-                        raise _SingularMatrixError(
-                            "Newton step does not solve the system accurately."
-                        )
-
-                    # Cancellation can make the residual look small. Include
-                    # a heuristic estimate of floating-point roundoff.
-                    roundoff_estimate = eps * (
-                        xp.abs(hessian) @ xp.abs(self.coef_newton)
+                    # Solve for the Newton step and the inverse of the Hessian in a
+                    # single factorization. The reciprocal condition number
+                    # 1 / (||H||_1 ||H^-1||_1) depends only on the Hessian, not on
+                    # the gradient, mirroring the check done by SciPy's LAPACK-based
+                    # solver on NumPy inputs.
+                    n_params = hessian.shape[0]
+                    identity = xp.eye(
+                        n_params, dtype=hessian.dtype, device=array_device(hessian)
                     )
-                    estimated_error = xp.max(xp.abs(residual) + roundoff_estimate)
-                    if estimated_error > tolerance:
+                    solution = _solve_spd(
+                        hessian,
+                        xp.concat((-gradient[:, None], identity), axis=1),
+                        xp,
+                    )
+                    self.coef_newton = solution[:, 0]
+                    hessian_inverse = solution[:, 1:]
+                    norm_hessian = xp.max(xp.sum(xp.abs(hessian), axis=0))
+                    norm_inverse = xp.max(xp.sum(xp.abs(hessian_inverse), axis=0))
+                    rcond = 1 / (norm_hessian * norm_inverse)
+                    eps = xp.finfo(hessian.dtype).eps
+                    # `rcond` is NaN or 0 when the inverse overflowed; the negated
+                    # comparison also rejects NaN.
+                    if not bool(rcond >= eps):
                         raise _SingularMatrixError(
-                            "Newton step is sensitive to floating-point roundoff."
+                            "Hessian has a reciprocal condition number below machine "
+                            "precision."
                         )
                 if self.is_multinomial_no_penalty:
                     n_classes = self.linear_loss.base_loss.n_classes
