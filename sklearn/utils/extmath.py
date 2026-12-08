@@ -970,6 +970,8 @@ def svd_flip(u, v, u_based_decision=True):
     return u, v
 
 
+# TODO(scipy 2.0): Remove when scipy 2.0 is the minimal version.
+# https://github.com/scipy/scipy/pull/26528
 def _null_space(
     A, rcond=None, *, overwrite_a=False, check_finite=True, lapack_driver="gesdd"
 ):
