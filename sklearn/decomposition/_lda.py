@@ -45,7 +45,7 @@ def _update_doc_distribution(
     max_doc_update_iter,
     mean_change_tol,
     cal_sstats,
-    random_seed,
+    random_state,
 ):
     """E-step: update document-topic distribution.
 
@@ -72,9 +72,9 @@ def _update_doc_distribution(
         Parameter that indicate to calculate sufficient statistics or not.
         Set `cal_sstats` to `True` when we need to run M-step.
 
-    random_seed : int or None
+    random_state : int or RandomState or None
         Parameter that indicate how to initialize document topic distribution.
-        Setting `random_seed` to None will initialize document topic
+        Setting `random_state` to None will initialize document topic
         distribution to a constant number.
 
     Returns
@@ -91,8 +91,8 @@ def _update_doc_distribution(
     n_samples, n_features = X.shape
     n_topics = exp_topic_word_distr.shape[0]
 
-    if random_seed is not None:
-        random_state = check_random_state(random_seed)
+    if random_state is not None:
+        random_state = check_random_state(random_state)
         doc_topic_distr = random_state.gamma(100.0, 0.01, (n_samples, n_topics)).astype(
             X.dtype, copy=False
         )
@@ -444,19 +444,27 @@ class LatentDirichletAllocation(
             When `cal_sstats == False`, it will be None.
 
         """
+        # TODO: make Parallel._effective_n_jobs public instead?
+        n_jobs = effective_n_jobs(self.n_jobs)
 
         # The expected randomness for each step is that if work is split up
         # across multiple workers, they all should have the same random state.
         # Each step should additionally mutate the random state so later steps
         # get a different subset of data.
-        #
-        # For threads we want a different instance per thread, in order to get
-        # consistent results. For processes serializing a RandomState is
-        # expensive. So in both cases it's better to pass the same seed.
-        random_seed = self.random_state_.randint(MAX_INT) if random_init else None
+        match (n_jobs, random_init):
+            case (_, False):
+                random_state = None
+            case (1, True):
+                # For sequential usage, we can just mutate the one RandomState
+                # we have.
+                random_state = self.random_state_
+            case _:
+                # For threads we want an equal but different instance per
+                # thread, in order to get consistent results. For processes
+                # serializing a RandomState is expensive. So in both cases it's
+                # better to pass the same seed.
+                random_state = self.random_state_.randint(MAX_INT)
 
-        # TODO: make Parallel._effective_n_jobs public instead?
-        n_jobs = effective_n_jobs(self.n_jobs)
         if parallel is None:
             parallel = Parallel(n_jobs=n_jobs, verbose=max(0, self.verbose - 1))
         results = parallel(
@@ -467,7 +475,7 @@ class LatentDirichletAllocation(
                 self.max_doc_update_iter,
                 self.mean_change_tol,
                 cal_sstats,
-                random_seed,
+                random_state,
             )
             for idx_slice in gen_even_slices(X.shape[0], n_jobs)
         )
