@@ -1,0 +1,9 @@
+- :class:`~preprocessing.StandardScaler`, :class:`~linear_model.LogisticRegression`,
+  :class:`~linear_model.LogisticRegressionCV`, :class:`~linear_model.LassoCV`,
+  :class:`~linear_model.ElasticNetCV` and :class:`~calibration.CalibratedClassifierCV`
+  no longer raise a `TypeError` when `sample_weight` is requested as `False`, for
+  example with `set_fit_request(sample_weight=False)`, and no sample weights are
+  passed. Third-party estimators that call
+  :func:`~utils.metadata_routing.process_routing` with `sample_weight=None` are fixed
+  as well.
+  By :user:`François Paugam <FrancoisPgm>`.

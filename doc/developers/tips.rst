@@ -413,6 +413,6 @@ other packages that have written good guides about what it is and how it works.
 - `pandas setup doc
   <https://pandas.pydata.org/docs/development/contributing_environment.html#step-3-build-and-install-pandas>`_:
   pandas has a similar setup as ours (no spin or dev.py)
-- `scipy Meson doc
-  <https://scipy.github.io/devdocs/building/understanding_meson.html>`_ gives
-  more background about how Meson works behind the scenes
+- `SciPy Meson doc
+  <https://docs.scipy.org/doc/scipy/building/understanding_meson.html>`_:
+  gives more background about how Meson works behind the scenes

@@ -23,7 +23,7 @@ workflows:
         - 'actions/setup-python@v7.1.0'
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v7.0.1'
-        - 'github/codeql-action@v4.39.3'
+        - 'github/codeql-action@v4.39.5'
     '.github/workflows/contributor-type-labeler.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-python@v7.1.0'
@@ -151,9 +151,9 @@ dependencies:
         commit: 'sha1-be893c923ea9cf1cf7cd510fbdde27c7e18cbdcb'
         owner_id: 68608217
         repo_id: 228279841
-    'github/codeql-action@v4.39.3':
-        ref: 'v4.39.3'
-        commit: 'sha1-33d7b85da1a04171e211befe2c739303b9a4c066'
+    'github/codeql-action@v4.39.5':
+        ref: 'v4.39.5'
+        commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
         owner_id: 9919
         repo_id: 259445878
     'matteogabriele/agentscan-action@v2.8.0':
