@@ -86,9 +86,7 @@ from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import RidgeCV
 from sklearn.metrics import PredictionErrorDisplay
 
-# This example focuses on the target transformation, not on tuning `alpha`: we
-# keep the default `alphas` of `RidgeCV` and silence the warning raised when the
-# selected `alpha` lies at a boundary of this grid.
+# alpha is not tuned in this example, ignore the boundary warning
 warnings.filterwarnings(
     "ignore",
     message="The optimal value for the regularization",

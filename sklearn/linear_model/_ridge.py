@@ -2399,7 +2399,7 @@ def _negligible_alpha_threshold(X, sample_weight, fit_intercept):
     )
     sample_weight = _check_sample_weight(sample_weight, X, dtype=X.dtype)
     if sparse.issparse(X):
-        # Centering would densify X: use ||X - m||^2 = ||X||^2 - sum(sw) ||m||^2.
+        # centered norm without densifying X
         squared_norm = sample_weight @ row_norms(X, squared=True)
         if fit_intercept:
             X_mean = (X.T @ sample_weight) / xp.sum(sample_weight)
@@ -2580,21 +2580,17 @@ class _BaseRidgeCV(LinearModel):
 
         min_alpha = np.min(alphas)
         max_alpha = np.max(alphas)
-        # `alpha_` is an array (possibly from a non-NumPy namespace) when
-        # `alpha_per_target=True` with several targets, and a float otherwise.
+        # alpha_ is an array when alpha_per_target=True
         if isinstance(self.alpha_, numbers.Real):
             best_alphas = np.asarray([self.alpha_])
         else:
             best_alphas = move_to(self.alpha_, xp=np, device="cpu")
-        # `alpha_` is always one of the values of `alphas`: no absolute tolerance,
-        # which would make all values below 1e-8 "close" to each other.
+        # atol=0, otherwise all alphas below 1e-8 are "close" to each other
         at_upper = np.isclose(best_alphas, max_alpha, atol=0)
         at_lower = np.isclose(best_alphas, min_alpha, atol=0)
-        # With a single value in `alphas`, there is no search hence no boundary.
         searched = min_alpha < max_alpha
         if searched and np.any(at_lower):
-            # A negligible `alpha` (or `alpha=0` when `cv` is not None) gives the
-            # unpenalized model: exploring smaller values would not change it.
+            # no warning if alpha_ is negligible (same model as alpha=0)
             threshold = _negligible_alpha_threshold(
                 X, sample_weight, self.fit_intercept
             )

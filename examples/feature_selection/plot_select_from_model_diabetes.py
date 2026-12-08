@@ -98,10 +98,7 @@ import warnings
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.feature_selection import SequentialFeatureSelector
 
-# SFS also fits the ridge on single features. For a feature almost unrelated to
-# the target (such as `sex`), the best model is the constant one (infinite
-# `alpha`): `RidgeCV` then warns that the optimal `alpha` is at the boundary of
-# the grid. This is expected here, so we silence this warning.
+# with only one uninformative feature (e.g. sex), the best alpha is infinite
 with warnings.catch_warnings():
     warnings.filterwarnings(
         "ignore",
