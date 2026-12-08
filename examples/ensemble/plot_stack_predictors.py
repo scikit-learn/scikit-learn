@@ -72,10 +72,22 @@ _ = df.plot.scatter(x="X", y="y")
 #    `passthrough=True`, `final_estimator` should be a pipeline with proper
 #    preprocessing.
 
+import warnings
+
 from sklearn.ensemble import HistGradientBoostingRegressor, StackingRegressor
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import RidgeCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import PolynomialFeatures, SplineTransformer, StandardScaler
+
+# This example focuses on stacking, not on tuning `alpha`: we keep the default
+# `alphas` of `RidgeCV` and silence the warning raised when the selected `alpha`
+# lies at a boundary of this grid.
+warnings.filterwarnings(
+    "ignore",
+    message="The optimal value for the regularization",
+    category=ConvergenceWarning,
+)
 
 linear_ridge = make_pipeline(StandardScaler(), RidgeCV())
 

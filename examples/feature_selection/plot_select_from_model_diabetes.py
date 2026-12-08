@@ -93,19 +93,32 @@ print(f"Done in {toc - tic:.3f}s")
 # the features and greedily choose features to remove one by one. We illustrate
 # both approaches here.
 
+import warnings
+
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.feature_selection import SequentialFeatureSelector
 
-tic_fwd = time()
-sfs_forward = SequentialFeatureSelector(
-    ridge, n_features_to_select=2, direction="forward"
-).fit(X, y)
-toc_fwd = time()
+# SFS also fits the ridge on single features. For a feature almost unrelated to
+# the target (such as `sex`), the best model is the constant one (infinite
+# `alpha`): `RidgeCV` then warns that the optimal `alpha` is at the boundary of
+# the grid. This is expected here, so we silence this warning.
+with warnings.catch_warnings():
+    warnings.filterwarnings(
+        "ignore",
+        message="The optimal value for the regularization",
+        category=ConvergenceWarning,
+    )
+    tic_fwd = time()
+    sfs_forward = SequentialFeatureSelector(
+        ridge, n_features_to_select=2, direction="forward"
+    ).fit(X, y)
+    toc_fwd = time()
 
-tic_bwd = time()
-sfs_backward = SequentialFeatureSelector(
-    ridge, n_features_to_select=2, direction="backward"
-).fit(X, y)
-toc_bwd = time()
+    tic_bwd = time()
+    sfs_backward = SequentialFeatureSelector(
+        ridge, n_features_to_select=2, direction="backward"
+    ).fit(X, y)
+    toc_bwd = time()
 
 print(
     "Features selected by forward sequential selection: "

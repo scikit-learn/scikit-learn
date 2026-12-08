@@ -1544,9 +1544,10 @@ The `estimators` parameter corresponds to the list of the estimators which
 are stacked together in parallel on the input data. It should be given as a
 list of names and estimators::
 
+  >>> import numpy as np
   >>> from sklearn.linear_model import RidgeCV, LassoCV
   >>> from sklearn.neighbors import KNeighborsRegressor
-  >>> estimators = [('ridge', RidgeCV()),
+  >>> estimators = [('ridge', RidgeCV(alphas=np.logspace(-6, 6, 13))),
   ...               ('lasso', LassoCV(random_state=42)),
   ...               ('knr', KNeighborsRegressor(n_neighbors=20,
   ...                                           metric='euclidean'))]
@@ -1600,11 +1601,11 @@ Note that it is also possible to get the output of the stacked
 `estimators` using the `transform` method::
 
   >>> reg.transform(X_test[:5])
-  array([[142, 138, 146],
-         [179, 182, 151],
-         [139, 132, 158],
-         [286, 292, 225],
-         [126, 124, 164]])
+  array([[138, 138, 146],
+         [182, 182, 151],
+         [130, 132, 158],
+         [292, 292, 225],
+         [124, 124, 164]])
 
 In practice, a stacking predictor predicts as good as the best predictor of the
 base layer and even sometimes outperforms it by combining the different
@@ -1628,10 +1629,10 @@ computationally expensive.
     >>> final_layer = StackingRegressor(
     ...     estimators=[('rf', final_layer_rfr),
     ...                 ('gbrt', final_layer_gbr)],
-    ...     final_estimator=RidgeCV()
+    ...     final_estimator=RidgeCV(alphas=np.logspace(-6, 6, 13))
     ...     )
     >>> multi_layer_regressor = StackingRegressor(
-    ...     estimators=[('ridge', RidgeCV()),
+    ...     estimators=[('ridge', RidgeCV(alphas=np.logspace(-6, 6, 13))),
     ...                 ('lasso', LassoCV(random_state=42)),
     ...                 ('knr', KNeighborsRegressor(n_neighbors=20,
     ...                                             metric='euclidean'))],
@@ -1641,7 +1642,7 @@ computationally expensive.
     StackingRegressor(...)
     >>> print('R2 score: {:.2f}'
     ...       .format(multi_layer_regressor.score(X_test, y_test)))
-    R2 score: 0.53
+    R2 score: 0.49
 
 .. rubric:: Examples
 

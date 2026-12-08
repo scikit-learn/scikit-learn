@@ -697,9 +697,9 @@ def roc_auc_score(
     >>> roc_auc_score(y, y_score, average=None)
     array([0.828, 0.852, 0.94, 0.869, 0.95])
     >>> from sklearn.linear_model import RidgeClassifierCV
-    >>> clf = RidgeClassifierCV().fit(X, y)
+    >>> clf = RidgeClassifierCV(alphas=np.logspace(-6, 6, 13)).fit(X, y)
     >>> roc_auc_score(y, clf.decision_function(X), average=None)
-    array([0.82, 0.847, 0.93, 0.872, 0.944])
+    array([0.817, 0.844, 0.933, 0.869, 0.943])
     """
 
     y_type = type_of_target(y_true, input_name="y_true")
