@@ -22,6 +22,8 @@ from multiprocessing import AuthenticationError
 from multiprocessing.connection import Client, Listener
 from threading import Lock, Thread
 
+from sklearn.utils.fixes import _IS_WASM
+
 # Process-local registry of live listeners, keyed by address. There is one listener
 # per `Channel` (one per ScoringMonitor instance, one per ProgressBar fit). It is
 # intentionally module-level so that `is_reusable` can tell, from an unpickled copy
@@ -58,16 +60,22 @@ class Channel:
 
     def __init__(self, message_consumer):
         self._message_consumer = message_consumer
-        self._lock = Lock()
-        self._listener_address, self._authkey = open_listener(message_consumer)
-        weakref.finalize(self, close_listener, self._listener_address)
+        if not _IS_WASM:
+            self._lock = Lock()
+            self._listener_address, self._authkey = open_listener(message_consumer)
+            weakref.finalize(self, close_listener, self._listener_address)
 
     def __getstate__(self):
         # Exclude the message consumer, the connection and the lock. Without a consumer,
         # a copy takes the cross-process path of `send` instead of the in-process fast
         # path. A worker that is itself pickling this channel should not share its live
         # client, and the copy opens its own connection and lock when unpickled.
-        return {"_listener_address": self._listener_address, "_authkey": self._authkey}
+        if not _IS_WASM:
+            return {
+                "_listener_address": self._listener_address,
+                "_authkey": self._authkey,
+            }
+        return {"_message_consumer": self._message_consumer}
 
     def __setstate__(self, state):
         self.__dict__.update(state)
@@ -130,11 +138,12 @@ class Channel:
         # handler thread in the listening process stays blocked in `recv` until this end
         # closes, and this channel may stay reachable (e.g. cached by a long-lived
         # worker) well after the fit it was used for.
-        with self._lock:
-            connection = self._connection
-            self._connection = None
-            if connection is not None:
-                connection.close()
+        if not _IS_WASM:
+            with self._lock:
+                connection = self._connection
+                self._connection = None
+                if connection is not None:
+                    connection.close()
 
     def close(self):
         """Close the channel, i.e. its listener and its connection, if it has one.
@@ -165,12 +174,14 @@ class Channel:
         - The listener is no longer reachable, e.g. unpickling in a fresh interpreter,
           or on a host that cannot reach the original listener.
         """
-        if self._listener_address in _listeners:
-            return False
-        try:
-            Client(self._listener_address, authkey=self._authkey).close()
-        except OSError:
-            return False
+        if not _IS_WASM:
+            if self._listener_address in _listeners:
+                return False
+            try:
+                Client(self._listener_address, authkey=self._authkey).close()
+            except OSError:
+                return False
+            return True
         return True
 
 

@@ -9,6 +9,7 @@ from sklearn.callback._testing.callbacks import (
     SampleWeightCallback,
 )
 from sklearn.callback._testing.estimators import MaxIterEstimator, MetaEstimator
+from sklearn.utils.fixes import _IS_WASM
 
 
 @config_context(enable_metadata_routing=True)
@@ -54,6 +55,9 @@ def test_metadata_routing_callback_consumer():
 @pytest.mark.parametrize("n_jobs", [1, 2])
 def test_metadata_routing_callback_consumer_in_metaestimator(n_jobs):
     """Test a callback that requests metadata in a meta-estimator."""
+
+    if _IS_WASM and n_jobs != 1:
+        pytest.skip("WASM is monothreaded")
 
     cb = (
         RecordingCallback()

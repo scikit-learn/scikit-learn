@@ -14,6 +14,7 @@ from sklearn.callback._testing.callbacks import (
     RecordingCallback,
 )
 from sklearn.callback._testing.estimators import MaxIterEstimator
+from sklearn.utils.fixes import _IS_WASM
 from sklearn.utils.parallel import Parallel, delayed
 
 
@@ -134,6 +135,9 @@ def test_function_no_callback_support(n_jobs, prefer, Callback):
     are called once for each fit of the sub-estimator and the number of tasks is the sum
     of the number of tasks from all the sub-estimators.
     """
+
+    if _IS_WASM and n_jobs != 1:
+        pytest.skip("WASM is monothreaded")
 
     def clone_and_fit(estimator):
         clone(estimator).fit()

@@ -22,6 +22,7 @@ from sklearn.callback import ProgressBar, ScoringMonitor
 from sklearn.callback._testing.estimators import MaxIterEstimator
 from sklearn.callback._transport import Channel
 from sklearn.datasets import make_regression
+from sklearn.utils._testing import skip_callback_test_if_wasm
 
 
 def _pb():
@@ -39,6 +40,7 @@ CALLBACK_FACTORIES = [
 ]
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize("factory", CALLBACK_FACTORIES)
 def test_estimator_with_callback_pickle_roundtrip_pre_fit(factory):
     """An estimator with the callback registered but not yet fitted is picklable."""
@@ -48,6 +50,7 @@ def test_estimator_with_callback_pickle_roundtrip_pre_fit(factory):
     assert len(restored._skl_callbacks) == 1
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize("factory", CALLBACK_FACTORIES)
 def test_estimator_with_callback_pickle_roundtrip_post_fit(factory):
     """An estimator with the callback registered and fitted is picklable."""
@@ -59,6 +62,7 @@ def test_estimator_with_callback_pickle_roundtrip_post_fit(factory):
     assert len(restored._skl_callbacks) == 1
 
 
+@skip_callback_test_if_wasm
 def test_callbacks_refit_after_pickle_in_same_process(capsys):
     """An estimator with callbacks survives an in-process pickle round-trip.
 
@@ -92,6 +96,7 @@ def test_callbacks_refit_after_pickle_in_same_process(capsys):
     assert restored_logs[0].train_scores == original_logs[0].train_scores
 
 
+@skip_callback_test_if_wasm
 def test_callbacks_refit_after_load_in_fresh_process(tmp_path, capsys):
     """An estimator with callbacks survives unpickling in a fresh interpreter.
 
@@ -162,6 +167,7 @@ class _TraversalRecorder(pickle.Pickler):
         return None  # pickle `obj` as usual
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize("factory", CALLBACK_FACTORIES)
 def test_channel_state_is_not_walked_by_the_pickler(factory, monkeypatch):
     """Check that pickling a callback never traverses state its channels write to.

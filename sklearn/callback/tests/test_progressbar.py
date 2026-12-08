@@ -20,10 +20,12 @@ from sklearn.utils._optional_dependencies import check_rich_support
 from sklearn.utils._testing import (
     assert_allclose,
     assert_run_python_script_without_output,
+    skip_callback_test_if_wasm,
 )
 from sklearn.utils.parallel import Parallel, delayed
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize("n_jobs", [1, 2])
 @pytest.mark.parametrize("prefer", ["threads", "processes"])
 @pytest.mark.parametrize(
@@ -64,6 +66,7 @@ def test_progressbar(n_jobs, prefer, InnerEstimator, max_propagation_depth, caps
     assert not re.search(r"\b[0-9]{1,2}%", captured.out)
 
 
+@skip_callback_test_if_wasm
 def test_progressbar_requires_rich_error():
     """Check that we raise an informative error when rich is not installed."""
     try:
@@ -75,6 +78,7 @@ def test_progressbar_requires_rich_error():
             ProgressBar()
 
 
+@skip_callback_test_if_wasm
 def test_clone_after_fit():
     """Cloning an estimator with a ProgressBar preserves the callback reference.
 
@@ -88,6 +92,7 @@ def test_clone_after_fit():
     assert cloned._skl_callbacks[0] is pb
 
 
+@skip_callback_test_if_wasm
 # This test inspects the global _run_queues/monitors registries which is not thread-safe
 @pytest.mark.thread_unsafe
 @pytest.mark.parametrize("backend", ["threading", "loky"])
@@ -120,6 +125,7 @@ def test_progressbar_no_callback_support(backend):
     assert _run_monitors == {}
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize("prefer", ["threads", "processes"])
 def test_progressbar_outside_main_module(prefer):
     """Check that ProgressBar does not trigger spawn errors outside `__main__`."""
@@ -145,6 +151,7 @@ def test_progressbar_outside_main_module(prefer):
     )
 
 
+@skip_callback_test_if_wasm
 def test_progress_during_fit():
     """Check that the completion of a bottom-level progressbar increments linearly."""
     pytest.importorskip("rich")
@@ -166,6 +173,7 @@ def test_progress_during_fit():
     assert_allclose(records, expected)
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize(
     "meta_estimator",
     [
@@ -211,6 +219,7 @@ def test_progress_during_fit_composition(meta_estimator):
     assert_allclose(end_of_outer_subtasks, expected_progress)
 
 
+@skip_callback_test_if_wasm
 def test_estimator_without_subtasks(capsys):
     """Check that a progress bar is displayed for an estimator without subtasks."""
     pytest.importorskip("rich")
@@ -221,6 +230,7 @@ def test_estimator_without_subtasks(capsys):
     assert re.search(r"100%", captured.out)
 
 
+@skip_callback_test_if_wasm
 def test_two_progressbars(capsys):
     """Test attaching two progress bars to the same estimator.
 
