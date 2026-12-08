@@ -1029,8 +1029,8 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
                     )
                 continue
 
-            # scipy's BSpline evaluates contiguous float64 arrays. Working on a
-            # contiguous copy of the column is also faster for the masks below.
+            # BSpline needs a contiguous float64 array: this is a view when X is
+            # F-ordered float64, a copy of one column otherwise.
             x = np.ascontiguousarray(X[:, feature_idx], dtype=np.float64)
             xmin, xmax = spl.t[degree], spl.t[-degree - 1]
             if self.extrapolation == "error" and np.any((x < xmin) | (x > xmax)):
