@@ -279,7 +279,7 @@ Other packages useful for data analysis and machine learning.
 - `PyMC <https://www.pymc.io/>`_ Bayesian statistical models and
   fitting algorithms.
 
-- `Seaborn <https://stanford.edu/~mwaskom/software/seaborn/>`_ A visualization library based on
+- `Seaborn <https://seaborn.pydata.org/>`_ A visualization library based on
   matplotlib. It provides a high-level interface for drawing attractive statistical graphics.
 
 - `scikit-survival <https://scikit-survival.readthedocs.io/>`_ A library implementing

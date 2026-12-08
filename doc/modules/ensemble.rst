@@ -936,7 +936,7 @@ based on permutation of the features.
    Computational Statistics & Data Analysis, 38, 367-378.
 
 .. [R2007] G. Ridgeway (2006). `Generalized Boosted Models: A guide to the gbm
-   package <https://cran.r-project.org/web/packages/gbm/vignettes/gbm.pdf>`_
+   package <https://cran.r-project.org/web/packages/gbm/vignettes/gbm.html>`_
 
 .. _forest:
 
@@ -1481,7 +1481,7 @@ Optionally, weights can be provided for the individual classifiers::
     ...     voting='soft'
     ... )
 
-    >>> params = {'lr__C': [1.0, 100.0], 'rf__n_estimators': [20, 200]}
+    >>> params = {'lr__alpha': [1.0, 1e-2], 'rf__n_estimators': [20, 200]}
 
     >>> grid = GridSearchCV(estimator=eclf, param_grid=params, cv=5)
     >>> grid = grid.fit(iris.data, iris.target)

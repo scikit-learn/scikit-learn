@@ -32,7 +32,7 @@ from sklearn.isotonic import IsotonicRegression
 from sklearn.model_selection import LeaveOneOut, check_cv, cross_val_predict
 from sklearn.preprocessing import LabelEncoder, label_binarize
 from sklearn.svm import LinearSVC
-from sklearn.utils import _safe_indexing, column_or_1d, get_tags, indexable
+from sklearn.utils import column_or_1d, get_tags, indexable, safe_indexing
 from sklearn.utils._array_api import (
     _is_numpy_namespace,
     get_namespace,
@@ -48,7 +48,7 @@ from sklearn.utils._param_validation import (
 )
 from sklearn.utils._plotting import (
     _BinaryClassifierCurveDisplayMixin,
-    _validate_style_kwargs,
+    _deprecate_estimator_name,
 )
 from sklearn.utils._response import _get_response_values, _process_predict_proba
 from sklearn.utils.extmath import softmax
@@ -480,10 +480,10 @@ class CalibratedClassifierCV(ClassifierMixin, MetaEstimatorMixin, BaseEstimator)
         # Set `classes_` using all `y`
         label_encoder_ = LabelEncoder().fit(y)
         self.classes_ = label_encoder_.classes_
-        if self.method == "temperature" and isinstance(y[0], str):
-            # for temperature scaling if `y` contains strings then encode it
-            # right here to avoid fitting LabelEncoder again within the
-            # `_fit_calibrator` function.
+        if self.method == "temperature":
+            # Temperature scaling needs `y` encoded as 0, ..., n_classes - 1,
+            # whether the labels are strings or not. Encode it right here to avoid
+            # fitting LabelEncoder again within the `_fit_calibrator` function.
             y = label_encoder_.transform(y=y)
 
         if _routing_enabled():
@@ -639,10 +639,15 @@ class CalibratedClassifierCV(ClassifierMixin, MetaEstimatorMixin, BaseEstimator)
         check_is_fitted(self)
         # Compute the arithmetic mean of the predictions of the calibrated
         # classifiers
-        xp, _, device = get_namespace_and_device(X)
-        mean_proba = xp.zeros((_num_samples(X), self.classes_.shape[0]), device=device)
+        xp, _ = get_namespace(X)
+        mean_proba = None
         for calibrated_classifier in self.calibrated_classifiers_:
             proba = calibrated_classifier.predict_proba(X)
+            if mean_proba is None:
+                # Follow the dtype of the calibrated probabilities rather than
+                # the default floating point dtype of `xp`, which is float32
+                # for PyTorch.
+                mean_proba = xp.zeros_like(proba)
             mean_proba += proba
 
         mean_proba /= len(self.calibrated_classifiers_)
@@ -765,8 +770,8 @@ def _fit_classifier_calibrator_pair(
     calibrated_classifier : _CalibratedClassifier instance
     """
     fit_params_train = _check_method_params(X, params=fit_params, indices=train)
-    X_train, y_train = _safe_indexing(X, train), _safe_indexing(y, train)
-    X_test, y_test = _safe_indexing(X, test), _safe_indexing(y, test)
+    X_train, y_train = safe_indexing(X, train), safe_indexing(y, train)
+    X_test, y_test = safe_indexing(X, test), safe_indexing(y, test)
 
     estimator.fit(X_train, y_train, **fit_params_train)
 
@@ -780,7 +785,7 @@ def _fit_classifier_calibrator_pair(
         # Check that the sample_weight dtype is consistent with the predictions
         # to avoid unintentional upcasts.
         sample_weight = _check_sample_weight(sample_weight, X, dtype=predictions.dtype)
-        sw_test = _safe_indexing(sample_weight, test)
+        sw_test = safe_indexing(sample_weight, test)
     else:
         sw_test = None
     calibrated_classifier = _fit_calibrator(
@@ -1307,6 +1312,7 @@ class _TemperatureScaling(RegressorMixin, BaseEstimator):
 
 
 # TODO(1.12): change default n_bins to 'cube_root', see PR #34326.
+# TODO(1.12): change default strategy to 'quantile', see PR #33908.
 @validate_params(
     {
         "y_true": ["array-like"],
@@ -1317,7 +1323,10 @@ class _TemperatureScaling(RegressorMixin, BaseEstimator):
             StrOptions({"cube_root"}),
             Hidden(StrOptions({"warn"})),
         ],
-        "strategy": [StrOptions({"uniform", "quantile"})],
+        "strategy": [
+            StrOptions({"uniform", "quantile"}),
+            Hidden(StrOptions({"warn"})),
+        ],
     },
     prefer_skip_nested_validation=True,
 )
@@ -1327,7 +1336,7 @@ def calibration_curve(
     *,
     pos_label=None,
     n_bins="warn",
-    strategy="uniform",
+    strategy="warn",
 ):
     """Compute true and predicted probabilities for a calibration curve.
 
@@ -1407,7 +1416,8 @@ def calibration_curve(
     >>> from sklearn.calibration import calibration_curve
     >>> y_true = np.array([0, 0, 0, 0, 1, 1, 1, 1, 1])
     >>> y_pred = np.array([0.1, 0.2, 0.3, 0.4, 0.65, 0.7, 0.8, 0.9,  1.])
-    >>> prob_true, prob_pred = calibration_curve(y_true, y_pred, n_bins=3)
+    >>> prob_true, prob_pred = calibration_curve(
+    ...     y_true, y_pred, n_bins=3, strategy='uniform')
     >>> prob_true
     array([0. , 0.5, 1. ])
     >>> prob_pred
@@ -1438,6 +1448,15 @@ def calibration_curve(
 
     if n_bins == "cube_root":
         n_bins = ceil(len(y_true) ** (1 / 3))
+
+    # TODO(1.12): remove with change of default strategy.
+    if strategy == "warn":
+        warnings.warn(
+            "The default value of `strategy` will change "
+            "from 'uniform' to 'quantile' in 1.12",
+            FutureWarning,
+        )
+        strategy = "uniform"
 
     if strategy == "quantile":  # Determine bin edges by distribution of data
         quantiles = np.linspace(0, 1, n_bins + 1)
@@ -1491,14 +1510,24 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
     y_prob : ndarray of shape (n_samples,)
         Probability estimates for the positive class, for each sample.
 
-    estimator_name : str, default=None
-        Name of estimator. If None, the estimator name is not shown.
+    name : str, default=None
+        Name for labeling the legend entry. If `None`, no name is shown in the legend.
+
+        .. versionchanged:: 1.10
+            `estimator_name` was deprecated in favor of `name`.
 
     pos_label : int, float, bool or str, default=None
         The positive class when calibration curve computed.
         If not `None`, this value is displayed in the x- and y-axes labels.
 
         .. versionadded:: 1.1
+
+    estimator_name : str, default=None
+        Name of estimator. If None, the estimator name is not shown.
+
+        .. deprecated:: 1.10
+            `estimator_name` is deprecated and will be removed in 1.12. Use `name`
+            instead.
 
     Attributes
     ----------
@@ -1533,26 +1562,31 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
     >>> clf.fit(X_train, y_train)
     LogisticRegression()
     >>> y_prob = clf.predict_proba(X_test)[:, 1]
-    >>> prob_true, prob_pred = calibration_curve(y_test, y_prob, n_bins=10)
+    >>> prob_true, prob_pred = calibration_curve(
+    ...     y_test, y_prob, n_bins=10, strategy='uniform')
     >>> disp = CalibrationDisplay(prob_true, prob_pred, y_prob)
     >>> disp.plot()
     <...>
     """
 
     def __init__(
-        self, prob_true, prob_pred, y_prob, *, estimator_name=None, pos_label=None
+        self,
+        prob_true,
+        prob_pred,
+        y_prob,
+        *,
+        name=None,
+        pos_label=None,
+        estimator_name="deprecated",
     ):
         self.prob_true = prob_true
         self.prob_pred = prob_pred
         self.y_prob = y_prob
-        self.estimator_name = estimator_name
+        self.name = _deprecate_estimator_name(estimator_name, name, "1.10")
         self.pos_label = pos_label
 
-    def plot(self, *, ax=None, name=None, ref_line=True, **kwargs):
+    def plot(self, *, ax=None, name=None, curve_kwargs=None, ref_line=True, **kwargs):
         """Plot visualization.
-
-        Extra keyword arguments will be passed to
-        :func:`matplotlib.pyplot.plot`.
 
         Parameters
         ----------
@@ -1561,15 +1595,25 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
             created.
 
         name : str, default=None
-            Name for labeling curve. If `None`, use `estimator_name` if
-            not `None`, otherwise no labeling is shown.
+            Name for labeling curve. If `None`, use `name` provided at
+            `CalibrationDisplay` initialization if not `None`, otherwise no
+            labeling is shown.
+
+        curve_kwargs : dict, default=None
+            Keywords arguments to be passed to matplotlib's `plot` function.
+
+            .. versionadded:: 1.10
 
         ref_line : bool, default=True
             If `True`, plots a reference line representing a perfectly
             calibrated classifier.
 
         **kwargs : dict
-            Keyword arguments to be passed to :func:`matplotlib.pyplot.plot`.
+            Additional keywords arguments passed to matplotlib `plot` function.
+
+            .. deprecated:: 1.10
+                `**kwargs` is deprecated and will be removed in 1.13. Pass matplotlib
+                arguments to `curve_kwargs` as a dictionary instead.
 
         Returns
         -------
@@ -1582,16 +1626,23 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
             f"(Positive class: {self.pos_label})" if self.pos_label is not None else ""
         )
 
-        default_line_kwargs = {"marker": "s", "linestyle": "-"}
-        if name is not None:
-            default_line_kwargs["label"] = name
-        line_kwargs = _validate_style_kwargs(default_line_kwargs, kwargs)
+        _, legend_metric = self._get_legend_metric(curve_kwargs, 1, None)
+        (curve_kwargs,) = self._validate_curve_kwargs(
+            1,
+            name,
+            legend_metric,
+            "",
+            curve_kwargs=curve_kwargs,
+            default_curve_kwargs={"marker": "s", "linestyle": "-"},
+            removed_version="1.12",
+            **kwargs,
+        )
 
         ref_line_label = "Perfectly calibrated"
         existing_ref_line = ref_line_label in self.ax_.get_legend_handles_labels()[1]
         if ref_line and not existing_ref_line:
             self.ax_.plot([0, 1], [0, 1], "k:", label=ref_line_label)
-        self.line_ = self.ax_.plot(self.prob_pred, self.prob_true, **line_kwargs)[0]
+        self.line_ = self.ax_.plot(self.prob_pred, self.prob_true, **curve_kwargs)[0]
 
         # We always have to show the legend for at least the reference line
         self.ax_.legend(loc="lower right")
@@ -1603,6 +1654,7 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
         return self
 
     # TODO(1.12): change default n_bins to 'cube_root', see PR #34326.
+    # TODO(1.12): change default strategy to 'quantile', see PR #33908.
     @classmethod
     def from_estimator(
         cls,
@@ -1611,10 +1663,11 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
         y,
         *,
         n_bins="warn",
-        strategy="uniform",
+        strategy="warn",
         pos_label=None,
         name=None,
         ax=None,
+        curve_kwargs=None,
         ref_line=True,
         **kwargs,
     ):
@@ -1624,9 +1677,6 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
         from a binary classifier and plots the average predicted probability
         for each bin against the fraction of positive classes, on the
         y-axis.
-
-        Extra keyword arguments will be passed to
-        :func:`matplotlib.pyplot.plot`.
 
         Read more about calibration in the :ref:`User Guide <calibration>` and
         more about the scikit-learn visualization API in :ref:`visualizations`.
@@ -1679,12 +1729,21 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
             Axes object to plot on. If `None`, a new figure and axes is
             created.
 
+        curve_kwargs : dict, default=None
+            Keywords arguments to be passed to matplotlib's `plot` function.
+
+            .. versionadded:: 1.10
+
         ref_line : bool, default=True
             If `True`, plots a reference line representing a perfectly
             calibrated classifier.
 
         **kwargs : dict
-            Keyword arguments to be passed to :func:`matplotlib.pyplot.plot`.
+            Additional keywords arguments passed to matplotlib `plot` function.
+
+            .. deprecated:: 1.10
+                `**kwargs` is deprecated and will be removed in 1.12. Pass matplotlib
+                arguments to `curve_kwargs` as a dictionary instead.
 
         Returns
         -------
@@ -1710,7 +1769,7 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
         >>> clf.fit(X_train, y_train)
         LogisticRegression()
         >>> disp = CalibrationDisplay.from_estimator(
-        ...     clf, X_test, y_test, n_bins='cube_root')
+        ...     clf, X_test, y_test, n_bins='cube_root', strategy='quantile')
         >>> plt.show()
         """
         y_prob, pos_label, name = cls._validate_and_get_response_values(
@@ -1729,12 +1788,14 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
             strategy=strategy,
             pos_label=pos_label,
             name=name,
-            ref_line=ref_line,
             ax=ax,
+            curve_kwargs=curve_kwargs,
+            ref_line=ref_line,
             **kwargs,
         )
 
     # TODO(1.12): change default n_bins to 'cube_root', see PR #34326.
+    # TODO(1.12): change default strategy to 'quantile', see PR #33908.
     @classmethod
     def from_predictions(
         cls,
@@ -1742,10 +1803,11 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
         y_prob,
         *,
         n_bins="warn",
-        strategy="uniform",
+        strategy="warn",
         pos_label=None,
         name=None,
         ax=None,
+        curve_kwargs=None,
         ref_line=True,
         **kwargs,
     ):
@@ -1755,9 +1817,6 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
         from a binary classifier and plots the average predicted probability
         for each bin against the fraction of positive classes, on the
         y-axis.
-
-        Extra keyword arguments will be passed to
-        :func:`matplotlib.pyplot.plot`.
 
         Read more about calibration in the :ref:`User Guide <calibration>` and
         more about the scikit-learn visualization API in :ref:`visualizations`.
@@ -1790,6 +1849,9 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
             - `'quantile'`: The bins have the same number of samples and depend
               on predicted probabilities.
 
+            .. versionchanged:: 1.12
+                The default value will change from 'uniform' to 'quantile' in 1.12.
+
         pos_label : int, float, bool or str, default=None
             The positive class when computing the calibration curve.
             When `pos_label=None`, if `y_true` is in {-1, 1} or {0, 1},
@@ -1804,12 +1866,21 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
             Axes object to plot on. If `None`, a new figure and axes is
             created.
 
+        curve_kwargs : dict, default=None
+            Keywords arguments to be passed to matplotlib's `plot` function.
+
+            .. versionadded:: 1.10
+
         ref_line : bool, default=True
             If `True`, plots a reference line representing a perfectly
             calibrated classifier.
 
         **kwargs : dict
-            Keyword arguments to be passed to :func:`matplotlib.pyplot.plot`.
+            Additional keywords arguments passed to matplotlib `plot` function.
+
+            .. deprecated:: 1.10
+                `**kwargs` is deprecated and will be removed in 1.12. Pass matplotlib
+                arguments to `curve_kwargs` as a dictionary instead.
 
         Returns
         -------
@@ -1836,7 +1907,7 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
         LogisticRegression()
         >>> y_prob = clf.predict_proba(X_test)[:, 1]
         >>> disp = CalibrationDisplay.from_predictions(
-        ...     y_test, y_prob, n_bins='cube_root')
+        ...     y_test, y_prob, n_bins='cube_root', strategy='quantile')
         >>> plt.show()
         """
         pos_label_validated, name = cls._validate_from_predictions_params(
@@ -1851,7 +1922,7 @@ class CalibrationDisplay(_BinaryClassifierCurveDisplayMixin):
             prob_true=prob_true,
             prob_pred=prob_pred,
             y_prob=y_prob,
-            estimator_name=name,
+            name=name,
             pos_label=pos_label_validated,
         )
-        return disp.plot(ax=ax, ref_line=ref_line, **kwargs)
+        return disp.plot(ax=ax, curve_kwargs=curve_kwargs, ref_line=ref_line, **kwargs)

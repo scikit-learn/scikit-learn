@@ -16,11 +16,13 @@ from scipy.stats import bernoulli, expon, randint, uniform
 
 from sklearn import config_context
 from sklearn.base import BaseEstimator, ClassifierMixin, clone, is_classifier
-from sklearn.callback.tests._common.callbacks import (
+from sklearn.callback import ScoringMonitor
+from sklearn.callback._testing.callbacks import (
     RecordingAutoPropagatedCallback,
     RecordingCallback,
+    SampleWeightCallback,
 )
-from sklearn.callback.tests._common.estimators import (
+from sklearn.callback._testing.estimators import (
     MaxIterEstimator,
     NoCallbackEstimator,
 )
@@ -34,7 +36,7 @@ from sklearn.datasets import (
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import HistGradientBoostingClassifier
-from sklearn.exceptions import FitFailedWarning
+from sklearn.exceptions import FitFailedWarning, UnsetMetadataPassedError
 from sklearn.experimental import enable_halving_search_cv  # noqa: F401
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.impute import SimpleImputer
@@ -87,6 +89,8 @@ from sklearn.preprocessing import (
 from sklearn.svm import SVC, LinearSVC
 from sklearn.tests.metadata_routing_common import (
     ConsumingScorer,
+    NonConsumingClassifier,
+    WeightedMetaClassifier,
     _Registry,
     check_recorded_metadata,
 )
@@ -108,9 +112,11 @@ from sklearn.utils._testing import (
     assert_array_equal,
     set_random_state,
     skip_callback_test_if_wasm,
+    skip_if_use_threading_backend_with_high_parallelism,
 )
 from sklearn.utils.estimator_checks import _enforce_estimator_tags_y
 from sklearn.utils.fixes import CSR_CONTAINERS
+from sklearn.utils.metadata_routing import get_routing_for_object
 from sklearn.utils.validation import _num_samples
 
 
@@ -1218,7 +1224,7 @@ def test_random_search_cv_results_multimetric():
     n_splits = 3
     n_search_iter = 30
 
-    params = dict(C=np.logspace(-4, 1, 3))
+    params = dict(alpha=np.logspace(4, -1, 3))
     for refit in (True, False):
         random_searches = []
         for scoring in (("accuracy", "recall"), "accuracy", "recall"):
@@ -1341,7 +1347,9 @@ def test_unsupported_sample_weight_scorer():
 
     X, y = make_classification(n_samples=10, n_features=4, random_state=42)
     sw = np.ones_like(y)
-    search_cv = GridSearchCV(estimator=LogisticRegression(), param_grid={"C": [1, 10]})
+    search_cv = GridSearchCV(
+        estimator=LogisticRegression(), param_grid={"alpha": [1, 0.1]}
+    )
     # function
     search_cv.set_params(scoring=fake_score_func)
     with pytest.warns(UserWarning, match="does not support sample_weight"):
@@ -1364,9 +1372,11 @@ def test_unsupported_sample_weight_scorer():
 @pytest.mark.parametrize(
     "estimator",
     [
-        GridSearchCV(estimator=LogisticRegression(), param_grid={"C": [1, 10, 100]}),
+        GridSearchCV(
+            estimator=LogisticRegression(), param_grid={"alpha": [1, 0.1, 0.01]}
+        ),
         RandomizedSearchCV(
-            estimator=Ridge(), param_distributions={"alpha": [1, 0.1, 0.01]}
+            estimator=Ridge(), param_distributions={"alpha": [1, 0.1, 0.01]}, n_iter=3
         ),
     ],
 )
@@ -2697,6 +2707,7 @@ def test_search_html_repr():
 # ======================
 
 
+@skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize(
     "SearchCV, param_search",
     [
@@ -2755,6 +2766,31 @@ def test_score_rejects_params_with_no_routing_enabled(SearchCV, param_search):
 
     with pytest.raises(ValueError, match="is only supported if"):
         gs.score(X, y, metadata=1)
+
+
+@pytest.mark.parametrize(
+    "auto_request, expected",
+    [(False, None), (True, True)],
+)
+@config_context(enable_metadata_routing=True)
+def test_search_sample_weight_auto_request(auto_request, expected):
+    # Check that auto-requesting `sample_weight` works on consuming routers if passed
+    # through `GridSearchCV`.
+    X, y = make_classification(random_state=42)
+    sample_weight = np.ones(len(y))
+    meta_est = WeightedMetaClassifier(estimator=NonConsumingClassifier())
+    search = GridSearchCV(meta_est, param_grid={"estimator__alpha": [0.0]}, cv=2)
+
+    with config_context(enable_metadata_auto_requests=auto_request):
+        routing = get_routing_for_object(meta_est)
+        assert routing._self_request.fit.requests.get("sample_weight") is expected
+        assert routing._self_request.score.requests.get("sample_weight") is expected
+
+        if auto_request:
+            search.fit(X, y, sample_weight=sample_weight)
+        else:
+            with pytest.raises(UnsetMetadataPassedError, match="sample_weight"):
+                search.fit(X, y, sample_weight=sample_weight)
 
 
 # End of Metadata Routing Tests
@@ -3093,41 +3129,6 @@ def test_search_callbacks_propagation(search, refit):
         assert callback.count_hooks("teardown") == 1
 
 
-@skip_callback_test_if_wasm
-def test_search_callbacks_receive_sample_weight():
-    """Test that `sample_weight` gets passed to `callback.on_fit_task_*`.
-
-    Note this tests all *SearchCV classes that inherit from `BaseSearchCV`.
-    """
-    callback = RecordingCallback()
-    search = GridSearchCV(
-        MaxIterEstimator(), {"max_iter": [1, 2, 3]}, cv=2, scoring="accuracy"
-    ).set_callbacks(callback)
-    sample_weight = np.random.RandomState(0).randint(0, 5, size=y.shape[0])
-    search.fit(X, y, sample_weight=sample_weight)
-
-    evaluation_records = [
-        entry
-        for entry in callback.record
-        if entry["context"].task_name == "candidate-split-evaluation"
-    ]
-    assert evaluation_records
-    refit_records = [
-        entry
-        for entry in callback.record
-        if entry["context"].task_name == "refit-with-best-params"
-    ]
-    assert refit_records
-
-    for entry in evaluation_records:
-        assert "sample_weight" in entry["kwargs"]["metadata"]
-
-    for entry in refit_records:
-        assert "sample_weight" in entry["kwargs"]["metadata"]
-        passed_weights = entry["kwargs"]["metadata"]["sample_weight"]
-        assert_array_equal(passed_weights, sample_weight)
-
-
 @pytest.mark.parametrize(
     "search",
     _searchcv_callback_test_cases(MaxIterEstimator, "r2"),
@@ -3178,3 +3179,94 @@ def test_search_callbacks_with_partial_fit_failures():
     expected_n_tasks = 1 + 1 + 4  # root + search + 4 candidate-split evaluations
     assert callback.count_hooks("on_fit_task_begin") == expected_n_tasks
     assert callback.count_hooks("on_fit_task_end") == expected_n_tasks
+
+
+@skip_callback_test_if_wasm
+@config_context(enable_metadata_routing=True)
+def test_search_callback_metadata():
+    """Test the metadata routing to callbacks."""
+    cb = RecordingCallback().set_on_fit_task_begin_request(requested_arg_begin=True)
+    GridSearchCV(LogisticRegression(), {"alpha": [1, 0.1]}, cv=2).set_callbacks(cb).fit(
+        X, y, requested_arg_begin="value"
+    )
+    task_begin_metadatas = [
+        rec["kwargs"]["requested_arg_begin"]
+        for rec in cb.record
+        if rec["name"] == "on_fit_task_begin"
+        and rec["context"].task_name not in ("candidate-split-evaluation", "search")
+    ]
+    assert task_begin_metadatas
+    assert all([m == "value" for m in task_begin_metadatas])
+
+
+@skip_callback_test_if_wasm
+@config_context(enable_metadata_routing=True)
+def test_search_callbacks_and_scorer_with_metadata_routing():
+    """Check that metadata routed to callbacks and scorers don't interfere.
+
+    The goal is to verify that having different metadata routed to the gridsearch's
+    scorer and the callback's scorer does not cause any trouble.
+    """
+    score_func = lambda y_true, y_pred, req_arg: req_arg
+    callback_scorer = make_scorer(score_func=score_func).set_score_request(
+        req_arg="arg_callback"
+    )
+    search_scorer = make_scorer(score_func=score_func).set_score_request(
+        req_arg="arg_scorer"
+    )
+
+    callback = ScoringMonitor(scoring_train=callback_scorer)
+    search = GridSearchCV(
+        MaxIterEstimator().set_callbacks(callback),
+        {"max_iter": [2, 3]},
+        scoring=search_scorer,
+        cv=2,
+        refit=False,
+    ).fit(X, y, arg_callback="callback_score", arg_scorer=42)
+    train_scores = callback.get_logs().train_scores
+    assert train_scores
+    assert all([ll["score"] == "callback_score" for ll in train_scores])
+    assert search.best_score_ == 42
+
+
+@skip_callback_test_if_wasm
+def test_search_callbacks_receive_sample_weight():
+    """Test that sample_weight is forwarded to callbacks even if routing is disabled.
+
+    Note this tests all *SearchCV classes that inherit from `BaseSearchCV`.
+    """
+    callback = SampleWeightCallback()
+    search = GridSearchCV(
+        MaxIterEstimator(), {"max_iter": [1, 2, 3]}, cv=2, scoring="accuracy"
+    ).set_callbacks(callback)
+    sample_weight = np.random.RandomState(0).randint(0, 5, size=y.shape[0])
+    search.fit(X, y, sample_weight=sample_weight)
+
+    evaluation_records = [
+        entry
+        for entry in callback.record
+        if entry["context"].task_name == "candidate-split-evaluation"
+    ]
+    assert evaluation_records
+    refit_records = [
+        entry
+        for entry in callback.record
+        if entry["context"].task_name == "refit-with-best-params"
+    ]
+    assert refit_records
+
+    # In evaluation task, sample_weight must have been split
+    for entry in evaluation_records:
+        if entry["name"] == "on_fit_task_begin":
+            assert (
+                len(entry["kwargs"]["requested_arg_begin"]) == len(sample_weight) // 2
+            )
+        elif entry["name"] == "on_fit_task_end":
+            assert len(entry["kwargs"]["requested_arg_end"]) == len(sample_weight) // 2
+
+    # In refit tasks, sample_weight must be the whole array
+    for entry in refit_records:
+        if entry["name"] == "on_fit_task_begin":
+            assert_array_equal(entry["kwargs"]["requested_arg_begin"], sample_weight)
+        elif entry["name"] == "on_fit_task_end":
+            assert_array_equal(entry["kwargs"]["requested_arg_end"], sample_weight)
