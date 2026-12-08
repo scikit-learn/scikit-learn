@@ -115,12 +115,12 @@ enhance the functionality of scikit-learn's estimators.
   ``scikit-learn`` itself. If you encounter issues while using this project,
   make sure you report potential issues in their respective repositories.
 
-- `scm2cpp-learn <https://github.com/niitsuma/scm2cpp>`_ Drop-in
-  replacements for scikit-learn estimators (Lasso, ElasticNet, LARS, RFE,
-  logistic regression, SVM, NMF, ...) whose algorithms are written in Scheme
-  and translated to C++, with optional GPU support. Results match
-  scikit-learn's to rounding. This project is not maintained by
-  scikit-learn's maintainers; please report issues in its own repository.
+- `scm2cpp-learn <https://github.com/niitsuma/scm2cpp>`_ scikit-learn
+  compatible estimators (Lasso, ElasticNet, LARS, RFE, logistic regression,
+  SVM, NMF, ...) whose algorithms are written in Scheme and translated to
+  C++, with optional CUDA GPU support. For most estimators the results agree
+  with scikit-learn's within solver tolerance. This project is not maintained
+  by scikit-learn's maintainers; please report issues in its own repository.
 
 **Interface to R with genomic applications**
 
