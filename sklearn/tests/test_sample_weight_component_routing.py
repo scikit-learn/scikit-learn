@@ -3,6 +3,8 @@
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+import itertools
+
 import numpy as np
 
 from sklearn import config_context
@@ -35,10 +37,11 @@ class RecordSampleWeight(BaseEstimator):
         Estimator whose metadata requests are forwarded.
 
     records : dict
-        ``records[method][id(clone)]`` lists each forwarded ``sample_weight``
+        ``records[method][clone_key]`` lists each forwarded ``sample_weight``
         for that clone and method, in call order. Entries are copies, or
-        ``None`` when the call had no ``sample_weight``. Clones share this
-        dict.
+        ``None`` when the call had no ``sample_weight``. ``clone_key``
+        identifies the clone and comes from a counter shared by all clones.
+        Those clones also share the ``records`` dict.
     """
 
     def __init__(self, estimator, records):
@@ -46,10 +49,24 @@ class RecordSampleWeight(BaseEstimator):
         self.records = records
 
     def __sklearn_clone__(self):
-        """Clone the wrapper but share ``records`` across clones."""
+        """Clone the wrapper but share ``records`` and the clone counter."""
         cloned = super().__sklearn_clone__()
         cloned.records = self.records
+        self._assign_clone_key()
+        cloned._clone_keys = self._clone_keys
+        cloned._clone_key = next(self._clone_keys)
         return cloned
+
+    def _assign_clone_key(self):
+        """Give this instance a key from the counter shared by its clones.
+
+        ``id(self)`` is the memory address. A cross-validation clone can be
+        freed before refit, and the new object can be allocated there.
+        """
+        if not hasattr(self, "_clone_keys"):
+            self._clone_keys = itertools.count()
+        if not hasattr(self, "_clone_key"):
+            self._clone_key = next(self._clone_keys)
 
     def get_metadata_routing(self):
         """Route each method's metadata to the same method of the estimator."""
@@ -71,8 +88,9 @@ class RecordSampleWeight(BaseEstimator):
             recorded = None
         else:
             recorded = np.asarray(sample_weight).copy()
+        self._assign_clone_key()
         by_clone = self.records.setdefault(method, {})
-        by_clone.setdefault(id(self), []).append(recorded)
+        by_clone.setdefault(self._clone_key, []).append(recorded)
 
     def fit(self, X, y=None, **params):
         routed_params = process_routing(self, "fit", **params)
@@ -122,7 +140,7 @@ class RecordSampleWeight(BaseEstimator):
 def _assert_equal_calls(actual, expected):
     """Check the calls recorded for one method.
 
-    ``actual`` is ``records[method]``, mapping each clone id to the forwarded
+    ``actual`` is ``records[method]``, mapping each clone key to the forwarded
     ``sample_weight`` values in call order. ``expected`` is those lists in
     clone insertion order. A value is ``None`` or an array.
     """
@@ -137,10 +155,10 @@ def _assert_equal_calls(actual, expected):
 
 
 def _assert_equal_clone_ids(actual, expected):
-    """Clone ids match, in insertion order.
+    """Clone keys match, in insertion order.
 
     ``actual`` is a ``records[method]`` mapping. ``expected`` is another such
-    mapping, or a sequence of clone ids.
+    mapping, or a sequence of clone keys.
     """
     assert list(actual) == list(expected)
 
