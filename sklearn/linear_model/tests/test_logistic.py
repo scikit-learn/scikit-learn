@@ -1271,9 +1271,15 @@ def test_logistic_regressioncv_class_weights(weight, class_weight, global_random
 @pytest.mark.filterwarnings("ignore:The solver 'liblinear':FutureWarning")
 # TODO(1.11): remove filterwarnings with change of default scoring
 @pytest.mark.filterwarnings("ignore:The default value.*scoring.*:FutureWarning")
+@pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("problem", ("single", "cv"))
 @pytest.mark.parametrize("solver", SOLVERS)
-def test_logistic_regression_sample_weights(problem, solver, global_random_seed):
+@pytest.mark.parametrize("n_classes", (2, 3))
+def test_logistic_regression_sample_weights(
+    problem, solver, n_classes, global_random_seed
+):
+    if solver == "liblinear" and n_classes > 2:
+        pytest.skip("liblinear does not support multiclass")
     n_samples_per_cv_group = 200
     n_cv_groups = 3
 
@@ -1281,7 +1287,7 @@ def test_logistic_regression_sample_weights(problem, solver, global_random_seed)
         n_samples=n_samples_per_cv_group * n_cv_groups,
         n_features=5,
         n_informative=3,
-        n_classes=2,
+        n_classes=n_classes,
         n_redundant=0,
         random_state=global_random_seed,
     )
@@ -1296,6 +1302,7 @@ def test_logistic_regression_sample_weights(problem, solver, global_random_seed)
     }
     kw_repeated = kw_weighted.copy()
     sw[:n_samples_per_cv_group] = rng.randint(0, 5, size=n_samples_per_cv_group)
+    assert np.any(sw == 0)
     X_repeated = np.repeat(X, sw.astype(int), axis=0)
     y_repeated = np.repeat(y, sw.astype(int), axis=0)
 
