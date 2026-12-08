@@ -1271,9 +1271,15 @@ def test_logistic_regressioncv_class_weights(weight, class_weight, global_random
 @pytest.mark.filterwarnings("ignore:The solver 'liblinear':FutureWarning")
 # TODO(1.11): remove filterwarnings with change of default scoring
 @pytest.mark.filterwarnings("ignore:The default value.*scoring.*:FutureWarning")
+@pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("problem", ("single", "cv"))
 @pytest.mark.parametrize("solver", SOLVERS)
-def test_logistic_regression_sample_weights(problem, solver, global_random_seed):
+@pytest.mark.parametrize("n_classes", (2, 3))
+def test_logistic_regression_sample_weights(
+    problem, solver, n_classes, global_random_seed
+):
+    if solver == "liblinear" and n_classes > 2:
+        pytest.skip("liblinear does not support multiclass")
     n_samples_per_cv_group = 200
     n_cv_groups = 3
 
@@ -1281,7 +1287,7 @@ def test_logistic_regression_sample_weights(problem, solver, global_random_seed)
         n_samples=n_samples_per_cv_group * n_cv_groups,
         n_features=5,
         n_informative=3,
-        n_classes=2,
+        n_classes=n_classes,
         n_redundant=0,
         random_state=global_random_seed,
     )
@@ -1296,6 +1302,7 @@ def test_logistic_regression_sample_weights(problem, solver, global_random_seed)
     }
     kw_repeated = kw_weighted.copy()
     sw[:n_samples_per_cv_group] = rng.randint(0, 5, size=n_samples_per_cv_group)
+    assert np.any(sw == 0)
     X_repeated = np.repeat(X, sw.astype(int), axis=0)
     y_repeated = np.repeat(y, sw.astype(int), axis=0)
 
@@ -3413,41 +3420,6 @@ def test_newton_cd_scipy_below_1_16_raises(csr_container):
             l1_ratios=[0],
             scoring="neg_log_loss",
         ).fit(X, y)
-
-
-@pytest.mark.parametrize("fit_intercept", [True, False])
-@pytest.mark.parametrize("l1_ratio", [0, 0.5, 1])
-def test_newton_cd_multiclass_zero_sample_weight(
-    fit_intercept, l1_ratio, global_random_seed
-):
-    """Check that zero sample weights are equivalent to removing the samples."""
-    X, y = make_classification(
-        n_samples=100,
-        n_features=5,
-        n_informative=3,
-        n_classes=3,
-        random_state=global_random_seed,
-    )
-    rng = np.random.RandomState(global_random_seed)
-    sample_weight = rng.randint(0, 3, size=X.shape[0]).astype(X.dtype)
-    keep = sample_weight > 0
-    params = dict(
-        solver="newton-cd",
-        alpha=0.05,
-        l1_ratio=l1_ratio,
-        fit_intercept=fit_intercept,
-        tol=1e-10,
-    )
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        clf_zero = LogisticRegression(**params).fit(X, y, sample_weight=sample_weight)
-    clf_removed = LogisticRegression(**params).fit(
-        X[keep], y[keep], sample_weight=sample_weight[keep]
-    )
-
-    assert_allclose(clf_zero.coef_, clf_removed.coef_, rtol=1e-6, atol=1e-8)
-    assert_allclose(clf_zero.intercept_, clf_removed.intercept_, rtol=1e-6, atol=1e-8)
 
 
 # TODO(1.11): remove filter after deprecation cycle.
