@@ -1,0 +1,4 @@
+- :class:`isotonic.IsotonicRegression` is now faster to fit, by a factor of 3 or more
+  on large data. This is achieved by using NumPy's fast sorting functions and by
+  only (arg)sorting `X` instead of calling `np.lexsort` on `X` and `y`.
+  By :user:`Arthur Lacote <cakedev0>`.
