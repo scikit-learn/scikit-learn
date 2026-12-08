@@ -58,11 +58,7 @@ class RecordSampleWeight(BaseEstimator):
         return cloned
 
     def _assign_clone_key(self):
-        """Give this instance a key from the counter shared by its clones.
-
-        ``id(self)`` is the memory address. A cross-validation clone can be
-        freed before refit, and the new object can be allocated there.
-        """
+        """Give this instance a key from the counter shared by its clones."""
         if not hasattr(self, "_clone_keys"):
             self._clone_keys = itertools.count()
         if not hasattr(self, "_clone_key"):
