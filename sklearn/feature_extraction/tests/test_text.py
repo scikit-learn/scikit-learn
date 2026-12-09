@@ -1267,6 +1267,34 @@ def test_vectorizer_2d_array_like_as_input(Vectorizer, container):
         vec.transform(X_2d)
 
 
+@pytest.mark.parametrize(
+    "Vectorizer", (CountVectorizer, TfidfVectorizer, HashingVectorizer)
+)
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"analyzer": lambda tokens: tokens},
+        {"tokenizer": lambda tokens: tokens, "lowercase": False, "token_pattern": None},
+        {"preprocessor": " ".join},
+    ],
+    ids=["analyzer", "tokenizer", "preprocessor"],
+)
+def test_vectorizer_2d_input_with_custom_callable(Vectorizer, params):
+    # With a custom callable, the rows of a 2D array can be valid documents
+    # (e.g. pre-tokenized ones). But iterating over a dataframe yields its
+    # columns, so it is never a valid input.
+    tokens = [["red", "green"], ["green", "blue"], ["blue", "blue"]]
+    vec = Vectorizer(**params)
+
+    X = vec.fit_transform(np.array(tokens))
+    X_expected = Vectorizer(**params).fit_transform(tokens)
+    assert_allclose_dense_sparse(X, X_expected)
+
+    message = "Iterable over raw text documents expected, 2-dimensional array-like"
+    with pytest.raises(ValueError, match=message):
+        vec.fit_transform(_convert_container(tokens, "pandas"))
+
+
 @pytest.mark.parametrize("X_dtype", [np.float32, np.float64])
 def test_tfidf_transformer_type(X_dtype):
     X = _sparse_random_array((10, 20000), dtype=X_dtype, random_state=42)

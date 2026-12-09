@@ -27,6 +27,7 @@ from sklearn.feature_extraction._hash import FeatureHasher
 from sklearn.feature_extraction._stop_words import ENGLISH_STOP_WORDS
 from sklearn.preprocessing import normalize
 from sklearn.utils import metadata_routing
+from sklearn.utils._dataframe import is_df_or_series
 from sklearn.utils._param_validation import HasMethods, Interval, RealNotInt, StrOptions
 from sklearn.utils._sparse import _align_api_if_sparse
 from sklearn.utils.fixes import _IS_32BIT, SCIPY_VERSION_BELOW_1_12
@@ -197,29 +198,6 @@ def strip_tags(s):
     return re.compile(r"<([^>]+)>", flags=re.UNICODE).sub(" ", s)
 
 
-def _validate_raw_documents(raw_documents):
-    """Raise a helpful error for common misuses of the raw_documents API.
-
-    raw_documents must be a 1D iterable of documents (or file-like objects).
-    But Python can iterate over a single string or a 2D array-like, so
-    raw_documents-consuming code don't raise for such inputs but produces
-    nonsensical results instead.
-
-    This function checks for this kind of wrong input and raises a clear error.
-    """
-    if isinstance(raw_documents, str):
-        raise ValueError(
-            "Iterable over raw text documents expected, string object received."
-        )
-    shape = getattr(raw_documents, "shape", None)
-    if shape is not None and len(shape) == 2:
-        raise ValueError(
-            "Iterable over raw text documents expected, 2-dimensional array-like "
-            f"with shape {shape} received. A vectorizer expects one document "
-            "per sample, e.g. a single DataFrame column `df['column_name']`"
-        )
-
-
 def _check_stop_list(stop):
     if stop == "english":
         return ENGLISH_STOP_WORDS
@@ -233,6 +211,37 @@ def _check_stop_list(stop):
 
 class _VectorizerMixin:
     """Provides common code for text vectorizers (tokenization logic)."""
+
+    def _validate_raw_documents(self, raw_documents):
+        """Raise a helpful error for common misuses of the raw_documents API.
+
+        raw_documents must be a 1D iterable of documents (or file-like objects).
+        But Python can iterate over a single string or a 2D array-like, so
+        raw_documents-consuming code doesn't raise for such inputs but produces
+        nonsensical results instead.
+
+        This method checks for this kind of wrong input and raises a clear error.
+        """
+        if isinstance(raw_documents, str):
+            raise ValueError(
+                "Iterable over raw text documents expected, string object received."
+            )
+        shape = getattr(raw_documents, "shape", None)
+        if shape is None or len(shape) != 2:
+            return
+        # Rows of a 2D array can be pre-tokenized documents for a custom callable,
+        # but iterating over a dataframe yields its columns, never its rows.
+        custom_callable = any(
+            callable(param)
+            for param in (self.analyzer, self.tokenizer, self.preprocessor)
+        )
+        if custom_callable and not is_df_or_series(raw_documents):
+            return
+        raise ValueError(
+            "Iterable over raw text documents expected, 2-dimensional array-like "
+            f"with shape {shape} received. A vectorizer expects one document "
+            "per sample, e.g. a single DataFrame column `df['column_name']`"
+        )
 
     _white_spaces = re.compile(r"\s\s+")
 
@@ -866,8 +875,7 @@ class HashingVectorizer(
         self : object
             HashingVectorizer instance.
         """
-        
-        _validate_raw_documents(X)
+        self._validate_raw_documents(X)
 
         self._warn_for_unused_params()
         self._validate_ngram_range()
@@ -890,7 +898,7 @@ class HashingVectorizer(
         X : sparse matrix of shape (n_samples, n_features)
             Document-term matrix.
         """
-        _validate_raw_documents(X)
+        self._validate_raw_documents(X)
 
         self._validate_ngram_range()
 
@@ -1369,7 +1377,7 @@ class CountVectorizer(_VectorizerMixin, BaseEstimator):
         # We intentionally don't call the transform method to make
         # fit_transform overridable without unwanted side effects in
         # TfidfVectorizer.
-        _validate_raw_documents(raw_documents)
+        self._validate_raw_documents(raw_documents)
 
         self._validate_ngram_range()
         self._warn_for_unused_params()
@@ -1427,7 +1435,7 @@ class CountVectorizer(_VectorizerMixin, BaseEstimator):
         X : sparse matrix of shape (n_samples, n_features)
             Document-term matrix.
         """
-        _validate_raw_documents(raw_documents)
+        self._validate_raw_documents(raw_documents)
         self._check_vocabulary()
 
         # use the same matrix-building strategy as fit_transform
