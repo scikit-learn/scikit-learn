@@ -298,9 +298,7 @@ class KernelDensity(BaseEstimator):
                 if weights is not None:
                     contributions += log_weights
                 log_density[batch] = logsumexp(contributions, axis=1)
-            log_norm = X.shape[1] * (
-                np.log(self.bandwidth_) + 0.5 * np.log(2 * np.pi)
-            )
+            log_norm = X.shape[1] * (np.log(self.bandwidth_) + 0.5 * np.log(2 * np.pi))
             return log_density - log_norm - np.log(N)
 
         atol_N = self.atol * N
