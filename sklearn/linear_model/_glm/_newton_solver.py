@@ -29,6 +29,7 @@ from sklearn.utils._array_api import (
     _ravel,
     get_namespace_and_device,
     move_to,
+    size,
 )
 from sklearn.utils.fixes import _get_additional_lbfgs_options_dict
 from sklearn.utils.optimize import _check_optimize_result
@@ -298,8 +299,8 @@ class NewtonSolver(ABC):
         """
         coef_shape = self.coef.shape
         xp, _, device = get_namespace_and_device(X)
-        # SciPy's optimizer expects NumPy coefficients and gradients. The
-        # loss evaluates on the original device and returns a NumPy gradient.
+        # SciPy's optimizer expects one-dimensional NumPy coefficients and gradients.
+        # The loss evaluates on the original device and returns a NumPy gradient.
         self.coef = move_to(self.coef, xp=np, device="cpu").ravel(order="F")
         max_iter = self.max_iter - self.iteration
         opt_res = scipy.optimize.minimize(
@@ -353,7 +354,8 @@ class NewtonSolver(ABC):
         ls_converged = False
         sigma = 0.00048828125  # 1/2**11, also called c1
         xp, _, _ = get_namespace_and_device(X)
-        # Use the input dtype's precision even though the loss is a Python float.
+        # Use the input dtype's precision; on Array API backends the loss may
+        # be a Python float instead of a NumPy scalar.
         eps = 16 * xp.finfo(X.dtype).eps
         alpha = 1  # initial step size, Newton methods should always try 1 first.
 
@@ -703,6 +705,10 @@ class NewtonCholeskySolver(NewtonSolver):
         self.is_multinomial_no_penalty = (
             self.linear_loss.base_loss.is_multiclass and self.l2_reg_strength == 0
         )
+        # For unregularized multinomial models, shift all classes so the last
+        # class has zero coefficients, without changing predicted probabilities.
+        # With regularization, only the unpenalized intercept can be shifted.
+        # Both backends use this convention before their first Newton step.
         xp, _, _ = get_namespace_and_device(X)
         if not _is_numpy_namespace(xp):
             if self.is_multinomial_no_penalty:
@@ -726,10 +732,7 @@ class NewtonCholeskySolver(NewtonSolver):
         n = self.coef.size
         self.hessian = np.empty_like(self.coef, shape=(n, n))
         if self.is_multinomial_no_penalty:
-            # See inner_solve. The provided coef might not adhere to the convention
-            # that the last class is set to zero.
-            # This is done by the usual freedom of a (overparametrized) multinomial to
-            # add a constant to all classes which doesn't change predictions.
+            # Apply the reference-class convention described above.
             coef = self.coef.reshape(n_classes, -1, order="F")  # easier as 2d
             coef -= coef[-1, :]  # coef -= coef of last class
         elif self.is_multinomial_with_intercept:
@@ -797,8 +800,8 @@ class NewtonCholeskySolver(NewtonSolver):
             # class to zero, for all features including the intercept.
             # Note that coef was already dealt with in setup.
             n_classes = self.linear_loss.base_loss.n_classes
-            n_dof = self.coef.shape[0] // n_classes
-            n = self.coef.shape[0] - n_dof  # Exclude the reference class.
+            n_dof = size(self.coef) // n_classes
+            n = size(self.coef) - n_dof  # Exclude the reference class.
             self.gradient[n_classes - 1 :: n_classes] = 0
             self.hessian[n_classes - 1 :: n_classes, :] = 0
             self.hessian[:, n_classes - 1 :: n_classes] = 0
@@ -891,7 +894,7 @@ class NewtonCholeskySolver(NewtonSolver):
                         )
                 if self.is_multinomial_no_penalty:
                     n_classes = self.linear_loss.base_loss.n_classes
-                    n_dof = self.coef.shape[0] // n_classes
+                    n_dof = size(self.coef) // n_classes
                     reduced = xp.reshape(self.coef_newton, (n_dof, n_classes - 1))
                     self.coef_newton = _ravel(
                         xp.concat((reduced, xp.zeros_like(reduced[:, :1])), axis=1),
