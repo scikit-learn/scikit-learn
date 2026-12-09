@@ -3,23 +3,28 @@
 
 # Most of the solvers are tested elsewhere. Here, we only test certain low level
 # aspects.
+import warnings
+
 import numpy as np
 import pytest
 from scipy import sparse
 
-from sklearn._loss import HalfMultinomialLoss, HalfSquaredError
+from sklearn._loss import HalfMultinomialLoss, HalfPoissonLoss, HalfSquaredError
+from sklearn.exceptions import ConvergenceWarning
+from sklearn.linear_model import LogisticRegression
 from sklearn.linear_model._cd_fast import (
     enet_coordinate_descent_gram,
     enet_coordinate_descent_multinomial,
 )
 from sklearn.linear_model._glm._newton_solver import (
+    NewtonCDGramSolver,
     min_norm_subgradient,
 )
 from sklearn.linear_model._linear_loss import (
     LinearModelLoss,
     Multinomial_LDL_Decomposition,
 )
-from sklearn.utils._testing import assert_allclose
+from sklearn.utils._testing import assert_allclose, assert_array_equal
 from sklearn.utils.extmath import softmax
 from sklearn.utils.fixes import parse_version, sp_version
 
@@ -89,14 +94,173 @@ def test_min_norm_subgradient():
     assert mnsg is grad
 
 
+def _newton_solver_before_line_search(
+    coef_newton,
+    coef=None,
+    y=(1.0, 2.0),
+    tol=1e-4,
+    fit_intercept=False,
+    l1_reg_strength=0,
+):
+    """Return a tiny Poisson problem and its solver, ready to call line_search.
+
+    Without intercept and penalty, the loss is 1/2 * sum(exp(coef) - y * coef) with
+    minimum at coef = log(y).
+    """
+    y, X = np.asarray(y, dtype=float), np.eye(2)
+    linear_loss = LinearModelLoss(
+        base_loss=HalfPoissonLoss(), fit_intercept=fit_intercept
+    )
+    if coef is None:
+        coef = linear_loss.init_zero_coef(X)
+    # line_search is the one of the base class NewtonSolver.
+    sol = NewtonCDGramSolver(
+        coef=coef, linear_loss=linear_loss, l1_reg_strength=l1_reg_strength, tol=tol
+    )
+    sol.setup(X=X, y=y, sample_weight=None)
+    sol.iteration = 1
+    sol.use_fallback_lbfgs_solve = False
+    # For coef = 0, y = [1, 2] and without intercept:
+    # loss = 0.5, gradient = [0, -0.5], hessian = [[0.5, 0], [0, 0.5]]
+    sol.update_gradient_hessian(X=X, y=y, sample_weight=None)
+    sol.coef_newton = np.asarray(coef_newton, dtype=float)
+    sol.gradient_times_newton = sol.gradient @ sol.coef_newton
+    return X, y, sol
+
+
+def test_newton_solver_line_search_huge_step():
+    """Test that line search copes with non-finite and huge loss values.
+
+    The Newton step is a descent direction, but way too large. For step size
+    alpha=1, the loss is exp(1000) = inf, for alpha=1/2 it is exp(500) ~ 1e217.
+    The minimum along this direction is at alpha = log(2) / 1000 ~ 0.0007.
+    Note: This can happens in the first Newton step with a log-link.
+    """
+    coef_newton = np.array([0.0, 1000])
+    X, y, sol = _newton_solver_before_line_search(coef_newton=coef_newton)
+    loss_old = sol.loss_value
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        # Non-finite pointwise gradients may trigger "invalid value in matmul".
+        warnings.simplefilter("ignore", RuntimeWarning)
+        sol.line_search(X=X, y=y, sample_weight=None)
+
+    assert not sol.use_fallback_lbfgs_solve
+    assert sol.loss_value < loss_old
+    # The largest step size 1/2**k that satisfies the Armijo condition is k=10.
+    assert_allclose(sol.coef, coef_newton / 2**10)
+
+
+def test_newton_solver_line_search_l1_excludes_intercept():
+    """Test that the L1 term of the Armijo condition does not include the intercept.
+
+    We take a step only for the intercept. It is a descent direction but too large:
+    the loss is exp(alpha) - 1.5 * alpha, i.e. 1 for alpha=0, 1.22 for alpha=1 and
+    0.90 for alpha=1/2.
+    If the change of the absolute value of the intercept is added to the Armijo
+    term, weighted with the large L1 penalty strength, then the Armijo term gets
+    positive and the full step is accepted despite the increased loss.
+    """
+    coef_newton = np.array([0.0, 0.0, 1.0])
+    X, y, sol = _newton_solver_before_line_search(
+        coef_newton=coef_newton, fit_intercept=True, l1_reg_strength=1000
+    )
+    loss_old = sol.loss_value
+    assert sol.gradient_times_newton == pytest.approx(-0.5)
+    sol.line_search(X=X, y=y, sample_weight=None)
+
+    assert sol.loss_value < loss_old
+    assert_allclose(sol.coef, coef_newton / 2)
+
+
+@pytest.mark.parametrize("l1_reg_strength", [0, 0.25])
+def test_newton_solver_line_search_inexact_step_at_machine_precision(l1_reg_strength):
+    """Test line search for an inexact Newton step very close to the minimum.
+
+    Close to the minimum, the change of the loss can be smaller than what floating
+    point numbers can resolve. On top, an inexact Newton step, e.g. from an inner
+    coordinate descent solver that stopped early, might decrease the loss without
+    decreasing the norm of the gradient. The line search must then rely on the
+    directional derivative and accept the step.
+    """
+    # We choose y such that the minimum is at coef = log([2, 4]), also with L1
+    # penalty. There, the hessian is diag([1, 2]). We start at a point where the
+    # gradient, or the minimum norm subgradient in case of L1, is g = [eps, 0].
+    eps = 1e-9
+    y = np.array([2.0, 4.0]) + 2 * l1_reg_strength
+    coef = np.log([2.0, 4.0]) + np.array([eps, 0])
+    # The exact Newton step is [-eps, 0]. Our inexact step has
+    #   g @ coef_newton = -0.5 * eps**2
+    #   coef_newton @ hessian @ coef_newton = 0.53125 * eps**2
+    # The quadratic approximation of the loss, which is very good for such tiny steps,
+    # decreases by (-0.5 + 0.53125 / 2) * eps**2 ~ -0.23e-18. This is far below the
+    # resolution of the loss value of about -0.5.
+    # The gradient at coef + alpha * coef_newton is eps * [1 - alpha/2, 3/4 * alpha].
+    # Its 1-norm, eps * (1 + alpha / 4), increases for all step sizes alpha > 0.
+    coef_newton = np.array([-eps / 2, 0.375 * eps])
+    # We set a tiny tol to avoid that the line search stops because of
+    # max|gradient| <= tol.
+    X, y, sol = _newton_solver_before_line_search(
+        coef_newton=coef_newton,
+        coef=coef,
+        y=y,
+        tol=1e-12,
+        l1_reg_strength=l1_reg_strength,
+    )
+    g = min_norm_subgradient(l1_reg_strength, sol.gradient, sol.coef, sol.linear_loss)
+    assert_allclose(g, [eps, 0], rtol=1e-6, atol=1e-15)
+    coef_old = sol.coef.copy()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        sol.line_search(X=X, y=y, sample_weight=None)
+
+    assert not sol.use_fallback_lbfgs_solve
+    # The full step is accepted.
+    assert_array_equal(sol.coef, coef_old + coef_newton)
+
+
+@pytest.mark.parametrize(
+    "coef_newton",
+    [
+        [1, -1],  # not a descent direction
+        [0, np.nan],
+        [0, np.inf],
+    ],
+)
+def test_newton_solver_line_search_failure_restores_state(coef_newton):
+    """Test that a failed line search restores coef, loss and gradient.
+
+    The fallback solver (lbfgs) should not start from a failed, possibly non-finite,
+    trial point of the line search.
+    """
+    X, y, sol = _newton_solver_before_line_search(coef_newton=coef_newton)
+    coef_old = sol.coef.copy()
+    loss_old = sol.loss_value
+    gradient_old = sol.gradient.copy()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        with pytest.warns(ConvergenceWarning, match="Line search of Newton solver"):
+            sol.line_search(X=X, y=y, sample_weight=None)
+
+    assert sol.use_fallback_lbfgs_solve
+    assert_array_equal(sol.coef, coef_old)
+    assert sol.loss_value == loss_old
+    assert_array_equal(sol.gradient, gradient_old)
+
+    # The fallback solver then finds the solution exp(coef) = y.
+    sol.fallback_lbfgs_solve(X=X, y=y, sample_weight=None)
+    assert sol.converged
+    assert_allclose(sol.coef, np.log(y), atol=1e-3)
+
+
 @pytest.mark.skipif(
     sp_version < parse_version("1.17"),
     reason="scipy version 1.17 required for sparse slicing",
 )
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("sparse_X", [False, True])
-@pytest.mark.parametrize("alpha", [0, 1])
-@pytest.mark.parametrize("max_iter", [1, 5])
+@pytest.mark.parametrize("alpha", [0, 0.1, 1])
+@pytest.mark.parametrize("max_iter", [1, 5, 20])
 def test_cd_multinomial(sparse_X, alpha, max_iter):
     """Test that enet_coordinate_descent_multinomial is equivalent to
     enet_coordinate_descent_gram."""
@@ -249,3 +413,60 @@ def test_cd_multinomial(sparse_X, alpha, max_iter):
     )
     assert_allclose(w_cd[:, :-1], w_gram.reshape(n_classes, -1, order="F"))
     assert gap_cd == pytest.approx(gap_gram, abs=5e-9)
+
+
+@pytest.mark.parametrize("sparse_X", [False, True])
+@pytest.mark.parametrize("fit_intercept", [False, True])
+def test_cd_multinomial_screening(sparse_X, fit_intercept):
+    """Test that screening does not change enet_coordinate_descent_multinomial.
+
+    We start close to the solution, but with a non-zero value for a coefficient that
+    is zero at the solution. This coefficient gets screened right at the start.
+    """
+    n_samples, n_features, n_classes = 10, 3, 4
+    alpha, l1_ratio = 0.5, 0.9
+    y = np.arange(n_samples) % n_classes
+    X = np.zeros((n_samples, n_features), order="F")
+    X[:, 0] = np.arange(n_samples) / n_samples
+    X[:, 1] = np.arange(n_samples) % 3
+    X[:, 2] = np.arange(n_samples) % 2
+    clf = LogisticRegression(
+        solver="newton-cd-gram",
+        alpha=alpha,
+        l1_ratio=l1_ratio,
+        fit_intercept=fit_intercept,
+        tol=1e-10,
+    ).fit(X, y)
+    k, j = 0, 0
+    assert clf.coef_[k, j] == 0
+    W = np.c_[clf.coef_, clf.intercept_] if fit_intercept else clf.coef_
+    W = np.asfortranarray(W)
+    W[k, j] = 1e-4
+    raw = X @ W[:, :n_features].T
+    if fit_intercept:
+        raw += W[:, -1]
+    raw = np.asfortranarray(raw)
+    grad_pointwise, proba = HalfMultinomialLoss(n_classes=n_classes).gradient_proba(
+        y_true=y.astype(np.float64), raw_prediction=raw
+    )
+    grad_pointwise /= n_samples
+
+    w = {}
+    for do_screening in [False, True]:
+        w[do_screening], _, _, _ = enet_coordinate_descent_multinomial(
+            W=W.copy(order="F"),
+            alpha=l1_ratio * alpha / n_samples,
+            beta=(1 - l1_ratio) * alpha / n_samples,
+            X=sparse.csc_array(X) if sparse_X else X,
+            sample_weight=None,
+            raw_prediction=raw,
+            grad_pointwise=grad_pointwise.copy(),
+            proba=np.asfortranarray(proba),
+            fit_intercept=fit_intercept,
+            max_iter=100,
+            tol=1e-12,
+            do_screening=do_screening,
+            early_stopping=False,
+        )
+    assert w[True][k, j] == 0
+    assert_allclose(w[True], w[False], atol=1e-12)

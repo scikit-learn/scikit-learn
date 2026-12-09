@@ -18,6 +18,7 @@ from sklearn.base import (
 from sklearn.exceptions import UnsetMetadataPassedError
 from sklearn.linear_model import LinearRegression
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.tests.metadata_routing_common import (
     ConsumingClassifier,
     ConsumingRegressor,
@@ -121,7 +122,7 @@ class SimplePipeline(BaseEstimator):
         return router
 
 
-@config_context(enable_metadata_routing=True)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_assert_request_is_empty():
     requests = MetadataRequest(owner="test")
     assert_request_is_empty(requests)
@@ -210,11 +211,11 @@ def test_request_type_is_valid(val, res):
     assert request_is_valid(val) == res
 
 
-@config_context(enable_metadata_routing=True)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_default_requests():
     class OddEstimator(BaseEstimator):
         __metadata_request__fit = {
-            # set a different default request
+            # set a different class-level request
             "sample_weight": True
         }
 
@@ -309,7 +310,7 @@ def test_process_routing_empty_params_get_with_default(method, default):
     assert default_params_for_method == params_for_method
 
 
-@config_context(enable_metadata_routing=True)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_simple_metadata_routing():
     # Tests that metadata is properly routed
 
@@ -717,7 +718,7 @@ def test_metadata_router_consumes_method():
         assert obj.get_metadata_routing().consumes(method="fit", params=input) == output
 
 
-@config_context(enable_metadata_routing=True)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_metaestimator_warnings():
     class WeightedMetaRegressorWarn(WeightedMetaRegressor):
         __metadata_request__fit = {"sample_weight": metadata_routing.WARN}
@@ -730,7 +731,7 @@ def test_metaestimator_warnings():
         ).fit(X, y, sample_weight=my_weights)
 
 
-@config_context(enable_metadata_routing=True)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_estimator_warnings():
     class ConsumingRegressorWarn(ConsumingRegressor):
         __metadata_request__fit = {"sample_weight": metadata_routing.WARN}
@@ -743,7 +744,6 @@ def test_estimator_warnings():
         )
 
 
-@config_context(enable_metadata_routing=True)
 @pytest.mark.parametrize(
     "obj, string",
     [
@@ -764,15 +764,14 @@ def test_estimator_warnings():
             ),
             (
                 "{'estimator': {'mapping': [{'caller': 'predict', 'callee':"
-                " 'predict'}], 'router': {'fit': {'sample_weight': None, 'metadata':"
-                " None}, 'partial_fit': {'sample_weight': None, 'metadata': None},"
-                " 'predict': {'sample_weight': None, 'metadata': None}, 'score':"
-                " {'sample_weight': None, 'metadata': None}}}}"
+                " 'predict'}], 'router': {'fit': {'sample_weight': True, 'metadata':"
+                " None}, 'partial_fit': {'sample_weight': True, 'metadata': None},"
+                " 'predict': {'sample_weight': True, 'metadata': None}, 'score':"
+                " {'sample_weight': True, 'metadata': None}}}}"
             ),
         ),
     ],
 )
-@config_context(enable_metadata_routing=True)
 def test_string_representations(obj, string):
     assert str(obj) == string
 
@@ -861,7 +860,7 @@ def test_metadatarouter_add_self_request():
     assert router._self_request is not est._get_metadata_request()
 
 
-@config_context(enable_metadata_routing=True)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_metadata_routing_add():
     # adding one with a string `method_mapping`
     router = MetadataRouter(owner="test").add(
@@ -892,7 +891,7 @@ def test_metadata_routing_add():
     )
 
 
-@config_context(enable_metadata_routing=True)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_metadata_routing_get_param_names():
     router = (
         MetadataRouter(owner="test")
@@ -1020,6 +1019,30 @@ def test_method_generation():
             pass  # pragma: no cover
 
         def inverse_transform(self, X, sample_weight=None):
+            pass  # pragma: no cover
+
+        def on_fit_task_begin(
+            self,
+            estimator,
+            context,
+            *,
+            X=None,
+            y=None,
+            sample_weight=None,
+            fitted_estimator=None,
+        ):
+            pass  # pragma: no cover
+
+        def on_fit_task_end(
+            self,
+            estimator,
+            context,
+            *,
+            X=None,
+            y=None,
+            sample_weight=None,
+            fitted_estimator=None,
+        ):
             pass  # pragma: no cover
 
     # composite methods shouldn't have a corresponding set method.
@@ -1269,9 +1292,10 @@ def test_auto_requests_on_composite_methods():
     # With auto-requests disabled, the composite method only has the requests
     # composed from its component methods, and the metadata is not routed.
     est = SimpleConsumingEstimator()
-    assert get_routing_for_object(est).fit_predict.requests == {"prop": None}
-    with pytest.raises(TypeError, match="got unexpected argument"):
-        process_routing(make_router(est), "fit_predict", composite_only="value")
+    with config_context(enable_metadata_auto_requests=False):
+        assert get_routing_for_object(est).fit_predict.requests == {"prop": None}
+        with pytest.raises(TypeError, match="got unexpected argument"):
+            process_routing(make_router(est), "fit_predict", composite_only="value")
 
     with config_context(enable_metadata_auto_requests=True):
         routing = get_routing_for_object(est)
@@ -1512,3 +1536,32 @@ def test_explicitly_defined_set_method_request_is_not_overriden():
 
     # This should work as usual since the method is explicitly defined.
     B().set_score_request(sample_weight=True)
+
+
+@config_context(enable_metadata_routing=True)
+def test_request_sample_weight_False():
+    """Regression test for requesting sample weight as False and fitting without it.
+
+    Fitting without sample_weight should run fine, while internally StandardScaler will
+    call `process_routing` with `sample_weight=None`.
+
+    This corresponds to the case request_value=False in the following test.
+    """
+    StandardScaler().set_fit_request(sample_weight=False).fit(X)
+
+
+@config_context(enable_metadata_routing=True)
+@pytest.mark.parametrize("request_value", [True, False, None, "alias"])
+def test_process_routing_ignores_sample_weight_none(request_value):
+    """`sample_weight=None` is not metadata: it is neither validated nor routed."""
+    estimator = ConsumingRegressor().set_fit_request(sample_weight=request_value)
+    router = MetaRegressor(estimator=estimator)
+
+    routed_params = process_routing(router, "fit", sample_weight=None)
+    assert routed_params.estimator.fit == {}
+
+    # When the sample weights are explicitly not requested, passing non-None weights
+    # should raise.
+    if request_value is False:
+        with pytest.raises(TypeError, match="not routed to any object"):
+            process_routing(router, "fit", sample_weight=my_weights)

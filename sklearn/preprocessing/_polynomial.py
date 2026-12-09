@@ -965,6 +965,11 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
         else:
             extrapolate = self.extrapolation == "continue"
 
+        # scipy's BSpline replaces a non-contiguous `t` with a contiguous copy
+        # on first evaluation, which would make `transform` mutate `bsplines_`.
+        # https://github.com/scipy/scipy/issues/26600
+        knots = np.asfortranarray(knots)
+
         bsplines = [
             BSpline.construct_fast(
                 knots[:, i], coef, self.degree, extrapolate=extrapolate
@@ -1001,7 +1006,6 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
             dtype=[np.float64, np.float32],
             ensure_all_finite="allow-nan" if self.handle_missing == "zeros" else True,
         )
-
         n_samples, n_features = X.shape
         dtype = X.dtype
         n_splines = self.bsplines_[0].c.shape[1]

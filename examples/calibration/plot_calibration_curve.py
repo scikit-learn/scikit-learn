@@ -72,9 +72,7 @@ from sklearn.calibration import CalibratedClassifierCV, CalibrationDisplay
 from sklearn.linear_model import LogisticRegressionCV
 from sklearn.naive_bayes import GaussianNB
 
-lr = LogisticRegressionCV(
-    Cs=10, scoring="neg_log_loss", l1_ratios=(0,), use_legacy_attributes=False
-)
+lr = LogisticRegressionCV(alphas=10, scoring="neg_log_loss")
 gnb = GaussianNB()
 gnb_isotonic = CalibratedClassifierCV(gnb, cv=10, method="isotonic")
 gnb_sigmoid = CalibratedClassifierCV(gnb, cv=10, method="sigmoid")
@@ -103,7 +101,7 @@ for i, (clf, name) in enumerate(clf_list):
         strategy="quantile",
         name=name,
         ax=ax_calibration_curve,
-        color=colors(i),
+        curve_kwargs={"color": colors(i)},
     )
     calibration_displays[name] = display
 
@@ -277,7 +275,7 @@ for i, (clf, name) in enumerate(clf_list):
         name=name,
         strategy="quantile",
         ax=ax_calibration_curve,
-        color=colors(i),
+        curve_kwargs={"color": colors(i)},
     )
     calibration_displays[name] = display
 
