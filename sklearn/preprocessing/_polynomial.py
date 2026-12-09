@@ -1043,8 +1043,12 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
                 slopes_hi[feature_idx] = spl(xmax[feature_idx], nu=1)
 
         # Starting threads costs more than it saves on small inputs, e.g. when
-        # transforming a few samples at predict time.
-        n_threads = min(_openmp_effective_n_threads(), max(1, X.size // 2**17))
+        # transforming a few samples at predict time. Use either one thread or
+        # all of them: changing the size of the OpenMP team from one call to
+        # the next is costly.
+        n_threads = _openmp_effective_n_threads()
+        if X.size < n_threads * 2**11:
+            n_threads = 1
 
         kernel_args = dict(
             X=X,
