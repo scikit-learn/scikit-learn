@@ -1052,6 +1052,57 @@ def _convert_to_numpy(array, xp):
     return numpy.asarray(array)
 
 
+def _convert_arrays(obj, converter):
+    """Apply `converter` to every array reachable from `obj`.
+
+    Containers are recursed into. Estimators are cloned and recursed into via
+    their ``vars()``, so an array nested in e.g. a dict attribute of a
+    sub-estimator is converted too. Anything that is not an array, a container or
+    an estimator is left unchanged.
+
+    Objects defining ``__sklearn_array_api_convert__`` are asked to convert
+    themselves. This is the escape hatch for objects that hold arrays but are
+    neither containers nor estimators.
+
+    Parameters
+    ----------
+    obj : object
+        Estimator, container or array to convert.
+
+    converter : callable
+        Callable that takes an array and returns the converted array.
+
+    Returns
+    -------
+    converted : object
+        `obj` with its arrays converted.
+    """
+    # Inline import to avoid circular import
+    from sklearn.base import clone
+
+    if hasattr(obj, "__sklearn_array_api_convert__") and not inspect.isclass(obj):
+        return obj.__sklearn_array_api_convert__(converter)
+
+    obj_type = type(obj)
+
+    if obj_type is dict:
+        return {k: _convert_arrays(v, converter) for k, v in obj.items()}
+
+    if obj_type in (list, tuple, set, frozenset):
+        return obj_type(_convert_arrays(v, converter) for v in obj)
+
+    if hasattr(obj, "__dlpack__") or isinstance(obj, (numpy.ndarray, numpy.generic)):
+        return converter(obj)
+
+    if not hasattr(obj, "get_params") or isinstance(obj, type):
+        return obj
+
+    new_obj = clone(obj)
+    for key, attribute in vars(obj).items():
+        setattr(new_obj, key, _convert_arrays(attribute, converter))
+    return new_obj
+
+
 def _estimator_with_converted_arrays(estimator, converter):
     """Create a new estimator with converted array attributes.
 
@@ -1070,42 +1121,7 @@ def _estimator_with_converted_arrays(estimator, converter):
     new_estimator : Estimator
         A clone of the estimator with converted array attributes.
     """
-    # Inline import to avoid circular import
-    from sklearn.base import clone
-
-    # Because we call this function recursively `estimator` might actually be an
-    # attribute of an estimator and not an actual estimator object.
-    estimator_type = type(estimator)
-
-    if hasattr(estimator, "__sklearn_array_api_convert__") and not inspect.isclass(
-        estimator
-    ):
-        return estimator.__sklearn_array_api_convert__(converter)
-
-    if estimator_type is dict:
-        return {
-            k: _estimator_with_converted_arrays(v, converter)
-            for k, v in estimator.items()
-        }
-
-    if estimator_type in (list, tuple, set, frozenset):
-        return estimator_type(
-            _estimator_with_converted_arrays(v, converter) for v in estimator
-        )
-
-    if hasattr(estimator, "__dlpack__") or isinstance(
-        estimator, (numpy.ndarray, numpy.generic)
-    ):
-        return converter(estimator)
-
-    if not hasattr(estimator, "get_params") or isinstance(estimator, type):
-        return estimator
-
-    new_estimator = clone(estimator)
-    for key, attribute in vars(estimator).items():
-        attribute = _estimator_with_converted_arrays(attribute, converter)
-        setattr(new_estimator, key, attribute)
-    return new_estimator
+    return _convert_arrays(estimator, converter)
 
 
 def move_estimator_to(estimator, xp, device):
