@@ -1064,9 +1064,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     GridSearchCV: {
-        # Fails for instances wrapping a Pipeline because the namespace error raised
-        # by a step of the pipeline is not rewritten to mention GridSearchCV.
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
         "check_supervised_y_2d": "DataConversionWarning not caught",
         "check_requires_y_none": "Doesn't fail gracefully",
     },
@@ -1286,9 +1283,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     RandomizedSearchCV: {
-        # Fails for instances wrapping a Pipeline because the namespace error raised
-        # by a step of the pipeline is not rewritten to mention RandomizedSearchCV.
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
         "check_supervised_y_2d": "DataConversionWarning not caught",
         "check_requires_y_none": "Doesn't fail gracefully",
     },
