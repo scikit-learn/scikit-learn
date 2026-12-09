@@ -1040,6 +1040,10 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
                 slopes_lo[feature_idx] = spl(xmin[feature_idx], nu=1)
                 slopes_hi[feature_idx] = spl(xmax[feature_idx], nu=1)
 
+        # Starting threads costs more than it saves on small inputs, e.g. when
+        # transforming a few samples at predict time.
+        n_threads = min(_openmp_effective_n_threads(), max(1, X.size // 2**17))
+
         kernel_args = dict(
             X=X,
             knots=knots,
@@ -1050,7 +1054,7 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
             include_bias=self.include_bias,
             clamp=self.extrapolation in ("constant", "linear"),
             n_ends=n_ends,
-            n_threads=_openmp_effective_n_threads(),
+            n_threads=n_threads,
         )
         if self.sparse_output:
             nnz_per_row = n_features * (degree + 1)
