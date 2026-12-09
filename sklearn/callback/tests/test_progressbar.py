@@ -402,3 +402,35 @@ def test_two_progressbars_monothread(capsys):
     captured = capsys.readouterr()
     assert re.search(r"MetaEstimator - fit", captured.out)
     assert not re.search(r"MaxIterEstimator - fit", captured.out)
+
+
+def test_progressbar_monothread_ipython_display():
+    """Check that ProgressBarMonoThread updates live via IPython display handles."""
+    pytest.importorskip("rich")
+    pytest.importorskip("IPython")
+
+    rendered_html = []
+
+    class FakeDisplayHandle:
+        def update(self, obj):
+            rendered_html.append(obj.data)
+
+    def fake_display(obj, *, display_id=False):
+        assert display_id is True
+        rendered_html.append(obj.data)
+        return FakeDisplayHandle()
+
+    with (
+        mock.patch(
+            "sklearn.callback._progressbar._is_ipython_notebook", return_value=True
+        ),
+        mock.patch("IPython.display.display", side_effect=fake_display),
+    ):
+        MaxIterEstimator(max_iter=4).set_callbacks(ProgressBarMonoThread()).fit()
+
+    # Initial 0%, intermediate states (25%, 50%, 75%), and final 100% are rendered.
+    assert any("0%" in html for html in rendered_html)
+    assert any("25%" in html for html in rendered_html)
+    assert any("50%" in html for html in rendered_html)
+    assert any("75%" in html for html in rendered_html)
+    assert "100%" in rendered_html[-1]

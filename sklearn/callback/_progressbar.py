@@ -252,6 +252,7 @@ class ProgressBarMonoThread(AutoPropagatedCallbackMixin, FitCallback):
 
 
 try:
+    from rich.console import Console
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
     from rich.style import Style
     from rich.text import Text
@@ -292,6 +293,18 @@ except ImportError:
     pass
 
 
+def _is_ipython_notebook():
+    """Return True if running inside an IPython notebook (including JupyterLite)."""
+    try:
+        from IPython import get_ipython
+    except ImportError:
+        return False
+    ipython = get_ipython()
+    if ipython is None:
+        return False
+    return ipython.__class__.__name__ != "TerminalInteractiveShell"
+
+
 class _RichProgressRenderer:
     """Synchronous rich progress renderer managing a tree of nested `RichTask`s.
 
@@ -303,6 +316,23 @@ class _RichProgressRenderer:
     """
 
     def __init__(self, *, auto_refresh=True):
+        # In a notebook, `rich.live.Live` (used by `rich.progress.Progress`) only
+        # renders through `ipywidgets`, and `rich` does not detect JupyterLite as a
+        # Jupyter environment, so `refresh()` is a no-op until the cell finishes and
+        # the bar only shows its final state. To get intermediate updates without
+        # `ipywidgets` or a background thread, we instead render the progress
+        # renderable to HTML and push it to the notebook with IPython's
+        # `display(..., display_id=True)` and `handle.update(...)`. This is only used
+        # when `auto_refresh=False` (the single-threaded path) and inside an IPython
+        # shell; otherwise we fall back to the regular `rich.progress.Progress` flow.
+        self._use_ipython_display = not auto_refresh and _is_ipython_notebook()
+        self._display_handle = None
+
+        console = (
+            Console(force_jupyter=False, color_system="truecolor")
+            if self._use_ipython_display
+            else None
+        )
         self.progress_ctx = _Progress(
             TextColumn("[progress.description]{task.description}"),
             BarColumn(
@@ -313,19 +343,35 @@ class _RichProgressRenderer:
             _StyledPercentageColumn("{task.percentage:>3.0f}%"),
             _StyledTimeRemainingColumn(elapsed_when_finished=True),
             auto_refresh=auto_refresh,
+            console=console,
         )
         # Holds the root of the tree of rich tasks (i.e. progress bars) that will be
         # created dynamically as the task tree of the estimator is traversed.
         self.root_rich_task = None
 
     def start(self):
-        self.progress_ctx.start()
+        if not self._use_ipython_display:
+            self.progress_ctx.start()
 
     def stop(self):
-        self.progress_ctx.stop()
+        if not self._use_ipython_display:
+            self.progress_ctx.stop()
 
     def refresh(self):
-        self.progress_ctx.refresh()
+        if self._use_ipython_display:
+            from IPython.display import HTML, display
+            from rich.jupyter import _render_segments
+
+            segments = self.progress_ctx.console.render(
+                self.progress_ctx.get_renderable()
+            )
+            html = HTML(_render_segments(segments))
+            if self._display_handle is None:
+                self._display_handle = display(html, display_id=True)
+            else:
+                self._display_handle.update(html)
+        else:
+            self.progress_ctx.refresh()
 
     def on_task_begin(self, task_info):
         """Create a progress bar for the task and update the list of ordered tasks."""
