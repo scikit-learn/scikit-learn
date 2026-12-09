@@ -930,21 +930,8 @@ def test_check_estimator():
         check_estimator(SparseTransformer(sparse_container=csr_container))
 
     # doesn't error on actual estimator
-    # TODO: remove `expected_failed_checks`, here and for
-    # `PoorScoreLogisticRegression` below, once LogisticRegression stores its
-    # fitted attributes as NumPy.
-    reason = (
-        "inference methods do not yet move fitted attributes to the namespace "
-        "and device of X"
-    )
-    expected_failed_checks = {
-        "check_array_api_cross_namespace_inference": reason,
-        "check_array_api_cross_namespace_inference_mixed_dtypes": reason,
-    }
-    check_estimator(LogisticRegression(), expected_failed_checks=expected_failed_checks)
-    check_estimator(
-        LogisticRegression(alpha=0.01), expected_failed_checks=expected_failed_checks
-    )
+    check_estimator(LogisticRegression())
+    check_estimator(LogisticRegression(alpha=0.01))
     check_estimator(MultiTaskElasticNet())
 
     # doesn't error on binary_only tagged estimator
@@ -957,9 +944,7 @@ def test_check_estimator():
         check_estimator(RequiresPositiveYRegressor())
 
     # Does not raise error on classifier with poor_score tag
-    check_estimator(
-        PoorScoreLogisticRegression(), expected_failed_checks=expected_failed_checks
-    )
+    check_estimator(PoorScoreLogisticRegression())
 
 
 def test_check_outlier_corruption():
