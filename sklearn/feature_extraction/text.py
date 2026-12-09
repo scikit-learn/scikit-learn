@@ -214,8 +214,8 @@ def _validate_raw_documents(raw_documents):
     shape = getattr(raw_documents, "shape", None)
     if shape is not None and len(shape) == 2:
         raise ValueError(
-            "Iterable over raw text documents expected, 2-dimensional array-like"
-            f"with shape {shape} received. A vectorizer expects one document"
+            "Iterable over raw text documents expected, 2-dimensional array-like "
+            f"with shape {shape} received. A vectorizer expects one document "
             "per sample, e.g. a single DataFrame column `df['column_name']`"
         )
 
@@ -866,7 +866,7 @@ class HashingVectorizer(
         self : object
             HashingVectorizer instance.
         """
-        # triggers a parameter validation
+        
         _validate_raw_documents(X)
 
         self._warn_for_unused_params()
