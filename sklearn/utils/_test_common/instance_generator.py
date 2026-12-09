@@ -1068,8 +1068,10 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_requires_y_none": "Doesn't fail gracefully",
     },
     HalvingGridSearchCV: {
-        # Fails for instances wrapping a Pipeline because the namespace error raised
-        # by a step of the pipeline is not rewritten to mention HalvingGridSearchCV.
+        # The namespace error is raised by an inner estimator (e.g. a step of a
+        # Pipeline) and is not rewritten to mention HalvingGridSearchCV. This xfail
+        # can be removed once #35674 is merged, which relaxes this check to
+        # accept such errors.
         "check_array_api_same_namespace": "check_same_namespace not yet added",
         "check_fit2d_1sample": (
             "Fail during parameter check since min/max resources requires more samples"
@@ -1081,8 +1083,10 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_requires_y_none": "Doesn't fail gracefully",
     },
     HalvingRandomSearchCV: {
-        # Fails for instances wrapping a Pipeline because the namespace error raised
-        # by a step of the pipeline is not rewritten to mention HalvingRandomSearchCV.
+        # The namespace error is raised by an inner estimator (e.g. a step of a
+        # Pipeline) and is not rewritten to mention HalvingRandomSearchCV. This xfail
+        # can be removed once #35674 is merged, which relaxes this check to
+        # accept such errors.
         "check_array_api_same_namespace": "check_same_namespace not yet added",
         "check_fit2d_1sample": (
             "Fail during parameter check since min/max resources requires more samples"
