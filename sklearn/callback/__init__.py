@@ -9,7 +9,7 @@ callbacks for scikit-learn estimators.
 from sklearn.callback._base import AutoPropagatedCallbackMixin, FitCallback
 from sklearn.callback._callback_context import CallbackContext
 from sklearn.callback._callback_support import CallbackSupportMixin, with_callbacks
-from sklearn.callback._progressbar import ProgressBar
+from sklearn.callback._progressbar import ProgressBar, ProgressBarMonoThread
 from sklearn.callback._scoring_monitor import ScoringMonitor, ScoringMonitorLog
 
 __all__ = [
@@ -18,6 +18,7 @@ __all__ = [
     "CallbackSupportMixin",
     "FitCallback",
     "ProgressBar",
+    "ProgressBarMonoThread",
     "ScoringMonitor",
     "ScoringMonitorLog",
     "with_callbacks",
