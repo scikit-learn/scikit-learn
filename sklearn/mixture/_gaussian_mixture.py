@@ -6,7 +6,6 @@ import math
 
 import numpy as np
 
-from sklearn._config import get_config
 from sklearn.externals import array_api_extra as xpx
 from sklearn.mixture._base import BaseMixture, _check_shape
 from sklearn.utils import check_array
@@ -821,19 +820,6 @@ class GaussianMixture(BaseMixture):
                 xp=xp,
             )
 
-        allowed_init_params = ["random", "random_from_data"]
-        if (
-            get_config()["array_api_dispatch"]
-            and self.init_params not in allowed_init_params
-        ):
-            raise NotImplementedError(
-                f"Allowed `init_params` are {allowed_init_params} if "
-                f"'array_api_dispatch' is enabled. You passed "
-                f"init_params={self.init_params!r}, which are not implemented to work "
-                "with 'array_api_dispatch' enabled. Please disable "
-                f"'array_api_dispatch' to use init_params={self.init_params!r}."
-            )
-
     def _initialize_parameters(self, X, random_state, xp=None):
         # If all the initial parameters are all provided, then there is no need to run
         # the initialization.
@@ -1000,7 +986,5 @@ class GaussianMixture(BaseMixture):
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
-        tags.array_api_support = (
-            self.init_params in ["random", "random_from_data"] and not self.warm_start
-        )
+        tags.array_api_support = not self.warm_start
         return tags

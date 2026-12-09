@@ -158,6 +158,7 @@ Estimators and other tools in scikit-learn that support array API compatible inp
 Estimators
 ----------
 
+- :class:`cluster.KMeans` (with `algorithm="lloyd"`)
 - :class:`covariance.LedoitWolf` (see :ref:`device_support_for_float64`)
 - :class:`covariance.OAS` (see :ref:`device_support_for_float64`)
 - :class:`decomposition.PCA` (with `svd_solver="full"`, `svd_solver="covariance_eigh"`, or
@@ -181,8 +182,7 @@ Estimators
 - :class:`preprocessing.Normalizer`
 - :class:`preprocessing.PolynomialFeatures`
 - :class:`preprocessing.StandardScaler` (see :ref:`device_support_for_float64`)
-- :class:`mixture.GaussianMixture` (with `init_params="random"` or
-  `init_params="random_from_data"` and `warm_start=False`)
+- :class:`mixture.GaussianMixture` (with `warm_start=False`)
 
 Meta-estimators
 ---------------
