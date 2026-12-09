@@ -464,7 +464,7 @@ class DetCurveDisplay(_BinaryClassifierCurveDisplayMixin):
             Passing a list will raise an error if `curve_kwargs` is not a list to avoid
             labeling individual curves that have the same appearance.
 
-            If `None`, no name is shown in the legend.
+            If `None`, no legend is shown.
 
         ax : matplotlib axes, default=None
             Axes object to plot on. If `None`, a new figure and axes is
