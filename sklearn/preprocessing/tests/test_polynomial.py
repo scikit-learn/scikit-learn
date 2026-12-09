@@ -701,7 +701,8 @@ def test_spline_transformer_handles_missing_values(extrapolation, sparse_output)
     "extrapolation", ["error", "constant", "linear", "continue", "periodic"]
 )
 @pytest.mark.parametrize("sparse_output", [False, True])
-def test_spline_transformer_handles_all_nans(extrapolation, sparse_output):
+@pytest.mark.parametrize("knots", ["uniform", "quantile"])
+def test_spline_transformer_handles_all_nans(extrapolation, sparse_output, knots):
     """Test that SplineTransformer encodes missing values to zeros even for
     all-nan-features."""
 
@@ -713,6 +714,7 @@ def test_spline_transformer_handles_all_nans(extrapolation, sparse_output):
     spline = SplineTransformer(
         degree=2,
         n_knots=3,
+        knots=knots,
         handle_missing="zeros",
         extrapolation=extrapolation,
         sparse_output=sparse_output,

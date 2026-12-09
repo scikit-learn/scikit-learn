@@ -64,6 +64,13 @@ cdef inline intp_t _nonzero_basis(
         float64_t dx = 0.0, saved, tmp, t_left, t_right
         const float64_t* slopes = slopes_lo
 
+    # A feature with an empty base interval (constant feature), or with NaN
+    # knots (only missing values at fit), is encoded as zeros.
+    if not (t[k] < t[n_basis]):
+        for r in range(k + 1):
+            values[r] = 0.0
+        return 0
+
     if clamp:
         if x < t[k]:
             dx = x - t[k]
@@ -75,9 +82,8 @@ cdef inline intp_t _nonzero_basis(
 
     i = _find_span(t, k, n_basis, x)
 
-    # Cox-de Boor recursion, with 0 / 0 := 0 for repeated knots. A constant
-    # feature, i.e. an empty base interval, is encoded as zeros.
-    values[0] = 1.0 if t[k] < t[n_basis] else 0.0
+    # Cox-de Boor recursion, with 0 / 0 := 0 for repeated knots.
+    values[0] = 1.0
     for j in range(1, k + 1):
         saved = 0.0
         for r in range(j):
