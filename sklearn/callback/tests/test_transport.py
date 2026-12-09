@@ -17,7 +17,7 @@ from sklearn.callback._transport import (
     Channel,
     _listeners,
 )
-from sklearn.utils.fixes import _IS_WASM
+from sklearn.utils._testing import skip_callback_test_if_wasm
 
 
 def _transport_threads():
@@ -70,7 +70,7 @@ def _assert_no_leftover_threads(baseline, timeout=1):
         time.sleep(0.05)
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_no_leftover_connection_threads_after_worker_copy_is_dropped():
     """Check that dropping a worker copy of a channel frees its connection.
@@ -98,7 +98,7 @@ def test_no_leftover_connection_threads_after_worker_copy_is_dropped():
     channel.close()
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_disconnect_frees_connection_while_copy_is_alive():
     """Check that `disconnect` closes the connection before the copy is collected.
@@ -123,7 +123,7 @@ def test_disconnect_frees_connection_while_copy_is_alive():
     channel.close()
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_concurrent_send_and_disconnect_on_worker_copy():
     """Check that concurrent threads in a worker can share an unpickled channel.
@@ -176,7 +176,7 @@ def test_concurrent_send_and_disconnect_on_worker_copy():
         channel.close()
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_failed_send_drops_connection_and_next_send_reconnects():
     """Check that a `send` whose exchange fails leaves the copy usable.
@@ -210,7 +210,7 @@ def test_failed_send_drops_connection_and_next_send_reconnects():
     _assert_no_leftover_threads(baseline)
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_failed_send_is_not_masked_by_failure_to_close_connection():
     """Check that the error of a failed exchange is the one that `send` raises.
@@ -237,7 +237,7 @@ def test_failed_send_is_not_masked_by_failure_to_close_connection():
         channel.close()
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_close_on_copy_in_owner_process_keeps_listener_open():
     """Check that only the channel that opened the listener closes it.
@@ -267,7 +267,7 @@ def test_close_on_copy_in_owner_process_keeps_listener_open():
     _assert_no_leftover_threads(baseline)
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_is_reusable_depends_on_owner_and_reachability(tmp_path):
     """Check when an unpickled channel can be reused as is.
@@ -295,7 +295,7 @@ def test_is_reusable_depends_on_owner_and_reachability(tmp_path):
     assert copy.is_reusable() is False
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_close_listener_stops_accept_thread():
     """Check that closing a channel doesn't leave its accept thread behind.
@@ -314,7 +314,7 @@ def test_close_listener_stops_accept_thread():
     _assert_no_leftover_threads(baseline)
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_close_listener_whose_accept_thread_is_already_gone():
     """Check that closing a channel whose accept thread already exited is harmless.
@@ -335,7 +335,7 @@ def test_close_listener_whose_accept_thread_is_already_gone():
     channel.close()
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_handle_thread_is_named_and_exits():
     """The per-connection handler thread uses the transport name and then exits.
@@ -381,7 +381,7 @@ def test_handle_thread_is_named_and_exits():
     _assert_no_leftover_threads(baseline)
 
 
-@pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded")
+@skip_callback_test_if_wasm
 @pytest.mark.thread_unsafe  # module-level listener registries
 def test_rejected_handshake_keeps_accept_thread():
     """A wrong auth digest does not stop the accept thread.

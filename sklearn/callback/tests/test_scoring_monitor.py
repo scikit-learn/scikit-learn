@@ -313,7 +313,7 @@ def test_logged_values_meta_estimator(
         pytest.importorskip("pandas")
 
     n_outer, n_inner, max_iter = 3, 2, 5
-    n_jobs = 2 if not _IS_WASM else 1
+    n_jobs = 1 if _IS_WASM else 2
     callback = ScoringMonitor(scoring_train=scoring_train, scoring_val=scoring_val)
     est = MaxIterEstimator(max_iter=max_iter).set_callbacks(callback)
     meta_est = MetaEstimator(

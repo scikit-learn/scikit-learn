@@ -60,6 +60,8 @@ class Channel:
 
     def __init__(self, message_consumer):
         self._message_consumer = message_consumer
+        # In WASM environments, threads cannot be opened, so we skip all the steps
+        # related to the listener and client, and only rely on the in-process fast path.
         if not _IS_WASM:
             self._lock = Lock()
             self._listener_address, self._authkey = open_listener(message_consumer)
@@ -70,12 +72,12 @@ class Channel:
         # a copy takes the cross-process path of `send` instead of the in-process fast
         # path. A worker that is itself pickling this channel should not share its live
         # client, and the copy opens its own connection and lock when unpickled.
-        if not _IS_WASM:
-            return {
-                "_listener_address": self._listener_address,
-                "_authkey": self._authkey,
-            }
-        return {"_message_consumer": self._message_consumer}
+        if _IS_WASM:
+            return {"_message_consumer": self._message_consumer}
+        return {
+            "_listener_address": self._listener_address,
+            "_authkey": self._authkey,
+        }
 
     def __setstate__(self, state):
         self.__dict__.update(state)
@@ -174,14 +176,14 @@ class Channel:
         - The listener is no longer reachable, e.g. unpickling in a fresh interpreter,
           or on a host that cannot reach the original listener.
         """
-        if not _IS_WASM:
-            if self._listener_address in _listeners:
-                return False
-            try:
-                Client(self._listener_address, authkey=self._authkey).close()
-            except OSError:
-                return False
+        if _IS_WASM:
             return True
+        if self._listener_address in _listeners:
+            return False
+        try:
+            Client(self._listener_address, authkey=self._authkey).close()
+        except OSError:
+            return False
         return True
 
 

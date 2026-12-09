@@ -299,7 +299,6 @@ def test_meta_estimator_autopropagated_callback_hooks_called(n_jobs):
     number of tasks from all the levels of the global task tree (which contains the
     task tree of the meta-estimator and the task trees of each sub-estimator).
     """
-
     if _IS_WASM and n_jobs != 1:
         pytest.skip("WASM is monothreaded")
 
@@ -329,6 +328,7 @@ def test_meta_estimator_callback_hooks_called(n_jobs):
     """
     if _IS_WASM and n_jobs != 1:
         pytest.skip("WASM is monothreaded")
+
     n_outer, n_inner, max_iter = 2, 3, 5
     callback = RecordingCallback()
     est = MaxIterEstimator(max_iter=max_iter).set_callbacks(callback)
