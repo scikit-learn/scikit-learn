@@ -1240,8 +1240,14 @@ class Pipeline(CallbackSupportMixin, _BaseComposition):
                 for name, step in self.steps
                 if step is not None and step != "passthrough"
             )
-            # Every step receives data in the array namespace of `X`, so all of
-            # them need to support the array API.
+            # Conservatively require every non-None/passthrough step to support
+            # the array API: array-API-compatible transformers preserve the
+            # input namespace and device, so a downstream step without array API
+            # support would fail (unless an intermediate step explicitly
+            # converts back to NumPy, in which case outputs would not preserve
+            # the input namespace either). This conservative stance may be
+            # revisited in the future if users argue in favor of only checking
+            # the first non-None/passthrough step.
             tags.array_api_support = all(
                 get_tags(step).array_api_support
                 for name, step in self.steps
