@@ -23,7 +23,7 @@ from sklearn.utils import Bunch
 from sklearn.utils._indexing import (
     _determine_key_type,
     _get_column_indices,
-    _safe_indexing,
+    safe_indexing,
 )
 from sklearn.utils._param_validation import HasMethods, Hidden, Interval, StrOptions
 from sklearn.utils._repr_html.estimator import _VisualBlock
@@ -71,8 +71,6 @@ class ColumnTransformer(TransformerMixin, _BaseComposition):
     feature extraction mechanisms or transformations into a single transformer.
 
     Read more in the :ref:`User Guide <column_transformer>`.
-
-    .. versionadded:: 0.20
 
     Parameters
     ----------
@@ -204,8 +202,6 @@ class ColumnTransformer(TransformerMixin, _BaseComposition):
     n_features_in_ : int
         Number of features seen during :term:`fit`. Only defined if the
         underlying transformers expose such an attribute when fit.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -876,7 +872,7 @@ class ColumnTransformer(TransformerMixin, _BaseComposition):
                 jobs.append(
                     delayed(func)(
                         transformer=clone(trans) if not fitted else trans,
-                        X=_safe_indexing(X, columns, axis=1),
+                        X=safe_indexing(X, columns, axis=1),
                         y=y,
                         weight=weight,
                         **extra_args,

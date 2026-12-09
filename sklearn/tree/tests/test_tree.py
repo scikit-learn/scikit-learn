@@ -54,6 +54,7 @@ from sklearn.tree._tree import (
     _check_value_ndarray,
 )
 from sklearn.tree._tree import Tree as CythonTree
+from sklearn.tree._utils import SPLIT_CATEGORICAL_HASH
 from sklearn.utils import compute_sample_weight
 from sklearn.utils._array_api import xpx
 from sklearn.utils._testing import (
@@ -613,22 +614,34 @@ def test_error():
         with pytest.raises(NotFittedError):
             est.apply(T)
 
-        # test categorical features with more than 255 categories
+        # Categorical cardinality limits depend on the splitter:
+        # - best (DecisionTree*): bitset capacity is 256 categories
+        # - random (ExtraTree*): up to 2**24 - 1 categories via hash splits
         X_cat = np.array([f"cat_{idx}" for idx in range(257)], dtype=object).reshape(
             -1, 1
         )
         y_cat = np.arange(257) % 2
-        with pytest.raises(
-            ValueError, match=r"Values for categorical features.*\[0, 255\]"
-        ):
-            TreeEstimator(categorical_features=[0], random_state=0).fit(X_cat, y_cat)
+        est_cat = TreeEstimator(categorical_features=[0], random_state=0)
+        est_cat.fit(X_cat[:256], y_cat[:256])
+        if name.startswith("Extra"):
+            est_cat.fit(X_cat, y_cat)
+            assert est_cat.tree_.node_count >= 1
+        else:
+            with pytest.raises(
+                ValueError,
+                match=(
+                    "Categorical feature 0 has 257 categories, but at most 256 "
+                    "are supported with splitter='best'"
+                ),
+            ):
+                est_cat.fit(X_cat, y_cat)
 
     # non positive target for Poisson splitting Criterion
     est = DecisionTreeRegressor(criterion="poisson")
-    with pytest.raises(ValueError, match="y is not positive.*Poisson"):
-        est.fit([[0, 1, 2]], [0, 0, 0])
+    with pytest.raises(ValueError, match="y is not strictly positive.*Poisson"):
+        est.fit([[0], [1], [2]], [0, 0, 0])
     with pytest.raises(ValueError, match="Some.*y are negative.*Poisson"):
-        est.fit([[0, 1, 2]], [5, -0.1, 2])
+        est.fit([[0], [1], [2]], [5, -0.1, 2])
 
 
 def test_min_samples_split():
@@ -1164,6 +1177,26 @@ def test_sample_weight_invalid():
     )
     with pytest.raises(TypeError, match=expected_err):
         clf.fit(X, y, sample_weight=sample_weight)
+
+
+@pytest.mark.parametrize("Tree", ALL_TREES.values())
+def test_sample_weight_without_input_check(Tree):
+    """With check_input=False, sample weights are not validated but still
+    converted (e.g. integer bootstrap counts of forests) and shape-checked."""
+    X = np.arange(100, dtype=np.float32)[:, np.newaxis]
+    y = np.repeat([0.0, 1.0], 50)
+    sample_weight = np.random.RandomState(0).randint(0, 3, size=100)
+
+    tree = Tree(random_state=0).fit(X, y, sample_weight=sample_weight)
+    tree_unchecked = Tree(random_state=0).fit(
+        X, y, sample_weight=sample_weight, check_input=False
+    )
+    assert_array_equal(tree.predict(X), tree_unchecked.predict(X))
+
+    with pytest.raises(ValueError, match="sample_weight.shape"):
+        Tree(random_state=0).fit(
+            X, y, sample_weight=sample_weight[:-1], check_input=False
+        )
 
 
 @pytest.mark.parametrize("name", CLF_TREES)
@@ -1706,7 +1739,7 @@ def test_no_sparse_y_support(name, csr_container):
     # Currently we don't support sparse y
     X, y = X_multilabel, csr_container(y_multilabel)
     TreeEstimator = ALL_TREES[name]
-    with pytest.raises(TypeError):
+    with pytest.raises(ValueError, match="sparse multilabel-indicator for y"):
         TreeEstimator(random_state=0).fit(X, y)
 
 
@@ -2615,6 +2648,7 @@ def test_missing_values_best_splitter_missing_both_classes_has_nan(criterion):
 )
 def test_missing_value_errors(sparse_container, tree):
     """Check unsupported configurations for missing values."""
+    tree = clone(tree)
 
     X = np.array([[1, 2, 3, 5, np.nan, 10, 20, 30, 60, np.nan]]).T
     y = np.array([0] * 5 + [1] * 5)
@@ -3105,12 +3139,6 @@ def test_no_sparse_with_categorical(name):
 
     Tree = ALL_TREES[name]
 
-    # TODO: ExtraTree defaults to splitter="random" which rejects categorical
-    # before the sparse check even runs — skip those here since that
-    # validation is tested separately.
-    if "ExtraTree" in name:
-        pytest.skip("ExtraTree uses random splitter; categorical rejected earlier")
-
     with pytest.raises(
         NotImplementedError, match="Categorical features not supported with sparse"
     ):
@@ -3142,15 +3170,18 @@ def test_fit_categorical_with_monotonic_constraint(Tree):
 
 
 def test_fit_categorical_with_absolute_error():
-    # Non-regression test: the categorical split-finding algorithm is not
-    # valid for criterion="absolute_error" (see gh-34578), so it should be
-    # rejected rather than silently return a possibly suboptimal split.
+    # Non-regression test: the best splitter's categorical split-finding
+    # algorithm is not valid for criterion="absolute_error" (see gh-34578), so it
+    # should be rejected rather than silently return a possibly suboptimal split.
     X = np.array([[0.0], [1.0], [0.0], [1.0]], dtype=np.float64)
     y = np.array([0.0, 1.0, 0.0, 1.0])
 
     with pytest.raises(
         ValueError,
-        match="Categorical features are not supported with criterion='absolute_error'",
+        match=(
+            "Categorical features with splitter='best' are not supported with "
+            "criterion='absolute_error'"
+        ),
     ):
         DecisionTreeRegressor(categorical_features=[0], criterion="absolute_error").fit(
             X, y
@@ -3263,6 +3294,43 @@ def test_predict_categorical_list_input(Tree):
 
     assert_array_equal(est.predict([["a"], ["b"]]), y[:2])
     assert_array_equal(est.predict([["a"], ["b"]], check_input=False), y[:2])
+
+
+@pytest.mark.parametrize("Tree", [DecisionTreeClassifier, DecisionTreeRegressor])
+def test_categorical_preprocessor_preserves_feature_order(Tree):
+    X = np.array(
+        [
+            [0.0, "a"],
+            [1.0, "a"],
+            [2.0, "a"],
+            [3.0, "a"],
+        ],
+        dtype=object,
+    )
+    y = np.array([0, 0, 1, 1])
+
+    est = Tree(categorical_features=[1], random_state=0).fit(X, y)
+
+    assert est.tree_.feature[0] == 0
+    assert_array_equal(est.tree_._n_categories, [-1, 1])
+    assert_array_equal(est.predict(X), y)
+
+
+@pytest.mark.parametrize("Tree", [DecisionTreeClassifier, DecisionTreeRegressor])
+def test_categorical_preprocessor_nullable_numerical_feature(Tree):
+    pd = pytest.importorskip("pandas")
+
+    X = pd.DataFrame(
+        {
+            "f_num": pd.Series([0, 1, pd.NA, -1], dtype="Int64"),
+            "f_cat": pd.Categorical(["a", "a", "b", "b"]),
+        }
+    )
+    y = np.array([0, 0, 1, 1])
+
+    est = Tree(categorical_features="from_dtype", random_state=0).fit(X, y)
+
+    assert_array_equal(est.predict(X), y)
 
 
 @pytest.mark.parametrize("Tree", [DecisionTreeClassifier, DecisionTreeRegressor])
@@ -3443,6 +3511,195 @@ def test_categorical_split_exact_tree():
     assert reg.get_depth() == 2
     assert_allclose(tree_reg.impurity[tree_reg.children_left == TREE_LEAF], 0.0)
     assert_array_equal(reg.predict(X_test), [0.0, 0.0, 5.0, 10.0])
+
+
+@pytest.mark.parametrize(
+    "Tree,y,X",
+    [
+        # Binary classification: y is 0 for even categories, 1 for odd
+        # (y = category % 2). The target depends on the category, so a good split
+        # should lower impurity.
+        (
+            ExtraTreeClassifier,
+            (np.arange(8, dtype=np.intp) % 2).astype(np.float64),
+            np.arange(8, dtype=np.float64).reshape(-1, 1),
+        ),
+        # Same even/odd target as above, but with ExtraTreeRegressor (single output).
+        (
+            ExtraTreeRegressor,
+            (np.arange(8, dtype=np.intp) % 2).astype(np.float64),
+            np.arange(8, dtype=np.float64).reshape(-1, 1),
+        ),
+        # Three-class classification: ExtraTree allows this; DecisionTree with
+        # splitter='best' does not.
+        (
+            ExtraTreeClassifier,
+            np.array([0, 1, 2, 0, 1, 2]),
+            np.array([[0.0], [1.0], [2.0], [3.0], [4.0], [5.0]], dtype=np.float64),
+        ),
+        # Two target columns: ExtraTree allows this; DecisionTree with splitter='best'
+        # does not.
+        (
+            ExtraTreeRegressor,
+            np.array(
+                [
+                    [0.0, 1.0],
+                    [1.0, 2.0],
+                    [2.0, 0.0],
+                    [0.0, 1.0],
+                    [1.0, 2.0],
+                    [2.0, 0.0],
+                ]
+            ),
+            np.array([[0.0], [1.0], [2.0], [3.0], [4.0], [5.0]], dtype=np.float64),
+        ),
+    ],
+    ids=["clf-binary", "reg-binary", "clf-multiclass", "reg-multioutput"],
+)
+def test_random_splitter_categorical(Tree, y, X):
+    """ExtraTree hash splits on categorical features fit and route correctly.
+
+    The first two cases use a binary target derived from category parity
+    (even categories -> 0, odd -> 1), so the chosen split should reduce
+    impurity and score above the root predictor.
+
+    The last two cases use target shapes that ``DecisionTree*`` rejects when
+    ``splitter='best'`` (multiclass classification and multi-output regression).
+    """
+    est = Tree(
+        random_state=0,
+        max_depth=1,
+        categorical_features=[0],
+    ).fit(X, y)
+    est_same = Tree(
+        random_state=0,
+        max_depth=1,
+        categorical_features=[0],
+    ).fit(X, y)
+
+    tree = est.tree_
+    assert tree.node_count == 3
+    assert tree.split_kind[0] == SPLIT_CATEGORICAL_HASH
+    assert tree.n_node_samples[1] > 0
+    assert tree.n_node_samples[2] > 0
+
+    # The selected hash split should reduce impurity relative to the root.
+    assert tree.impurity[1] < tree.impurity[0]
+    assert tree.impurity[2] < tree.impurity[0]
+    weighted_impurity = tree.impurity * tree.n_node_samples / tree.n_node_samples[0]
+    assert weighted_impurity[1] + weighted_impurity[2] < weighted_impurity[0]
+
+    # A non-trivial split should beat the root/constant predictor.
+    # Classification uses accuracy (chance ~0.5 on balanced binary). Regression
+    # uses R^2, where the constant-mean baseline scores 0; with a single random
+    # hash attempt we only require a positive improvement.
+    if hasattr(est, "classes_"):
+        assert est.score(X, y) > 0.55
+    else:
+        assert est.score(X, y) > 0.0
+
+    node_indicator = est.decision_path(X)
+    path_leaves = node_indicator.indices[node_indicator.indptr[1:] - 1]
+    assert_array_equal(path_leaves, est.apply(X))
+    assert_array_equal(est.apply(X), est_same.apply(X))
+    assert_array_equal(est.predict(X), est_same.predict(X))
+
+
+@pytest.mark.parametrize(
+    "Tree",
+    [ExtraTreeClassifier, ExtraTreeRegressor, DecisionTreeClassifier],
+    ids=["ExtraTreeClassifier", "ExtraTreeRegressor", "DecisionTree-random"],
+)
+def test_random_splitter_high_cardinality_categorical(Tree):
+    """Random splitter accepts >256 categories via hash splits."""
+    n_categories = 500
+    # Include every level so cardinality is deterministic (>256), not sampled.
+    X = np.arange(n_categories).reshape(-1, 1)
+    y = X[:, 0] % 2
+    # DecisionTree defaults to splitter='best'; force random.
+    tree_kwargs = (
+        {"splitter": "random"} if issubclass(Tree, DecisionTreeClassifier) else {}
+    )
+
+    est = Tree(
+        random_state=0,
+        max_depth=1,
+        categorical_features=[0],
+        **tree_kwargs,
+    ).fit(X, y)
+    est_same = Tree(
+        random_state=0,
+        max_depth=1,
+        categorical_features=[0],
+        **tree_kwargs,
+    ).fit(X, y)
+
+    tree = est.tree_
+    assert tree.node_count == 3
+    assert tree.split_kind[0] == SPLIT_CATEGORICAL_HASH
+    assert tree.n_node_samples[1] > 0
+    assert tree.n_node_samples[2] > 0
+    assert_array_equal(est.apply(X), est_same.apply(X))
+    assert_array_equal(est.predict(X), est_same.predict(X))
+
+
+def test_random_splitter_categorical_no_empty_child_underfitting():
+    """Hash-seed retries must prevent empty-child underfitting.
+
+    Without retries, a random categorical hash can send every category in a
+    low-cardinality node to the same child, reject the split, and leave the
+    tree underfit. See:
+    https://github.com/scikit-learn/scikit-learn/pull/33972#discussion_r3711392062
+    """
+    y = np.arange(1000)
+    X = y.reshape(-1, 1)
+    fitted_tree = DecisionTreeRegressor(
+        splitter="random",
+        categorical_features=[0],
+        random_state=0,
+    ).fit(X, y)
+    assert fitted_tree.tree_.n_leaves == X.shape[0], (
+        f"Fewer leaves than data points: {fitted_tree.tree_.n_leaves} < {X.shape[0]}"
+    )
+
+
+@pytest.mark.parametrize(
+    "Tree,y,match",
+    [
+        # DecisionTreeClassifier + 3 classes: splitter='best' only allows
+        # binary classification.
+        (
+            DecisionTreeClassifier,
+            np.array([0, 1, 2, 0, 1, 2]),
+            "binary classification",
+        ),
+        # DecisionTreeRegressor + 2 outputs: splitter='best' does not support
+        # multi-output targets.
+        (
+            DecisionTreeRegressor,
+            np.array(
+                [
+                    [0.0, 1.0],
+                    [1.0, 2.0],
+                    [2.0, 0.0],
+                    [0.0, 1.0],
+                    [1.0, 2.0],
+                    [2.0, 0.0],
+                ]
+            ),
+            "multi-output targets",
+        ),
+    ],
+    ids=["multiclass-classification", "multioutput-regression"],
+)
+def test_decision_tree_best_splitter_rejects_categorical_limits(Tree, y, match):
+    X = np.array([[0.0], [1.0], [2.0], [3.0], [4.0], [5.0]], dtype=np.float64)
+
+    with pytest.raises(ValueError, match=match):
+        Tree(
+            categorical_features=[0],
+            random_state=0,
+        ).fit(X, y)
 
 
 @pytest.mark.parametrize(

@@ -25,7 +25,7 @@ is always controlled by environment variables or `threadpoolctl` as explained be
 Note that some estimators can leverage all three kinds of parallelism at different
 points of their training and prediction methods.
 
-We describe these 3 types of parallelism in the following subsections in more details.
+We describe these 3 types of parallelism in the following subsections in more detail.
 
 Higher-level parallelism with joblib
 ....................................
@@ -74,7 +74,7 @@ what scikit-learn recommends) by using a context manager::
         # Your scikit-learn code here
 
 Please refer to the `joblib's docs
-<https://joblib.readthedocs.io/en/latest/parallel.html#thread-based-parallelism-vs-process-based-parallelism>`_
+<https://joblib.readthedocs.io/en/latest/user_guide/parallel.html#thread-based-parallelism-vs-process-based-parallelism>`_
 for more details.
 
 In practice, whether parallelism is helpful at improving runtime depends on
@@ -97,9 +97,9 @@ You can control the exact number of threads that are used either:
 - via the ``OMP_NUM_THREADS`` environment variable, for instance when:
   running a python script:
 
-  .. prompt:: bash $
+  .. code-block:: console
 
-      OMP_NUM_THREADS=4 python my_script.py
+      $ OMP_NUM_THREADS=4 python my_script.py
 
 - or via `threadpoolctl` as explained by `this piece of documentation
   <https://github.com/joblib/threadpoolctl/#setting-the-maximum-size-of-thread-pools>`_.
@@ -128,9 +128,9 @@ you can inspect how the number of threads effectively used by those libraries
 is affected when running the following command in a bash or zsh terminal
 for different values of `OMP_NUM_THREADS`:
 
-.. prompt:: bash $
+.. code-block:: console
 
-    OMP_NUM_THREADS=2 python -m threadpoolctl -i numpy scipy
+    $ OMP_NUM_THREADS=2 python -m threadpoolctl -i numpy scipy
 
 .. note::
     At the time of writing (2022), NumPy and SciPy packages which are
@@ -194,7 +194,7 @@ Note that:
 
 You will find additional details about joblib mitigation of oversubscription
 in `joblib documentation
-<https://joblib.readthedocs.io/en/latest/parallel.html#avoiding-over-subscription-of-cpu-resources>`_.
+<https://joblib.readthedocs.io/en/latest/user_guide/parallel.html#avoiding-over-subscription-of-cpu-resources>`_.
 
 You will find additional details about parallelism in numerical python libraries
 in `this document from Thomas J. Fan <https://thomasjpfan.github.io/parallelism-python-libraries-design/>`_.

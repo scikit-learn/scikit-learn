@@ -587,8 +587,6 @@ class BaseSearchCV(
         Only available if ``refit=True`` and the underlying estimator supports
         ``score_samples``.
 
-        .. versionadded:: 0.24
-
         Parameters
         ----------
         X : iterable
@@ -942,6 +940,7 @@ class BaseSearchCV(
             groups = params.pop("groups", None)
             # sample_weight is forwarded to the scorer if it's set and the scorer
             # accepts it (for _MultimetricScorer, if any scorer accepts it).
+            # Same for the callbacks that accepts it, for each hook.
             score_kwargs = {}
             if (
                 params.get("sample_weight") is not None
@@ -953,6 +952,9 @@ class BaseSearchCV(
                     "estimator": {"fit": params},
                     "splitter": {"split": {"groups": groups}},
                     "scorer": {"score": score_kwargs},
+                    "callback": self._get_manual_callback_params(
+                        params.get("sample_weight")
+                    ),
                 }
             )
         return routed_params
@@ -996,18 +998,19 @@ class BaseSearchCV(
             Instance of fitted estimator.
         """
         scorers, refit_metric = self._get_scorers()
+        root_callback_ctx = self._init_callback_context(
+            max_subtasks=1 + (self.refit is not False)  # refit can be str or callable
+        )
 
         X, y = indexable(X, y)
         params = _check_method_params(X, params=params)
         routed_params = self._get_routed_params_for_fit(params)
-
-        if (sample_weight := params.get("sample_weight")) is not None:
-            metadata_callbacks = {"sample_weight": sample_weight}
-        else:
-            metadata_callbacks = None
-        root_callback_ctx = self._init_callback_context(
-            max_subtasks=1 + (self.refit is not False)  # refit can be str or callable
-        ).call_on_fit_task_begin(estimator=self, X=X, y=y, metadata=metadata_callbacks)
+        root_callback_ctx.call_on_fit_task_begin(
+            estimator=self,
+            X=X,
+            y=y,
+            metadata=routed_params.callback.on_fit_task_begin,
+        )
 
         self._checked_cv_orig = check_cv(
             self.cv, y, classifier=is_classifier(self.estimator)
@@ -1023,7 +1026,7 @@ class BaseSearchCV(
 
         parallel = Parallel(n_jobs=self.n_jobs, pre_dispatch=self.pre_dispatch)
 
-        fit_and_score_kwargs = dict(
+        fit_score_and_callback_kwargs = dict(
             scorer=scorers,
             fit_params=routed_params.estimator.fit,
             score_params=routed_params.scorer.score,
@@ -1033,6 +1036,8 @@ class BaseSearchCV(
             return_parameters=False,
             error_score=self.error_score,
             verbose=self.verbose,
+            caller=self,
+            callback_params=routed_params.callback,
         )
         results = {}
         with parallel:
@@ -1090,9 +1095,8 @@ class BaseSearchCV(
                         parameters=parameters,
                         split_progress=(split_idx, n_splits),
                         candidate_progress=(cand_idx, n_candidates),
-                        **fit_and_score_kwargs,
-                        caller=self,
                         callback_ctx=evaluation_ctx,
+                        **fit_score_and_callback_kwargs,
                     )
                     for (
                         ((cand_idx, parameters), (split_idx, (train, test))),
@@ -1176,7 +1180,10 @@ class BaseSearchCV(
 
             with refit_subctx.propagate_callback_context(self.best_estimator_):
                 refit_subctx.call_on_fit_task_begin(
-                    estimator=self, X=X, y=y, metadata=metadata_callbacks
+                    estimator=self,
+                    X=X,
+                    y=y,
+                    metadata=routed_params.callback.on_fit_task_begin,
                 )
 
                 refit_start_time = time.time()
@@ -1191,7 +1198,10 @@ class BaseSearchCV(
                 self.feature_names_in_ = self.best_estimator_.feature_names_in_
 
             refit_subctx.call_on_fit_task_end(
-                estimator=self, X=X, y=y, metadata=metadata_callbacks
+                estimator=self,
+                X=X,
+                y=y,
+                metadata=routed_params.callback.on_fit_task_end,
             )
 
         # Store the only scorer not as a dict for single metric evaluation
@@ -1203,7 +1213,10 @@ class BaseSearchCV(
         self.cv_results_ = results
 
         root_callback_ctx.call_on_fit_task_end(
-            estimator=self, X=X, y=y, metadata=metadata_callbacks
+            estimator=self,
+            X=X,
+            y=y,
+            metadata=routed_params.callback.on_fit_task_end,
         )
 
         return self
@@ -1327,7 +1340,7 @@ class BaseSearchCV(
             splitter=self.cv,
             method_mapping=MethodMapping().add(caller="fit", callee="split"),
         )
-        return router
+        return self._add_callback_routing(router)
 
     def _sk_visual_block_(self):
         if hasattr(self, "best_estimator_"):
@@ -1437,9 +1450,6 @@ class GridSearchCV(BaseSearchCV):
         for an example of how to use ``refit=callable`` to balance model
         complexity and cross-validated score.
 
-        .. versionchanged:: 0.20
-            Support for callable added.
-
     cv : int, cross-validation generator or an iterable, default=None
         Determines the cross-validation splitting strategy.
         Possible inputs for cv are:
@@ -1456,9 +1466,6 @@ class GridSearchCV(BaseSearchCV):
 
         Refer :ref:`User Guide <cross_validation>` for the various
         cross-validation strategies that can be used here.
-
-        .. versionchanged:: 0.22
-            ``cv`` default value if None changed from 3-fold to 5-fold.
 
     verbose : int, default=0
         Controls the verbosity of information printed during fitting, with higher
@@ -1496,11 +1503,6 @@ class GridSearchCV(BaseSearchCV):
         However computing the scores on the training set can be computationally
         expensive and is not strictly required to select the parameters that
         yield the best generalization performance.
-
-        .. versionadded:: 0.19
-
-        .. versionchanged:: 0.21
-            Default value was changed from ``True`` to ``False``
 
     Attributes
     ----------
@@ -1610,8 +1612,6 @@ class GridSearchCV(BaseSearchCV):
 
         This is present only if ``refit`` is not False.
 
-        .. versionadded:: 0.20
-
     multimetric_ : bool
         Whether or not the scorers compute several metrics.
 
@@ -1624,8 +1624,6 @@ class GridSearchCV(BaseSearchCV):
         `best_estimator_` is defined (see the documentation for the `refit`
         parameter for more details) and that `best_estimator_` exposes
         `n_features_in_` when fit.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Only defined if
@@ -1747,8 +1745,6 @@ class RandomizedSearchCV(BaseSearchCV):
 
     Read more in the :ref:`User Guide <randomized_parameter_search>`.
 
-    .. versionadded:: 0.14
-
     Parameters
     ----------
     estimator : estimator object
@@ -1832,9 +1828,6 @@ class RandomizedSearchCV(BaseSearchCV):
         for an example of how to use ``refit=callable`` to balance model
         complexity and cross-validated score.
 
-        .. versionchanged:: 0.20
-            Support for callable added.
-
     cv : int, cross-validation generator or an iterable, default=None
         Determines the cross-validation splitting strategy.
         Possible inputs for cv are:
@@ -1851,9 +1844,6 @@ class RandomizedSearchCV(BaseSearchCV):
 
         Refer :ref:`User Guide <cross_validation>` for the various
         cross-validation strategies that can be used here.
-
-        .. versionchanged:: 0.22
-            ``cv`` default value if None changed from 3-fold to 5-fold.
 
     verbose : int, default = 0
         Controls the verbosity of information printed during fitting, with higher
@@ -1898,11 +1888,6 @@ class RandomizedSearchCV(BaseSearchCV):
         However computing the scores on the training set can be computationally
         expensive and is not strictly required to select the parameters that
         yield the best generalization performance.
-
-        .. versionadded:: 0.19
-
-        .. versionchanged:: 0.21
-            Default value was changed from ``True`` to ``False``
 
     Attributes
     ----------
@@ -2010,8 +1995,6 @@ class RandomizedSearchCV(BaseSearchCV):
 
         This is present only if ``refit`` is not False.
 
-        .. versionadded:: 0.20
-
     multimetric_ : bool
         Whether or not the scorers compute several metrics.
 
@@ -2024,8 +2007,6 @@ class RandomizedSearchCV(BaseSearchCV):
         `best_estimator_` is defined (see the documentation for the `refit`
         parameter for more details) and that `best_estimator_` exposes
         `n_features_in_` when fit.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Only defined if
@@ -2059,16 +2040,16 @@ class RandomizedSearchCV(BaseSearchCV):
     >>> from sklearn.datasets import load_iris
     >>> from sklearn.linear_model import LogisticRegression
     >>> from sklearn.model_selection import RandomizedSearchCV
-    >>> from scipy.stats import uniform
+    >>> from scipy.stats import loguniform
     >>> iris = load_iris()
-    >>> logistic = LogisticRegression(solver='saga', tol=1e-2, max_iter=200,
-    ...                               random_state=0)
-    >>> distributions = dict(C=uniform(loc=0, scale=4),
-    ...                      l1_ratio=[0, 1])
+    >>> logistic = LogisticRegression(
+    ...     solver='saga', tol=1e-2, max_iter=200, random_state=0
+    ... )
+    >>> distributions = dict(alpha=loguniform(a=1e-4, b=4), l1_ratio=[0, 1])
     >>> clf = RandomizedSearchCV(logistic, distributions, random_state=0)
     >>> search = clf.fit(iris.data, iris.target)
     >>> search.best_params_
-    {'C': np.float64(2.195...), 'l1_ratio': 1}
+    {'alpha': np.float64(0.0335...), 'l1_ratio': 1}
     """
 
     _parameter_constraints: dict = {

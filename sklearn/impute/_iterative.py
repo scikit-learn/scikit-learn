@@ -11,7 +11,7 @@ from scipy import stats
 from sklearn.base import _fit_context, clone
 from sklearn.impute._base import SimpleImputer, _BaseImputer, _check_inputs_dtype
 from sklearn.preprocessing import normalize
-from sklearn.utils import _safe_indexing, check_array, check_random_state
+from sklearn.utils import check_array, check_random_state, safe_indexing
 from sklearn.utils._indexing import _safe_assign
 from sklearn.utils._mask import _get_mask
 from sklearn.utils._missing import is_scalar_nan
@@ -62,8 +62,6 @@ class IterativeImputer(_BaseImputer):
     missing values as a function of other features in a round-robin fashion.
 
     Read more in the :ref:`User Guide <iterative_imputer>`.
-
-    .. versionadded:: 0.21
 
     .. versionchanged:: 1.10
         :class:`IterativeImputer` is no longer experimental and can be imported
@@ -154,16 +152,10 @@ class IterativeImputer(_BaseImputer):
         scalar. If array-like, expects shape `(n_features,)`, one min value for
         each feature. The default is `-np.inf`.
 
-        .. versionchanged:: 0.23
-           Added support for array-like.
-
     max_value : float or array-like of shape (n_features,), default=np.inf
         Maximum possible imputed value. Broadcast to shape `(n_features,)` if
         scalar. If array-like, expects shape `(n_features,)`, one max value for
         each feature. The default is `np.inf`.
-
-        .. versionchanged:: 0.23
-           Added support for array-like.
 
     verbose : int, default=0
         Verbosity flag, controls the debug messages that are issued
@@ -213,8 +205,6 @@ class IterativeImputer(_BaseImputer):
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -413,13 +403,13 @@ class IterativeImputer(_BaseImputer):
 
         missing_row_mask = mask_missing_values[:, feat_idx]
         if fit_mode:
-            X_train = _safe_indexing(
-                _safe_indexing(X_filled, neighbor_feat_idx, axis=1),
+            X_train = safe_indexing(
+                safe_indexing(X_filled, neighbor_feat_idx, axis=1),
                 ~missing_row_mask,
                 axis=0,
             )
-            y_train = _safe_indexing(
-                _safe_indexing(X_filled, feat_idx, axis=1),
+            y_train = safe_indexing(
+                safe_indexing(X_filled, feat_idx, axis=1),
                 ~missing_row_mask,
                 axis=0,
             )
@@ -430,8 +420,8 @@ class IterativeImputer(_BaseImputer):
             return X_filled, estimator
 
         # get posterior samples if there is at least one missing value
-        X_test = _safe_indexing(
-            _safe_indexing(X_filled, neighbor_feat_idx, axis=1),
+        X_test = safe_indexing(
+            safe_indexing(X_filled, neighbor_feat_idx, axis=1),
             missing_row_mask,
             axis=0,
         )

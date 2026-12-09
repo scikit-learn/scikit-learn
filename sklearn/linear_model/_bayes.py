@@ -14,7 +14,7 @@ from scipy.linalg import pinvh
 
 from sklearn.base import RegressorMixin, _fit_context
 from sklearn.linear_model._base import LinearModel, _preprocess_data
-from sklearn.utils import _safe_indexing
+from sklearn.utils import safe_indexing
 from sklearn.utils._param_validation import Interval
 from sklearn.utils.extmath import fast_logdet
 from sklearn.utils.validation import _check_sample_weight, validate_data
@@ -66,13 +66,9 @@ class BayesianRidge(RegressorMixin, LinearModel):
         Initial value for alpha (precision of the noise).
         If not set, alpha_init is 1/Var(y).
 
-        .. versionadded:: 0.22
-
     lambda_init : float, default=None
         Initial value for lambda (precision of the weights).
         If not set, lambda_init is 1.
-
-        .. versionadded:: 0.22
 
     compute_score : bool, default=False
         If True, compute the log marginal likelihood at each iteration of the
@@ -128,8 +124,6 @@ class BayesianRidge(RegressorMixin, LinearModel):
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -226,9 +220,6 @@ class BayesianRidge(RegressorMixin, LinearModel):
 
         sample_weight : ndarray of shape (n_samples,), default=None
             Individual weights for each sample.
-
-            .. versionadded:: 0.20
-               parameter *sample_weight* support to BayesianRidge.
 
         Returns
         -------
@@ -555,8 +546,6 @@ class ARDRegression(RegressorMixin, LinearModel):
     n_features_in_ : int
         Number of features seen during :term:`fit`.
 
-        .. versionadded:: 0.24
-
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -820,7 +809,7 @@ class ARDRegression(RegressorMixin, LinearModel):
         else:
             col_index = self.lambda_ < self.threshold_lambda
             X = X - self.X_offset_
-            X = _safe_indexing(X, indices=col_index, axis=1)
+            X = safe_indexing(X, indices=col_index, axis=1)
             sigmas_squared_data = (np.dot(X, self.sigma_) * X).sum(axis=1)
             y_std = np.sqrt(sigmas_squared_data + (1.0 / self.alpha_))
             return y_mean, y_std
