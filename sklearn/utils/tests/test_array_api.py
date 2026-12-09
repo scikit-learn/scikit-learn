@@ -1190,6 +1190,25 @@ def test_swapaxes(namespace, device_name, dtype_name):
 
 
 @pytest.mark.parametrize(
+    "array, description",
+    [
+        (numpy.ma.masked_array([1.0, 2.0], mask=[True, False]), "masked array"),
+        (numpy.float64(3.0), "numpy scalar"),
+        (numpy.rec.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f8")]), "recarray"),
+    ],
+)
+def test_move_to_numpy_leaves_numpy_untouched(array, description):
+    """NumPy inputs are returned as-is when the target namespace is NumPy.
+
+    The general conversion path round trips through dlpack, which returns a plain
+    ``ndarray`` and so would drop a mask or a record dtype, for example of
+    ``GridSearchCV.cv_results_["param_*"]`` moved with ``move_estimator_to``.
+    """
+    assert move_to(array, xp=np_compat, device="cpu") is array
+    assert move_to(array, xp=numpy, device=None) is array
+
+
+@pytest.mark.parametrize(
     "estimator, n_classes, scoring, target_dtype",
     [
         (Ridge(), None, ["r2", "neg_mean_absolute_error"], numpy.float32),
