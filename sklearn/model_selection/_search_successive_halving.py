@@ -110,7 +110,7 @@ class BaseSuccessiveHalving(BaseSearchCV):
             StrOptions({"exhaust", "smallest"}),
         ],
         "resource": [str],
-        "factor": [Interval(Real, 0, None, closed="neither")],
+        "factor": [Interval(Real, 1, None, closed="neither")],
         "aggressive_elimination": ["boolean"],
     }
     _parameter_constraints.pop("pre_dispatch")  # not used in this class

@@ -29,6 +29,7 @@ from sklearn.model_selection.tests.test_search import (
     check_cv_results_keys,
 )
 from sklearn.svm import SVC, LinearSVC
+from sklearn.utils._param_validation import InvalidParameterError
 from sklearn.utils._testing import skip_if_use_threading_backend_with_high_parallelism
 
 
@@ -909,3 +910,13 @@ def test_halving_random_search_list_of_dicts():
         for i in range(n_candidates_all)
         if all_cv_results["param_kernel"][i] == "rbf"
     )
+
+
+@pytest.mark.parametrize("SearchCV", [HalvingGridSearchCV, HalvingRandomSearchCV])
+@pytest.mark.parametrize("factor", [0.5, 1])
+def test_factor_must_be_greater_than_one(SearchCV, factor):
+    """Check that factor <= 1 raises InvalidParameterError."""
+    X, y = make_classification(n_samples=20, n_features=4, random_state=0)
+    search = SearchCV(FastClassifier(), {"a": [1, 2]}, factor=factor)
+    with pytest.raises(InvalidParameterError, match="factor"):
+        search.fit(X, y)
