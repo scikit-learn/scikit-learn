@@ -5,6 +5,8 @@
   input. With `degree=0` and `extrapolation="constant"`, values out of the
   fitted range raised an error, or were encoded as zeros below the range with
   `sparse_output=True`. `degree=0` also failed with `extrapolation="periodic"`
-  and `sparse_output=True`. With `handle_missing="zeros"`, infinite values were
-  accepted and gave infinite or NaN outputs: they now raise an error.
+  and `sparse_output=True`. float32 `X` with `sample_weight` and
+  `knots="quantile"` failed in `transform`. With `handle_missing="zeros"`,
+  infinite values were accepted and gave infinite or NaN outputs: they now raise
+  an error.
   By :user:`Arthur Lacote <cakedev0>`.
