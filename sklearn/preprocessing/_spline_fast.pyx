@@ -4,8 +4,10 @@
 from cython cimport floating
 from cython.parallel cimport parallel, prange
 from libc.math cimport isnan
-from libc.stdlib cimport free, malloc
 
+import numpy as np
+
+from sklearn.utils._openmp_helpers cimport omp_get_thread_num
 from sklearn.utils._typedefs cimport float32_t, float64_t, int32_t, intp_t
 
 
@@ -129,10 +131,13 @@ def _spline_transform_dense(
         intp_t n_cols = n_splines - 1 + include_bias
         intp_t sample_idx, feature_idx, first, col, r
         float64_t x
-        float64_t* values = NULL
+        float64_t* values
+        # One row per thread, with 8 unused items (64 bytes) at the end of each
+        # row so that two threads never write to the same cache line.
+        float64_t[:, ::1] buffers = np.empty((n_threads, degree + 9))
 
     with nogil, parallel(num_threads=n_threads):
-        values = <float64_t*> malloc((degree + 1) * sizeof(float64_t))
+        values = &buffers[omp_get_thread_num(), 0]
         for sample_idx in prange(n_samples, schedule="static"):
             for feature_idx in range(n_features):
                 x = X[sample_idx, feature_idx]
@@ -149,7 +154,6 @@ def _spline_transform_dense(
                     # The last spline is dropped when include_bias=False.
                     if col < n_cols:
                         out[sample_idx, feature_idx * n_cols + col] += values[r]
-        free(values)
 
 
 def _spline_transform_sparse(
@@ -179,10 +183,13 @@ def _spline_transform_sparse(
         intp_t n_cols = n_splines - 1 + include_bias
         intp_t sample_idx, feature_idx, first, col, r, pos
         float64_t x
-        float64_t* values = NULL
+        float64_t* values
+        # One row per thread, with 8 unused items (64 bytes) at the end of each
+        # row so that two threads never write to the same cache line.
+        float64_t[:, ::1] buffers = np.empty((n_threads, degree + 9))
 
     with nogil, parallel(num_threads=n_threads):
-        values = <float64_t*> malloc((degree + 1) * sizeof(float64_t))
+        values = &buffers[omp_get_thread_num(), 0]
         for sample_idx in prange(n_samples, schedule="static"):
             for feature_idx in range(n_features):
                 pos = feature_idx * (degree + 1)
@@ -206,4 +213,3 @@ def _spline_transform_sparse(
                     else:
                         data[sample_idx, pos + r] = 0.0
                         indices[sample_idx, pos + r] = feature_idx * n_cols
-        free(values)
