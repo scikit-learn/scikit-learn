@@ -8,10 +8,8 @@
 Version 1.10
 ============
 
-..
-  -- UNCOMMENT WHEN 1.10.0 IS RELEASED --
-  For a short description of the main highlights of the release, please refer to
-  :ref:`sphx_glr_auto_examples_release_highlights_plot_release_highlights_1_10_0.py`.
+For a short description of the main highlights of the release, please refer to
+:ref:`sphx_glr_auto_examples_release_highlights_plot_release_highlights_1_10_0.py`.
 
 
 .. include:: changelog_legend.inc
@@ -253,6 +251,16 @@ more details.
   metric accepts it and metadata routing and auto-requests are enabled via
   :func:`~sklearn.set_config`.
   By :user:`Stefanie Senger <StefanieSenger>`. :pr:`35099`
+
+- |Fix| :class:`~preprocessing.StandardScaler`, :class:`~linear_model.LogisticRegression`,
+  :class:`~linear_model.LogisticRegressionCV`, :class:`~linear_model.LassoCV`,
+  :class:`~linear_model.ElasticNetCV` and :class:`~calibration.CalibratedClassifierCV`
+  no longer raise a `TypeError` when `sample_weight` is requested as `False`, for
+  example with `set_fit_request(sample_weight=False)`, and no sample weights are
+  passed. Third-party estimators that call
+  :func:`~utils.metadata_routing.process_routing` with `sample_weight=None` are fixed
+  as well.
+  By :user:`François Paugam <FrancoisPgm>`. :pr:`35606`
 
 Callbacks
 ---------
@@ -594,6 +602,12 @@ Callbacks
   and ``"saga"`` solvers, which will continue to run at the same speed.
   By :user:`Itamar Turner-Trauring <itamarst>`. :pr:`34659`
 
+- |Efficiency| The solver `"newton-cd"` of :class:`linear_model.LogisticRegression` is now faster
+  for multiclass problems with `fit_intercept=True`. For sparse `X`, the speed-up is
+  about an order of magnitude and the fit time is now of the same order as with
+  `fit_intercept=False`.
+  By :user:`Christian Lorentzen <lorentzenchr>`. :pr:`35558`
+
 - |Enhancement| :class:`linear_model.PoissonRegressor`, :class:`linear_model.GammaRegressor` and
   :class:`linear_model.TweedieRegressor` got a new solver: `solver="newton-cg"`.
   This is the same Newton conjugate gradient solver, a.k.a. truncated Newton, that is
@@ -914,4 +928,26 @@ Callbacks
 Thanks to everyone who has contributed to the maintenance and improvement of
 the project since version 1.9, including:
 
-TODO: update at the time of the release.
+Abhimanyu Singh Shekhawat, Adam Li, Aditya Chaudhary, Adrin Jalali, Ajay Raj,
+Akshita Sure, Alex Kuleshov, Alireza, Amine Abdellaziz, Amineh Dadsetan, Anne
+Beyer, antoinebaker, Anton Karpov, Arthur Lacote, Arturo Amor, Arya Topale,
+Ayush, baynecheke, blank-0007, Bora Yongacoglu, Bru, camxx44, Charlie
+Tonneslan, Cheryl Gabba, Christian Lorentzen, Christian Yoon, Christopher
+Boseak, Colin Watson, Daniel Herrera-Esposito, Daniel R. Cassar,
+david-cortes-intel, Dea María Léon, Direk Kakkar, Dongjin Choi, Dylan Perdigão,
+EdenRochmanSharabi, eeshsaxena, Elizabeth DuPre, Eric Hare, Eric Larson, Erwan
+Le Pennec, ethanglaser, fhoehle, François Paugam, Gaétan de Castellane, Gleb
+Popov, Guillaume Lemaitre, Harsh Kumar Singh, Hashirama Senju, Hayden
+Barolette, iivko, imKartik5451, Itamar Turner-Trauring, Jake Vanderplas,
+jasperjonkhans, jax, JAYANT DUBEY, Jim Crist-Harif, Josef Affourtit, Jérémie du
+Boisberranger, Karan Passi, Kiyarash Fazeli, Kropiunig, Lau, Lisa, Loic
+Esteve, Lucas Colley, Lucy Liu, Luke Brace, Malek Ben Salah, Marco Edward
+Gorelli, Martina Cvincekova, Michelle, Mohammad Hamza, Mohd Maaz Khan, Muneeb
+Rashid, Nandan Vallamdasu, Nguyen Cat Luong, Nicolas Salvy, noQbot, Olivier
+Grisel, Omar Salman, Pranav Negi, Punyak, Romain Clement, Roman Yurchak,
+Rudrendu Paul, Rugved Bane, Sanjay, Sarvesh V, Sepuri Sai Krishna, Shadow_Lu,
+Shruti Nath, Shubhan Chari, Simon-Martin Schröder, SinhSinh An, Soledad Galli,
+Stefanie Senger, Thomas J. Fan, Thomas Moreau, Tim Head, Tony Bagnall,
+Tweezky66, Vashita, Veer Tiwari, Venkata Naveen,
+Vinc3ntCyb3rpunk, Virgil Chan, wgu9, Xiao Yuan, Yann Lechelle, yi111, Yin Li,
+Yuvraj Chirag, ZeyuSun
