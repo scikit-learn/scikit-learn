@@ -10,8 +10,8 @@ import itertools
 from numbers import Integral, Real
 
 import numpy as np
-from scipy.spatial.distance import cdist
 from scipy.special import gammainc, logsumexp
+from scipy.spatial.distance import cdist
 
 from sklearn.base import BaseEstimator, _fit_context
 from sklearn.neighbors._ball_tree import BallTree
