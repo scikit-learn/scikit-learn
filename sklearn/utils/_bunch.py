@@ -68,3 +68,20 @@ class Bunch(dict):
         # Overriding __setstate__ to be a noop has the effect of
         # ignoring the pickled __dict__
         pass
+
+    def copy(self):
+        """Return a shallow copy of the Bunch.
+
+        Returns
+        -------
+        bunch_copy : Bunch
+            A shallow copy of the Bunch instance.
+        """
+        new_bunch = Bunch()
+        new_bunch.update(self)
+        new_bunch.__dict__.update(self.__dict__)
+        if "_deprecated_key_to_warnings" in self.__dict__:
+            new_bunch.__dict__["_deprecated_key_to_warnings"] = self.__dict__[
+                "_deprecated_key_to_warnings"
+            ].copy()
+        return new_bunch
