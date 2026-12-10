@@ -77,7 +77,7 @@ from sklearn.utils.fixes import CSR_CONTAINERS
         OrthogonalMatchingPursuitCV(),
         PoissonRegressor(),
         Ridge(),
-        RidgeCV(),
+        RidgeCV(alphas=np.logspace(-3, 3, 7)),
         pytest.param(
             SGDRegressor(tol=1e-15),
             marks=pytest.mark.xfail(reason="Insufficient precision."),
@@ -158,6 +158,10 @@ def test_balance_property(model, with_sample_weight, global_random_seed):
 @pytest.mark.filterwarnings("ignore:The default of 'normalize'")
 @pytest.mark.filterwarnings("ignore:lbfgs failed to converge")
 @pytest.mark.filterwarnings("ignore:A column-vector y was passed when a 1d array.*")
+@pytest.mark.filterwarnings(
+    "ignore:The optimal value for the regularization"
+    ":sklearn.exceptions.ConvergenceWarning"
+)
 @pytest.mark.parametrize(
     "Regressor",
     [
@@ -250,6 +254,10 @@ def test_linear_model_classifier_coef_shape(Classifier, params, n_classes):
         (RidgeCV, {}),
         (RidgeClassifierCV, {}),
     ],
+)
+@pytest.mark.filterwarnings(
+    "ignore:The optimal value for the regularization"
+    ":sklearn.exceptions.ConvergenceWarning"
 )
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_model_pipeline_same_dense_and_sparse(LinearModel, params, csr_container):

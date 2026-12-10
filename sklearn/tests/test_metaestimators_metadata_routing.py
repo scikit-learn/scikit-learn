@@ -969,6 +969,10 @@ def test_non_consuming_estimator_works(metaestimator):
 
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@pytest.mark.filterwarnings(
+    "ignore:The optimal value for the regularization"
+    ":sklearn.exceptions.ConvergenceWarning"
+)
 @config_context(enable_metadata_routing=True)
 def test_metadata_is_routed_correctly_to_scorer(metaestimator):
     """Test that any requested metadata is correctly routed to the underlying
@@ -1017,6 +1021,10 @@ def test_metadata_is_routed_correctly_to_scorer(metaestimator):
 
 
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@pytest.mark.filterwarnings(
+    "ignore:The optimal value for the regularization"
+    ":sklearn.exceptions.ConvergenceWarning"
+)
 @config_context(enable_metadata_routing=True)
 def test_metadata_is_routed_correctly_to_splitter(metaestimator):
     """Test that any requested metadata is correctly routed to the underlying
@@ -1107,6 +1115,10 @@ def test_metadata_routed_to_sub_estimator_in_pipeline(metaestimator):
 
 
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@pytest.mark.filterwarnings(
+    "ignore:The optimal value for the regularization"
+    ":sklearn.exceptions.ConvergenceWarning"
+)
 @config_context(enable_metadata_routing=True)
 def test_metadata_routed_to_group_splitter(metaestimator):
     """Test that groups are routed correctly if group splitter of CV estimator is used

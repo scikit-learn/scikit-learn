@@ -191,6 +191,10 @@ def test_stacking_regressor_drop_estimator():
     ],
 )
 @pytest.mark.parametrize("passthrough", [False, True])
+@pytest.mark.filterwarnings(
+    "ignore:The optimal value for the regularization"
+    ":sklearn.exceptions.ConvergenceWarning"
+)
 def test_stacking_regressor_diabetes(cv, final_estimator, predict_params, passthrough):
     # prescale the data to avoid convergence warning without using a pipeline
     # for later assert
@@ -398,6 +402,10 @@ def test_stacking_regressor_error(y, params, type_err, msg_err):
         ),
     ],
     ids=["StackingClassifier", "StackingRegressor"],
+)
+@pytest.mark.filterwarnings(
+    "ignore:The optimal value for the regularization"
+    ":sklearn.exceptions.ConvergenceWarning"
 )
 def test_stacking_randomness(estimator, X, y):
     # checking that fixing the random state of the CV will lead to the same
@@ -648,6 +656,10 @@ def test_stacking_prefit_error(stacker, X, y):
         (make_regression, StackingRegressor, LinearRegression),
     ],
 )
+@pytest.mark.filterwarnings(
+    "ignore:The optimal value for the regularization"
+    ":sklearn.exceptions.ConvergenceWarning"
+)
 def test_stacking_without_n_features_in(make_dataset, Stacking, Estimator):
     # Stacking supports estimators without `n_features_in_`. Regression test
     # for #17353
@@ -845,6 +857,10 @@ def test_stacking_classifier_multilabel_auto_predict(stack_method, passthrough):
     ],
 )
 @pytest.mark.parametrize("passthrough", [True, False])
+@pytest.mark.filterwarnings(
+    "ignore:The optimal value for the regularization"
+    ":sklearn.exceptions.ConvergenceWarning"
+)
 def test_get_feature_names_out(
     stacker, feature_names, X, y, expected_names, passthrough
 ):
