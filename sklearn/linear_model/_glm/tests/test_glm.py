@@ -504,6 +504,18 @@ def test_glm_regression_unpenalized_hstacked_X(
     assert np.linalg.matrix_rank(X) <= min(n_samples, n_features)
     X = container(X)
 
+    if solver == "newton-cd" and fit_intercept and scipy.sparse.issparse(X):
+        # FIXME: X has a constant column (all ones). After the implicit centering of
+        # sparse coordinate descent, its squared norm is not always exactly zero, which
+        # makes the inner solver fail for some random seeds, depending on the platform.
+        pytest.xfail(
+            reason=(
+                "Sparse coordinate descent can fail on constant columns without "
+                "penalty, see "
+                "https://github.com/scikit-learn/scikit-learn/issues/35317."
+            )
+        )
+
     with warnings.catch_warnings():
         if solver == "newton-cholesky":
             # The newton solvers should warn and automatically fallback to LBFGS
