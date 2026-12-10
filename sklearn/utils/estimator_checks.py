@@ -70,6 +70,7 @@ from sklearn.utils._array_api import (
     NamespaceAndDevice,
     _atol_for_type,
     _max_precision_float_dtype,
+    _stores_fitted_attributes_as_numpy,
     assert_same_namespace_and_device,
     get_namespace,
     move_to,
@@ -411,13 +412,23 @@ def _yield_array_api_checks(estimator, only_numpy=False):
                     other_ns_and_device="string",
                     dtype_name=dtype_name,
                 )
-        # 4. Namespace/device consistency between fit and predict/transform
-        # Only test with one namespace to keep costs down
-        # There should be no dependency on the exact namespace used.
-        yield partial(
-            check_array_api_same_namespace,
-            array_namespace="array_api_strict",
-        )
+        # 4. Namespace/device consistency between fit and predict/transform Only test
+        # with one namespace to keep costs down There should be no dependency on the
+        # exact namespace used.
+        #
+        # TODO(#34604): estimators that store fitted attributes as NumPy do not raise if
+        # an array from another namespace is passed, they follow `X`. Remove this
+        # condition and the old check once all estimators do so.
+        if _stores_fitted_attributes_as_numpy(estimator):
+            yield partial(
+                check_array_api_cross_namespace_inference,
+                array_namespace="array_api_strict",
+            )
+        else:
+            yield partial(
+                check_array_api_same_namespace,
+                array_namespace="array_api_strict",
+            )
 
 
 def _yield_all_checks(estimator, legacy: bool):
@@ -1213,11 +1224,22 @@ def check_array_api_input(
         key: value for key, value in vars(est).items() if isinstance(value, np.ndarray)
     }
 
-    # Fitted array attributes follow `X`, except `classes_`, which follows `y`.
+    # TODO(#34604): remove this, and the old branch below, together with
+    # `_NUMPY_FITTED_ATTRS`.
+    stores_numpy = _stores_fitted_attributes_as_numpy(est_xp)
+
     for attribute_name, attribute_value in array_attributes.items():
         est_xp_attr = getattr(est_xp, attribute_name)
-        expected = y_xp if attribute_name == "classes_" else X_xp
-        assert_same_namespace_and_device(est_xp_attr, expected, name=attribute_name)
+        if stores_numpy:
+            # All fitted arrays are NumPy arrays, `classes_` included.
+            assert isinstance(est_xp_attr, np.ndarray), (
+                f"'{attribute_name}' should be a NumPy array, got {type(est_xp_attr)}"
+            )
+        else:
+            # Fitted array attributes follow `X`, except `classes_`, which follows
+            # `y`.
+            expected = y_xp if attribute_name == "classes_" else X_xp
+            assert_same_namespace_and_device(est_xp_attr, expected, name=attribute_name)
 
         est_xp_attr_np = move_to(est_xp_attr, xp=np, device="cpu")
         if check_values:
@@ -1439,6 +1461,64 @@ def check_array_api_same_namespace(
                 f"different array namespace than the one used during fit. "
                 f"Add a call to check_same_namespace() at the start of "
                 f"{method_name} to fix this."
+            )
+
+
+def check_array_api_cross_namespace_inference(
+    name, estimator_orig, array_namespace, device_name=None
+):
+    """Check that inference output follows `X`, whatever namespace was used to fit."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, "float64")
+
+    X, y = make_classification(n_samples=30, n_features=10, random_state=42)
+    X = X.astype("float64", copy=False)
+    X = _enforce_estimator_tags_X(estimator_orig, X)
+    y = _enforce_estimator_tags_y(estimator_orig, y)
+    X_xp = xp.asarray(X, device=device)
+    y_xp = xp.asarray(y, device=device)
+
+    est_np = clone(estimator_orig)
+    set_random_state(est_np)
+    est_xp = clone(estimator_orig)
+    set_random_state(est_xp)
+
+    with config_context(array_api_dispatch=False):
+        est_np.fit(X, y)
+    with config_context(array_api_dispatch=True):
+        est_xp.fit(X_xp, y_xp)
+
+    methods = (
+        "decision_function",
+        "predict",
+        "predict_log_proba",
+        "predict_proba",
+    )
+    atol = _atol_for_type(X.dtype)
+
+    for method_name in methods:
+        if getattr(est_np, method_name, None) is None:
+            continue
+        err_msg = f"{name}.{method_name}()"
+
+        with config_context(array_api_dispatch=False):
+            expected = getattr(est_np, method_name)(X)
+
+        with config_context(array_api_dispatch=True):
+            # Fitted on `xp`, called with NumPy.
+            result = getattr(est_xp, method_name)(X)
+            assert isinstance(result, np.ndarray), (
+                f"{err_msg} called with NumPy input returned {type(result)}"
+            )
+            assert_allclose(result, expected, atol=atol, err_msg=err_msg)
+
+            # Fitted on NumPy, called with `xp`.
+            result = getattr(est_np, method_name)(X_xp)
+            assert_same_namespace_and_device(result, X_xp, name=err_msg)
+            assert_allclose(
+                move_to(result, xp=np, device="cpu"),
+                expected,
+                atol=atol,
+                err_msg=err_msg,
             )
 
 

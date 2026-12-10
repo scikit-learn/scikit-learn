@@ -1,4 +1,5 @@
 import os
+import pickle
 from functools import partial
 
 import numpy
@@ -9,13 +10,15 @@ from numpy.testing import assert_allclose
 from scipy.special import expit, logit
 
 from sklearn._config import config_context
-from sklearn.base import BaseEstimator, is_classifier
+from sklearn.base import BaseEstimator, _fit_context, is_classifier
 from sklearn.datasets import make_classification, make_regression
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.linear_model import Ridge, RidgeClassifier
 from sklearn.model_selection import cross_validate
 from sklearn.pipeline import FunctionTransformer, make_pipeline
+from sklearn.utils import _array_api
 from sklearn.utils._array_api import (
+    _NUMPY_FITTED_ATTRS,
     _add_to_diagonal,
     _asarray_with_order,
     _atol_for_type,
@@ -25,6 +28,7 @@ from sklearn.utils._array_api import (
     _estimator_with_converted_arrays,
     _expit,
     _fill_diagonal,
+    _get_fitted_attribute,
     _interp,
     _is_numpy_namespace,
     _logit,
@@ -585,6 +589,192 @@ def test_convert_estimator_to_array_api_strict():
 
         assert get_namespace(new_est.X_)[0] == xp
         assert get_namespace(new_est.X_dict_["X"])[0] == xp
+
+
+class FitContextEstimator(BaseEstimator):
+    """Estimator whose `fit` is decorated with `_fit_context`."""
+
+    _parameter_constraints = {"init": ["array-like", None]}
+
+    def __init__(self, init=None):
+        self.init = init
+
+    @_fit_context(prefer_skip_nested_validation=True)
+    def fit(self, X, y=None):
+        self.X_ = X
+        self.X_dict_ = {"X": X}
+        self.X_list_ = [X]
+        self.n_features_ = X.shape[1]
+        return self
+
+
+@pytest.fixture
+def fit_context_estimator_stores_numpy(monkeypatch):
+    """Let `FitContextEstimator` store its fitted attributes as NumPy arrays."""
+    monkeypatch.setattr(
+        _array_api,
+        "_NUMPY_FITTED_ATTRS",
+        _NUMPY_FITTED_ATTRS | {"FitContextEstimator"},
+    )
+
+
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
+@skip_if_array_api_compat_not_configured
+def test_fit_context_converts_fitted_attributes_to_numpy():
+    """Check that `_fit_context` converts the fitted attributes to NumPy when `fit`
+    returns."""
+    xp = pytest.importorskip("array_api_strict")
+    X_np = numpy.asarray([[1.3, 4.5]])
+
+    with config_context(array_api_dispatch=True):
+        init = xp.asarray([1.0, 2.0])
+        est = FitContextEstimator(init=init)
+        returned = est.fit(xp.asarray(X_np))
+
+    assert returned is est
+    assert isinstance(est.X_, numpy.ndarray)
+    assert isinstance(est.X_dict_["X"], numpy.ndarray)
+    assert isinstance(est.X_list_[0], numpy.ndarray)
+    assert_allclose(est.X_, X_np)
+    assert est.n_features_ == 2
+    # Constructor parameters are not fitted attributes: they are left as passed.
+    assert est.init is init
+
+
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
+@skip_if_array_api_compat_not_configured
+def test_fit_context_stores_native_fitted_attributes():
+    """Check that `_fit_context` keeps the original arrays of top-level fitted
+    attributes in `_native_fitted_attributes`, next to their NumPy conversion."""
+    xp = pytest.importorskip("array_api_strict")
+    X_np = numpy.asarray([[1.3, 4.5]])
+
+    with config_context(array_api_dispatch=True):
+        X = xp.asarray(X_np)
+        est = FitContextEstimator(init=xp.asarray([1.0, 2.0])).fit(X)
+        namespace, _, device = get_namespace_and_device(X)
+
+    # One entry per (namespace, device) the arrays came from; here a single one.
+    assert list(est._native_fitted_attributes) == [(namespace, device)]
+    native = est._native_fitted_attributes[(namespace, device)]
+
+    # Only top-level arrays are stored: not those inside a dict or a list, not
+    # constructor parameters (`init`), not non-array attributes (`n_features_`).
+    assert set(native) == {"X_"}
+
+    numpy_array, native_array = native["X_"]
+    # The NumPy half is the very object that the public attribute holds. This is what
+    # lets inference notice that the attribute was replaced after `fit`.
+    assert numpy_array is est.X_
+    assert isinstance(numpy_array, numpy.ndarray)
+    # The native half is the array that was passed to `fit`, not converted.
+    assert native_array is X
+
+
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
+@skip_if_array_api_compat_not_configured
+def test_fit_context_replaces_native_fitted_attributes_at_every_fit():
+    """Check that a refit replaces `_native_fitted_attributes` with a new dict."""
+    xp = pytest.importorskip("array_api_strict")
+
+    with config_context(array_api_dispatch=True):
+        est = FitContextEstimator()
+        est.fit(xp.asarray([[1.3, 4.5]]))
+        X_second = xp.asarray([[7.0, 8.0]])
+        est.fit(X_second)
+        namespace, _, device = get_namespace_and_device(X_second)
+
+    numpy_array, native_array = est._native_fitted_attributes[(namespace, device)]["X_"]
+    # Both halves come from the second fit, nothing is left over from the first.
+    assert native_array is X_second
+    assert numpy_array is est.X_
+
+
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
+@skip_if_array_api_compat_not_configured
+def test_fit_context_native_fitted_attributes_empty_for_numpy_input():
+    """Check that nothing is stored natively when `fit` is given NumPy arrays."""
+    with config_context(array_api_dispatch=True):
+        est = FitContextEstimator().fit(numpy.asarray([[1.3, 4.5]]))
+
+    assert est._native_fitted_attributes == {}
+
+
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
+@skip_if_array_api_compat_not_configured
+def test_move_estimator_to_drops_native_fitted_attributes():
+    """Check that an estimator moved with `move_estimator_to` starts without the
+    native copies of the original: they do not describe its own arrays."""
+    xp = pytest.importorskip("array_api_strict")
+
+    with config_context(array_api_dispatch=True):
+        X = xp.asarray([[1.3, 4.5]])
+        est = FitContextEstimator().fit(X)
+        namespace, _, device = get_namespace_and_device(X)
+        moved = move_estimator_to(est, namespace, device)
+
+    assert est._native_fitted_attributes
+    assert not hasattr(moved, "_native_fitted_attributes")
+
+
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
+@skip_if_array_api_compat_not_configured
+def test_native_fitted_attributes_are_not_pickled():
+    """Check that pickling drops `_native_fitted_attributes` and keeps the NumPy
+    fitted attributes."""
+    xp = pytest.importorskip("array_api_strict")
+
+    with config_context(array_api_dispatch=True):
+        est = FitContextEstimator().fit(xp.asarray([[1.3, 4.5]]))
+    assert est._native_fitted_attributes
+
+    unpickled = pickle.loads(pickle.dumps(est))
+
+    assert not hasattr(unpickled, "_native_fitted_attributes")
+    assert isinstance(unpickled.X_, numpy.ndarray)
+    assert_allclose(unpickled.X_, est.X_)
+    # Pickling must not remove the dict from the estimator that is pickled.
+    assert est._native_fitted_attributes
+
+
+@pytest.mark.usefixtures("fit_context_estimator_stores_numpy")
+@skip_if_array_api_compat_not_configured
+def test_get_fitted_attribute():
+    """Check that `_get_fitted_attribute` returns the native copy when it is current,
+    and otherwise moves the NumPy attribute to the requested namespace."""
+    xp = pytest.importorskip("array_api_strict")
+
+    with config_context(array_api_dispatch=True):
+        X = xp.asarray([[1.3, 4.5]])
+        est = FitContextEstimator().fit(X)
+        namespace, _, device = get_namespace_and_device(X)
+
+        # Native copy: the attribute has not changed since `fit`, so the array that
+        # was passed to `fit` comes back as it is, without a conversion.
+        assert _get_fitted_attribute(est, "X_", namespace, device) is X
+
+        # Fallback after the attribute was set again: the native copy is out of date
+        # and must not be used. The new value is moved to the requested namespace.
+        est.X_ = numpy.asarray([[7.0, 8.0]])
+        result = _get_fitted_attribute(est, "X_", namespace, device)
+        assert get_namespace_and_device(result)[0] == namespace
+        assert_allclose(_convert_to_numpy(result, xp), [[7.0, 8.0]])
+
+        # Fallback without native copies, as after unpickling.
+        unpickled = pickle.loads(pickle.dumps(FitContextEstimator().fit(X)))
+        assert not hasattr(unpickled, "_native_fitted_attributes")
+        result = _get_fitted_attribute(unpickled, "X_", namespace, device)
+        assert get_namespace_and_device(result)[0] == namespace
+        assert_allclose(_convert_to_numpy(result, xp), [[1.3, 4.5]])
+
+        # The NumPy namespace never finds a native copy, and gets NumPy arrays back.
+        result = _get_fitted_attribute(est, "X_", np_compat, "cpu")
+        assert isinstance(result, numpy.ndarray)
+
+        # Attributes that are not arrays are returned as they are.
+        assert _get_fitted_attribute(est, "n_features_", namespace, device) == 2
+        est.intercept_ = 0.0
+        assert _get_fitted_attribute(est, "intercept_", namespace, device) == 0.0
 
 
 @skip_if_array_api_compat_not_configured

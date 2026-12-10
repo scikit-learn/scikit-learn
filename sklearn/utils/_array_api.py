@@ -1042,7 +1042,7 @@ def _convert_to_numpy(array, xp):
     return numpy.asarray(array)
 
 
-def _estimator_with_converted_arrays(estimator, converter):
+def _estimator_with_converted_arrays(estimator, converter, recurse_estimators=True):
     """Create a new estimator with converted array attributes.
 
     All attributes that are arrays will be converted using the provided converter.
@@ -1054,6 +1054,10 @@ def _estimator_with_converted_arrays(estimator, converter):
 
     converter : callable
         Callable that takes an array attribute and returns the converted array.
+
+    recurse_estimators : bool, default=True
+        Whether to descend into nested estimators. If False, nested estimators
+        are returned unchanged.
 
     Returns
     -------
@@ -1074,13 +1078,14 @@ def _estimator_with_converted_arrays(estimator, converter):
 
     if estimator_type is dict:
         return {
-            k: _estimator_with_converted_arrays(v, converter)
+            k: _estimator_with_converted_arrays(v, converter, recurse_estimators)
             for k, v in estimator.items()
         }
 
     if estimator_type in (list, tuple, set, frozenset):
         return estimator_type(
-            _estimator_with_converted_arrays(v, converter) for v in estimator
+            _estimator_with_converted_arrays(v, converter, recurse_estimators)
+            for v in estimator
         )
 
     if hasattr(estimator, "__dlpack__") or isinstance(
@@ -1091,8 +1096,14 @@ def _estimator_with_converted_arrays(estimator, converter):
     if not hasattr(estimator, "get_params") or isinstance(estimator, type):
         return estimator
 
+    if not recurse_estimators:
+        return estimator
+
     new_estimator = clone(estimator)
     for key, attribute in vars(estimator).items():
+        # The native copies of `estimator` do not describe the arrays of the clone.
+        if key == "_native_fitted_attributes":
+            continue
         attribute = _estimator_with_converted_arrays(attribute, converter)
         setattr(new_estimator, key, attribute)
     return new_estimator
@@ -1122,6 +1133,139 @@ def move_estimator_to(estimator, xp, device):
     return _estimator_with_converted_arrays(
         estimator, partial(move_to, xp=xp, device=device)
     )
+
+
+# Names of the estimator classes whose fitted attributes are stored as NumPy arrays.
+# The other estimators still read their fitted attributes in the namespace of `X`.
+# TODO(#34604): remove this once the inference methods of all estimators with array
+# API support use `_get_fitted_attribute`.
+_NUMPY_FITTED_ATTRS = frozenset(
+    {"LogisticRegression", "LogisticRegressionCV", "CalibratedClassifierCV"}
+)
+
+
+def _stores_fitted_attributes_as_numpy(estimator):
+    """Return whether the fitted attributes of `estimator` are stored as NumPy."""
+    return type(estimator).__name__ in _NUMPY_FITTED_ATTRS
+
+
+def _store_fitted_attributes_as_numpy(estimator):
+    """Store fitted attributes of `estimator` as NumPy arrays and keep original arrays.
+
+    This function is called at the end of every `fit`, so that the fitted attributes
+    (for example `coef_`) are stored in place as NumPy arrays whatever the namespace and
+    device of the data the estimator was fitted on. Does nothing if `array_api_dispatch`
+    is off, or if the class of `estimator` is not in `_NUMPY_FITTED_ATTRS`.
+
+    The original arrays are kept in `estimator._native_fitted_attributes`, a dict
+    with this structure::
+
+        {
+            (xp, device): {
+                name: (numpy_array, native_array),
+                ...
+            },
+            ...
+        }
+
+    - `(xp, device)`: the namespace and device of the original arrays. Arrays from
+    different libraries or devices are stored under different keys.
+    - `name`: the name of an attribute of `estimator`, for example `"coef_"`.
+    - `native_array`: the array that `fit` stored under `name`, unchanged.
+    - `numpy_array`: the array that `estimator.<name>` holds after the conversion.
+
+    Only attributes that were not NumPy arrays have an entry. The dict is replaced as
+    a whole at every call and is not pickled. See `_get_fitted_attribute` for how it
+    is used.
+
+    Parameters
+    ----------
+    estimator : estimator object
+        The estimator whose attributes are to be modified in place.
+    """
+    if not _stores_fitted_attributes_as_numpy(estimator):
+        return
+
+    if not get_config()["array_api_dispatch"]:
+        # Without dispatch every input has already been converted to NumPy by
+        # `check_array`, so there is nothing to do and no reason to pay for a walk.
+        return
+
+    converter = partial(move_to, xp=np_compat, device="cpu")
+    # Fit must not change constructor parameters, which also live in `vars()`.
+    params = estimator.get_params(deep=False)
+
+    native_arrays = {}
+    # `vars()` is a live view, so materialise it before assigning back into it.
+    for name, value in list(vars(estimator).items()):
+        # The native copies must stay native, so they are not converted.
+        if name in params or name == "_native_fitted_attributes":
+            continue
+        # Arrays that are not NumPy arrays are the ones to keep a native copy of.
+        if hasattr(value, "__dlpack__") and not isinstance(
+            value, (numpy.ndarray, numpy.generic)
+        ):
+            native_arrays[name] = value
+        converted = _estimator_with_converted_arrays(
+            value, converter, recurse_estimators=False
+        )
+
+        if converted is not value:
+            setattr(estimator, name, converted)
+
+    native_fitted_attributes = {}
+    for name, native_array in native_arrays.items():
+        xp, _, device = get_namespace_and_device(native_array)
+        native_fitted_attributes.setdefault((xp, device), {})[name] = (
+            getattr(estimator, name),
+            native_array,
+        )
+    estimator._native_fitted_attributes = native_fitted_attributes
+
+
+def _get_fitted_attribute(estimator, name, xp, device):
+    """Get fitted attribute `name` in `xp` and `device`, from its native copy if kept.
+
+    If `_store_fitted_attributes_as_numpy` kept a native copy of the attribute for
+    `xp` and `device`, and the attribute has not been set again since, that native
+    copy is returned without any transfer. Otherwise the NumPy attribute is moved to
+    `xp` and `device` with `move_to`, which copies it only if needed.
+
+    An attribute that is not an array, for example a Python float, is returned as it is.
+
+    The estimator is not changed.
+
+    Parameters
+    ----------
+    estimator : estimator object
+        A fitted estimator.
+
+    name : str
+        Name of a fitted attribute, for example `"coef_"`.
+
+    xp : namespace
+        Array API namespace of the result, typically the namespace of `X`.
+
+    device : device
+        Array API device of the result, typically the device of `X`.
+
+    Returns
+    -------
+    attribute : array of namespace `xp` on `device`, or any object
+        The value of the fitted attribute `name`.
+    """
+    numpy_array = getattr(estimator, name)
+    native_fitted_attributes = getattr(estimator, "_native_fitted_attributes", {})
+    entry = native_fitted_attributes.get((xp, device), {}).get(name)
+    if entry is not None:
+        stored_numpy_array, native_array = entry
+        # `is` compares objects, not values: it is false if `name` was set again.
+        if stored_numpy_array is numpy_array:
+            return native_array
+    if not hasattr(numpy_array, "__dlpack__"):
+        # Not an array (for example a float), so there is nothing to move.
+        return numpy_array
+    return move_to(numpy_array, xp=xp, device=device)
 
 
 def check_same_namespace(X, estimator, *, attribute, method):
