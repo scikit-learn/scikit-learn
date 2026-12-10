@@ -953,48 +953,58 @@ previously chosen dictionary elements.
 Bayesian Regression
 ===================
 
-Bayesian regression techniques can be used to include regularization
-parameters in the estimation procedure: the regularization parameter is
-not set in a hard sense but tuned to the data at hand.
+Bayesian regression techniques place the linear model in a probabilistic framework:
+the coefficients as well as the amount of regularization are treated as random
+variables. This has two practical consequences. First, the regularization is not set
+manually, but is estimated from the training data itself, without the need for
+cross-validation. Second, predictions come with a measure of uncertainty.
 
-This can be done by introducing `uninformative priors
-<https://en.wikipedia.org/wiki/Non-informative_prior#Uninformative_priors>`__
-over the hyper parameters of the model.
-The :math:`\ell_{2}` regularization used in :ref:`ridge_regression` is
-equivalent to finding a maximum a posteriori estimation under a Gaussian prior
-over the coefficients :math:`w` with precision :math:`\lambda^{-1}`.
-Instead of setting `\lambda` manually, it is possible to treat it as a random
-variable to be estimated from the data.
+To obtain a fully probabilistic model, the output :math:`y` is assumed to be Gaussian
+distributed with mean :math:`X w`:
 
-To obtain a fully probabilistic model, the output :math:`y` is assumed
-to be Gaussian distributed around :math:`X w`:
+.. math::  p(y|X,w,\alpha) = \mathcal{N}(y|X w,\alpha^{-1}\mathbf{I})
 
-.. math::  p(y|X,w,\alpha) = \mathcal{N}(y|X w,\alpha^{-1})
+where :math:`\alpha` is the precision (inverse variance) of the noise. In addition, a
+Gaussian prior distribution with mean zero and precision :math:`\lambda` is put on the
+coefficients :math:`w`. Together, :math:`\alpha` and :math:`\lambda` determine the
+amount of regularization. They are given `uninformative priors
+<https://en.wikipedia.org/wiki/Non-informative_prior#Uninformative_priors>`__ and are
+estimated from the data by maximizing the *marginal likelihood*, that is, the likelihood
+after integrating out the coefficients :math:`w`. This procedure is also known as
+empirical Bayes, type II maximum likelihood or evidence approximation.
 
-where :math:`\alpha` is again treated as a random variable that is to be
-estimated from the data.
+.. note::
 
-The advantages of Bayesian Regression are:
+  The estimators in this section use the names ``alpha`` and ``lambda`` differently
+  than the other linear models. Here, ``alpha_`` is the estimated precision of the noise
+  and ``lambda_`` the estimated precision of the coefficients, whereas the parameter
+  ``alpha`` of, for instance, :class:`Ridge` is the penalty strength.
 
-- It adapts to the data at hand.
+The advantages of Bayesian regression are:
 
-- It can be used to include regularization parameters in the
-  estimation procedure.
+- The regularization is adapted to the data at hand as part of the fit. All of
+  the training data is used for it, no data needs to be held out.
+
+- The model provides a predictive distribution and not only a point prediction: the
+  standard deviation of the prediction is returned by ``predict(X, return_std=True)``.
 
 The disadvantages of Bayesian regression include:
 
-- Inference of the model can be time consuming.
+- The fit is iterative and can be time consuming. This holds in particular for
+  :ref:`automatic_relevance_determination`, which needs to invert a matrix at every
+  iteration.
+
+- The estimated regularization and, in particular, the predictive uncertainty rely
+  on the model assumptions, e.g. Gaussian noise with the same variance for all
+  samples.
 
 .. dropdown:: References
 
-  * A good introduction to Bayesian methods is given in `C. Bishop: Pattern
-    Recognition and Machine Learning
-    <https://www.microsoft.com/en-us/research/wp-content/uploads/2006/01/Bishop-Pattern-Recognition-and-Machine-Learning-2006.pdf>`__.
+  A good introduction to Bayesian methods is given in the following book, see in
+  particular Sections 3.3 and 3.5 for Bayesian linear regression.
 
-  * Original Algorithm is detailed in the book `Bayesian learning for neural
-    networks
-    <https://citeseerx.ist.psu.edu/document?repid=rep1&type=pdf&doi=db869fa192a3222ae4f2d766674a378e47013b1b>`__
-    by Radford M. Neal.
+  * `C. Bishop: Pattern Recognition and Machine Learning, 2006
+    <https://www.microsoft.com/en-us/research/wp-content/uploads/2006/01/Bishop-Pattern-Recognition-and-Machine-Learning-2006.pdf>`__.
 
 .. _bayesian_ridge_regression:
 
@@ -1003,32 +1013,36 @@ Bayesian Ridge Regression
 
 :class:`BayesianRidge` estimates a probabilistic model of the
 regression problem as described above.
-The prior for the coefficient :math:`w` is given by a spherical Gaussian:
+The prior for the coefficients :math:`w` is given by a spherical Gaussian:
 
 .. math:: p(w|\lambda) =
-    \mathcal{N}(w|0,\lambda^{-1}\mathbf{I}_{p})
+    \mathcal{N}(w|0,\lambda^{-1}\mathbf{I})
 
 The priors over :math:`\alpha` and :math:`\lambda` are chosen to be `gamma
 distributions <https://en.wikipedia.org/wiki/Gamma_distribution>`__, the
-conjugate prior for the precision of the Gaussian. The resulting model is
-called *Bayesian Ridge Regression*, and is similar to the classical
-:class:`Ridge`.
+conjugate prior for the precision of the Gaussian.
 
-The parameters :math:`w`, :math:`\alpha` and :math:`\lambda` are estimated
-jointly during the fit of the model, the regularization parameters
-:math:`\alpha` and :math:`\lambda` being estimated by maximizing the
-*log marginal likelihood*. The scikit-learn implementation
+The resulting model is called *Bayesian Ridge Regression* because the
+:math:`\ell_2` penalty of :ref:`ridge_regression` corresponds to this spherical Gaussian
+prior: the fitted ``coef_`` equals the one of :class:`Ridge` with penalty
+``alpha=lambda_ / alpha_``, where the attributes ``alpha_`` and ``lambda_`` are the
+estimated precisions of :class:`BayesianRidge`.
+
+During the fit, :math:`\alpha` and :math:`\lambda` are estimated by maximizing the
+*log marginal likelihood*, and ``coef_`` is the corresponding posterior mean of
+:math:`w`. The scikit-learn implementation
 is based on the algorithm described in Appendix A of (Tipping, 2001)
 where the update of the parameters :math:`\alpha` and :math:`\lambda` is done
-as suggested in (MacKay, 1992). The initial value of the maximization procedure
+as suggested in (MacKay, 1992). The initial values of the maximization procedure
 can be set with the hyperparameters ``alpha_init`` and ``lambda_init``.
 
 There are four more hyperparameters, :math:`\alpha_1`, :math:`\alpha_2`,
-:math:`\lambda_1` and :math:`\lambda_2` of the gamma prior distributions over
-:math:`\alpha` and :math:`\lambda`. These are usually chosen to be
-*non-informative*. By default :math:`\alpha_1 = \alpha_2 =  \lambda_1 = \lambda_2 = 10^{-6}`.
+:math:`\lambda_1` and :math:`\lambda_2`, the shape and rate parameters of the gamma
+prior distributions over :math:`\alpha` and :math:`\lambda`, respectively. These are
+usually chosen to be *non-informative*. By default
+:math:`\alpha_1 = \alpha_2 = \lambda_1 = \lambda_2 = 10^{-6}`.
 
-Bayesian Ridge Regression is used for regression::
+:class:`BayesianRidge` is used as follows::
 
     >>> from sklearn.linear_model import BayesianRidge
     >>> X = [[0., 0.], [1., 1.], [2., 2.], [3., 3.]]
@@ -1047,7 +1061,7 @@ The coefficients :math:`w` of the model can be accessed::
     >>> reg.coef_
     array([0.49999993, 0.49999993])
 
-Due to the Bayesian framework, the weights found are slightly different from the
+Due to the regularization, the coefficients are slightly different from the
 ones found by :ref:`ordinary_least_squares`. However, Bayesian Ridge Regression
 is more robust to ill-posed problems.
 
@@ -1055,56 +1069,162 @@ is more robust to ill-posed problems.
 
 * :ref:`sphx_glr_auto_examples_linear_model_plot_bayesian_ridge_curvefit.py`
 
+.. dropdown:: Mathematical details
+
+  To simplify the math, we assume here no intercept, and ``y`` and ``X`` are mean
+  centered.
+
+  For given precisions :math:`\alpha` and :math:`\lambda`, the posterior distribution
+  of the coefficients is Gaussian, :math:`p(w|X, y, \alpha, \lambda) =
+  \mathcal{N}(w|\mu, \Sigma)`, with
+
+  .. math::
+    \Sigma &= (\lambda \mathbf{I} + \alpha X^T X)^{-1} \\
+    \mu &= \alpha \Sigma X^T y
+
+  After the fit, the mean :math:`\mu` is available as ``coef_`` and :math:`\Sigma` as
+  ``sigma_``.
+
+  The objective function to maximize with respect to :math:`\alpha` and
+  :math:`\lambda` is, up to a constant, the log marginal likelihood including the
+  contribution of the gamma priors:
+
+  .. math::
+    \mathcal{L}(\alpha, \lambda) = & \frac{1}{2} \left(
+      n_{\text{samples}} \log \alpha + n_{\text{features}} \log \lambda
+      - \alpha ||X \mu - y||_2^2 - \lambda ||\mu||_2^2 + \log \det \Sigma
+      \right) \\
+      & + \alpha_1 \log \alpha - \alpha_2 \alpha
+        + \lambda_1 \log \lambda - \lambda_2 \lambda
+
+  Its value at each iteration is stored in the attribute ``scores_`` if
+  ``compute_score=True``. Each iteration first computes :math:`\mu` for the current
+  values of :math:`\alpha` and :math:`\lambda` and then updates
+
+  .. math::
+    \gamma &= n_{\text{features}} - \lambda \operatorname{tr}(\Sigma) \\
+    \lambda &= \frac{\gamma + 2 \lambda_1}{||\mu||_2^2 + 2 \lambda_2} \\
+    \alpha &= \frac{n_{\text{samples}} - \gamma + 2 \alpha_1}
+                   {||X \mu - y||_2^2 + 2 \alpha_2}
+
+  Here, :math:`\alpha_1`, :math:`\alpha_2`, :math:`\lambda_1` and :math:`\lambda_2`
+  denote the hyperparameters ``alpha_1``, ``alpha_2``, ``lambda_1`` and ``lambda_2``.
+  The quantity :math:`\gamma`, with :math:`0 \leq \gamma \leq n_{\text{features}}`, can
+  be interpreted as the effective number of coefficients that are determined by the
+  data. The iteration stops once the change of the coefficients is smaller than
+  ``tol``.
+
+  For a new sample :math:`x`, the predictive distribution is Gaussian with mean
+  :math:`x^T \mu` and variance
+
+  .. math:: \sigma^2(x) = \frac{1}{\alpha} + x^T \Sigma x
+
+  The first term is the estimated variance of the noise, the second one stems from the
+  uncertainty of the coefficients. ``predict(X, return_std=True)`` returns
+  :math:`\sigma(x)` as second output.
+
 .. dropdown:: References
 
-  * Section 3.3 in Christopher M. Bishop: Pattern Recognition and Machine Learning, 2006
+  The algorithm is based on the first two references. For an introduction, see
+  Sections 3.3 (Bayesian linear regression) and 3.5 (evidence approximation) of the
+  third one.
 
-  * David J. C. MacKay, `Bayesian Interpolation <https://citeseerx.ist.psu.edu/doc_view/pid/b14c7cc3686e82ba40653c6dff178356a33e5e2c>`_, 1992.
+  * :doi:`MacKay, D. J. C. (1992). Bayesian Interpolation.
+    Neural Computation, 4(3), 415-447. <10.1162/neco.1992.4.3.415>`
 
-  * Michael E. Tipping, `Sparse Bayesian Learning and the Relevance Vector Machine <https://www.jmlr.org/papers/volume1/tipping01a/tipping01a.pdf>`_, 2001.
+  * Tipping, M. E. (2001). `Sparse Bayesian Learning and the Relevance Vector Machine
+    <https://www.jmlr.org/papers/volume1/tipping01a/tipping01a.pdf>`_.
+    Journal of Machine Learning Research, 1, 211-244.
+
+  * Bishop, C. M. (2006). Pattern Recognition and Machine Learning. Springer.
 
 .. _automatic_relevance_determination:
 
 Automatic Relevance Determination - ARD
 ---------------------------------------
 
-The Automatic Relevance Determination (as being implemented in
-:class:`ARDRegression`) is a kind of linear model which is very similar to the
-`Bayesian Ridge Regression`_, but that leads to sparser coefficients :math:`w`
-[1]_ [2]_.
+Automatic Relevance Determination, implemented in :class:`ARDRegression`, is very
+similar to `Bayesian Ridge Regression`_, but leads to sparser coefficients :math:`w`.
 
-:class:`ARDRegression` poses a different prior over :math:`w`: it drops
-the spherical Gaussian distribution for a centered elliptic Gaussian
-distribution. This means each coefficient :math:`w_{i}` can itself be drawn from
-a Gaussian distribution, centered on zero and with a precision
-:math:`\lambda_{i}`:
+:class:`ARDRegression` poses a different prior over :math:`w`: it replaces the
+spherical Gaussian distribution by a centered elliptic one, in which each coefficient
+:math:`w_{i}` has its own precision :math:`\lambda_{i}`:
 
 .. math:: p(w|\lambda) = \mathcal{N}(w|0,A^{-1})
 
-with :math:`A` being a positive definite diagonal matrix and
-:math:`\text{diag}(A) = \lambda = \{\lambda_{1},...,\lambda_{p}\}`.
+with :math:`A` being a positive definite diagonal matrix with the precisions
+:math:`\lambda_{i}` on its diagonal. The prior over all :math:`\lambda_i` is chosen to
+be the same gamma distribution given by the hyperparameters ``lambda_1`` and
+``lambda_2``.
 
-In contrast to the `Bayesian Ridge Regression`_, each coordinate of
-:math:`w_{i}` has its own standard deviation :math:`\frac{1}{\lambda_i}`. The
-prior over all :math:`\lambda_i` is chosen to be the same gamma distribution
-given by the hyperparameters :math:`\lambda_1` and :math:`\lambda_2`.
+Sparsity arises because, when maximizing the marginal likelihood, the precisions
+:math:`\lambda_i` of features that do not help to explain the target grow very large.
+This forces the corresponding coefficients towards zero. In :class:`ARDRegression`,
+features whose precision exceeds ``threshold_lambda`` are removed from the model and
+their coefficients are set exactly to zero. Similar to
+`Bayesian Ridge Regression`_, the standard deviation of the predictions is available
+via ``predict(X, return_std=True)``.
 
 ARD is also known in the literature as *Sparse Bayesian Learning* and *Relevance
-Vector Machine* [3]_ [4]_.
+Vector Machine*.
 
-See :ref:`sphx_glr_auto_examples_linear_model_plot_ard.py` for a worked-out comparison between ARD and `Bayesian Ridge Regression`_.
+.. rubric:: Examples
 
-See :ref:`sphx_glr_auto_examples_linear_model_plot_lasso_and_elasticnet.py` for a comparison between various methods - Lasso, ARD and ElasticNet - on correlated data.
+* :ref:`sphx_glr_auto_examples_linear_model_plot_ard.py` for a worked-out comparison
+  between ARD and `Bayesian Ridge Regression`_.
+* :ref:`sphx_glr_auto_examples_linear_model_plot_lasso_and_elasticnet.py` for a
+  comparison between various methods - Lasso, ARD and ElasticNet - on correlated data.
 
-.. rubric:: References
+.. dropdown:: Mathematical details
 
-.. [1] Christopher M. Bishop: Pattern Recognition and Machine Learning, Chapter 7.2.1
+  To simplify the math, we assume here no intercept, and ``y`` and ``X`` are mean
+  centered.
 
-.. [2] David Wipf and Srikantan Nagarajan: `A New View of Automatic Relevance Determination <https://papers.nips.cc/paper/3372-a-new-view-of-automatic-relevance-determination.pdf>`_
+  The posterior distribution of the coefficients is Gaussian with
 
-.. [3] Michael E. Tipping: `Sparse Bayesian Learning and the Relevance Vector Machine <https://www.jmlr.org/papers/volume1/tipping01a/tipping01a.pdf>`_
+  .. math::
+    \Sigma &= (A + \alpha X^T X)^{-1} \\
+    \mu &= \alpha \Sigma X^T y
 
-.. [4] Tristan Fletcher: `Relevance Vector Machines Explained <https://citeseerx.ist.psu.edu/document?repid=rep1&type=pdf&doi=3dc9d625404fdfef6eaccc3babddefe4c176abd4>`_
+  restricted to the features that are still part of the model. Each iteration
+  computes :math:`\Sigma` and :math:`\mu` for the current values of :math:`\alpha` and
+  :math:`\lambda_i` and then updates
+
+  .. math::
+    \gamma_i &= 1 - \lambda_i \Sigma_{ii} \\
+    \lambda_i &= \frac{\gamma_i + 2 \lambda_1}{\mu_i^2 + 2 \lambda_2} \\
+    \alpha &= \frac{n_{\text{samples}} - \sum_i \gamma_i + 2 \alpha_1}
+                   {||X \mu - y||_2^2 + 2 \alpha_2}
+
+  Here, :math:`\lambda_1` and :math:`\lambda_2` in the update of :math:`\lambda_i`
+  denote the hyperparameters ``lambda_1`` and ``lambda_2``.
+  Afterwards, features with :math:`\lambda_i \geq \text{threshold_lambda}` are removed.
+  Note that every iteration requires the inversion of a square matrix of size at most
+  ``min(n_samples, n_features)``.
+
+.. dropdown:: References
+
+  The first reference is one of the original works on the ARD prior and discusses it
+  in the context of neural networks. The second one introduces the algorithm under the
+  name relevance vector machine, the third one is a tutorial on it. The fourth one gives
+  a textbook treatment in Sections 7.2.1 and 7.2.2. The last one relates ARD to maximum
+  a posteriori estimation with sparsity-inducing penalties like the Lasso.
+
+  * :doi:`Neal, R. M. (1996). Bayesian Learning for Neural Networks.
+    Lecture Notes in Statistics. Springer New York. <10.1007/978-1-4612-0745-0>`
+
+  * Tipping, M. E. (2001). `Sparse Bayesian Learning and the Relevance Vector Machine
+    <https://www.jmlr.org/papers/volume1/tipping01a/tipping01a.pdf>`_.
+    Journal of Machine Learning Research, 1, 211-244.
+
+  * Fletcher, T. (2010). `Relevance Vector Machines Explained
+    <https://citeseerx.ist.psu.edu/document?repid=rep1&type=pdf&doi=3dc9d625404fdfef6eaccc3babddefe4c176abd4>`_.
+
+  * Bishop, C. M. (2006). Pattern Recognition and Machine Learning. Springer.
+
+  * Wipf, D. and Nagarajan, S. (2007). `A New View of Automatic Relevance Determination
+    <https://papers.nips.cc/paper/3372-a-new-view-of-automatic-relevance-determination.pdf>`_.
+    Advances in Neural Information Processing Systems 20.
 
 .. _Logistic_regression:
 
