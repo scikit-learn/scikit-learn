@@ -633,6 +633,7 @@ sphinx_gallery_conf = {
         "seaborn",
         "sphinx_gallery_helpers.reset_sklearn_config",
     ),
+    "first_notebook_cell": "%matplotlib widget",
 }
 if with_jupyterlite:
     sphinx_gallery_conf["jupyterlite"] = {
