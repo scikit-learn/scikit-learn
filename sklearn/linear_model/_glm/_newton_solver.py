@@ -28,6 +28,7 @@ from sklearn.utils._array_api import (
     _is_numpy_namespace,
     _ravel,
     array_device,
+    get_namespace,
     get_namespace_and_device,
     move_to,
     size,
@@ -389,7 +390,7 @@ class NewtonSolver(ABC):
         # line search parameters
         ls_converged = False
         sigma = 0.00048828125  # 1/2**11, also called c1
-        xp, _, _ = get_namespace_and_device(X)
+        xp, _ = get_namespace(X)
         # Use the input dtype's precision; on Array API backends the loss may
         # be a Python float instead of a NumPy scalar.
         eps = 16 * xp.finfo(X.dtype).eps
@@ -551,7 +552,7 @@ class NewtonSolver(ABC):
 
         Sets self.converged.
         """
-        xp, _, _ = get_namespace_and_device(X)
+        xp, _ = get_namespace(X)
         if self.verbose:
             print("  Check Convergence")
         # Note: Checking maximum relative change of coefficient <= tol is a bad
@@ -745,7 +746,7 @@ class NewtonCholeskySolver(NewtonSolver):
         # class has zero coefficients, without changing predicted probabilities.
         # With regularization, only the unpenalized intercept can be shifted.
         # Both backends use this convention before their first Newton step.
-        xp, _, _ = get_namespace_and_device(X)
+        xp, _ = get_namespace(X)
         if not _is_numpy_namespace(xp):
             if self.is_multinomial_no_penalty:
                 n_classes = self.linear_loss.base_loss.n_classes
@@ -788,7 +789,7 @@ class NewtonCholeskySolver(NewtonSolver):
             self.hess_pointwise = np.empty_like(self.grad_pointwise)
 
     def update_gradient_hessian(self, X, y, sample_weight):
-        xp, _, _ = get_namespace_and_device(X)
+        xp, _ = get_namespace(X)
         buffers = {}
         if _is_numpy_namespace(xp):
             buffers = {
@@ -816,7 +817,7 @@ class NewtonCholeskySolver(NewtonSolver):
         This can't go into update_gradient_hessian because we need to keep the original
         self.gradient and self.hessian for line search and convergence checks.
         """
-        xp, _, _ = get_namespace_and_device(self.coef)
+        xp, _ = get_namespace(self.coef)
         # Note: The following case distinction could also be shifted to the
         # implementation of HalfMultinomialLoss instead of here within the solver.
         if self.is_multinomial_no_penalty:
@@ -892,7 +893,7 @@ class NewtonCholeskySolver(NewtonSolver):
 
         gradient, hessian = self.prepare_gradient_hessian()
 
-        xp, _, _ = get_namespace_and_device(X)
+        xp, _ = get_namespace(X)
         try:
             self.coef_newton = _solve_newton_system(hessian, gradient, xp)
             if self.is_multinomial_no_penalty:
@@ -954,7 +955,7 @@ class NewtonCholeskySolver(NewtonSolver):
         return self.coef_newton @ self.hessian @ self.coef_newton
 
     def finalize(self, X, y, sample_weight):
-        xp, _, _ = get_namespace_and_device(X)
+        xp, _ = get_namespace(X)
         if self.is_multinomial_no_penalty:
             # Our convention is usually the symmetric parametrization where
             # sum(coef[classes, features], axis=0) = 0.
