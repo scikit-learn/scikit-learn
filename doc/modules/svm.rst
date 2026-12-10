@@ -792,7 +792,7 @@ used, please refer to their respective papers.
 
 .. [#3] Fan, Rong-En, et al.,
   `"LIBLINEAR: A library for large linear classification."
-  <https://www.csie.ntu.edu.tw/~cjlin/papers/liblinear.pdf>`_,
+  <https://jmlr.org/papers/volume9/fan08a/fan08a.pdf>`_,
   Journal of machine learning research 9.Aug (2008): 1871-1874.
 
 .. [#4] Chang and Lin, `LIBSVM: A Library for Support Vector Machines

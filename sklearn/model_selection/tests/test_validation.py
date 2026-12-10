@@ -96,6 +96,7 @@ from sklearn.utils._testing import (
     assert_almost_equal,
     assert_array_almost_equal,
     assert_array_equal,
+    skip_callback_test_if_wasm,
     skip_if_use_threading_backend_with_high_parallelism,
 )
 from sklearn.utils.estimator_checks import _NotAnArray
@@ -409,7 +410,7 @@ def test_cross_validate_nested_estimator():
     # Non-regression test to ensure that nested
     # estimators are properly returned in a list
     # https://github.com/scikit-learn/scikit-learn/pull/17745
-    (X, y) = load_iris(return_X_y=True)
+    X, y = load_iris(return_X_y=True)
     pipeline = Pipeline(
         [
             ("imputer", SimpleImputer()),
@@ -2107,6 +2108,7 @@ def test_fit_and_score_working():
     assert result["parameters"] == fit_and_score_args["parameters"]
 
 
+@skip_callback_test_if_wasm
 @config_context(enable_metadata_routing=True)
 @pytest.mark.parametrize("callbacks_owner", ["meta-estimator", "sub-estimator"])
 def test_fit_and_score_with_callback_metadata(callbacks_owner):
