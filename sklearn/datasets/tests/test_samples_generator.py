@@ -409,6 +409,31 @@ def test_make_blobs(global_random_seed):
     for i, (ctr, std) in enumerate(zip(cluster_centers, cluster_stds)):
         assert_almost_equal((X[y == i] - ctr).std(), std, 1, "Unexpected std")
 
+def test_make_regression_size_one_dimensions():
+    X, y, coef = make_regression(
+        n_samples=5, n_features=1, n_targets=1, coef=True, random_state=0
+    )
+    assert y.shape == (5,)
+    assert coef.shape == (1,)
+
+    X, y, coef = make_regression(
+        n_samples=5, n_features=1, n_targets=2, coef=True, random_state=0
+    )
+    assert y.shape == (5, 2)
+    assert coef.shape == (1, 2)
+    assert (X @ coef).shape == (5, 2)
+
+    X, y, coef = make_regression(
+        n_samples=1, n_features=3, n_targets=2, coef=True, random_state=0
+    )
+    assert y.shape == (1, 2)
+    assert coef.shape == (3, 2)
+
+    X, y, coef = make_regression(
+        n_samples=1, n_features=1, n_targets=1, coef=True, random_state=0
+    )
+    assert y.shape == (1,)
+    assert coef.shape == (1,)
 
 def test_make_blobs_n_samples_list():
     n_samples = [50, 30, 20]

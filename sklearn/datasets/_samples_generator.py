@@ -790,11 +790,13 @@ def make_regression(
         X[:, :] = X[:, indices]
         ground_truth = ground_truth[indices]
 
-    y = np.squeeze(y)
+    if n_targets == 1:
+        y = y[:, 0]
 
     if coef:
-        return X, y, np.squeeze(ground_truth)
-
+        if n_targets == 1:
+            ground_truth = ground_truth[:, 0]
+        return X, y, ground_truth
     else:
         return X, y
 
