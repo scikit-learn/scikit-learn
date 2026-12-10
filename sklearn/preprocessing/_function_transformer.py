@@ -8,7 +8,7 @@ import narwhals.stable.v2 as nw
 import numpy as np
 
 from sklearn.base import BaseEstimator, TransformerMixin, _fit_context
-from sklearn.utils._array_api import _is_numpy_namespace, get_namespace, xpx
+from sklearn.utils._array_api import get_namespace, xpx
 from sklearn.utils._dataframe import is_polars_df
 from sklearn.utils._indexing import _safe_indexing
 from sklearn.utils._param_validation import StrOptions
@@ -169,15 +169,8 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
         X_round_trip = self.inverse_transform(self.transform(X_selected))
 
         xp, is_array_api = get_namespace(X)
-        if is_array_api and not _is_numpy_namespace(xp):
-            if not xp.isdtype(X.dtype, "numeric"):
-                raise ValueError(
-                    "'check_inverse' is only supported when all the elements in `X` is"
-                    " numerical."
-                )
-            inverse_ok = bool(
-                xp.all(xpx.isclose(X_selected, X_round_trip, rtol=1e-7, atol=1e-9))
-            )
+        if is_array_api:
+            all_numeric = xp.isdtype(X.dtype, "numeric")
         else:
             if hasattr(X, "dtype"):
                 dtypes = [X.dtype]
@@ -186,13 +179,21 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
                 dtypes = X.dtypes
 
             # Not all dtypes are numpy dtypes, they can be pandas dtypes as well
-            if not all(
+            all_numeric = all(
                 isinstance(d, np.dtype) and np.issubdtype(d, np.number) for d in dtypes
-            ):
-                raise ValueError(
-                    "'check_inverse' is only supported when all the elements in `X` is"
-                    " numerical."
-                )
+            )
+
+        if not all_numeric:
+            raise ValueError(
+                "'check_inverse' is only supported when all the elements in `X` is"
+                " numerical."
+            )
+
+        if is_array_api:
+            inverse_ok = bool(
+                xp.all(xpx.isclose(X_selected, X_round_trip, rtol=1e-7, atol=1e-9))
+            )
+        else:
             inverse_ok = _allclose_dense_sparse(X_selected, X_round_trip)
 
         if not inverse_ok:
