@@ -11,6 +11,7 @@ from sklearn.callback._callback_context import get_context_path
 from sklearn.callback._transport import Channel
 from sklearn.utils._optional_dependencies import check_rich_support
 from sklearn.utils._param_validation import Interval, validate_params
+from sklearn.utils.fixes import _IS_WASM
 
 # Per-fit local queues, monitors, and renderers, keyed by the run's `root_uuid`. These
 # are not picklable so they live here rather than on the callback instance. Entries are
@@ -30,6 +31,11 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
         0 means that the progress of only the outermost estimator is displayed.
         If set to None, all levels are displayed.
 
+    monothreaded : bool, default=False
+        Whether to use a single thread for the progress bar. If True, the progress bar
+        will be displayed in the current thread. If False, the progress bar will be
+        displayed in a separate thread.
+
     Notes
     -----
     This callback requires rich to be installed.
@@ -39,10 +45,11 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
         {"max_propagation_depth": [Interval(Integral, 0, None, closed="left"), None]},
         prefer_skip_nested_validation=True,
     )
-    def __init__(self, max_propagation_depth=1):
+    def __init__(self, max_propagation_depth=1, monothreaded=False):
         check_rich_support("Progressbar")
 
         self.max_propagation_depth = max_propagation_depth
+        self.monothreaded = monothreaded or _IS_WASM
         self._disabled_runs = set()
 
         # Per-fit channels, keyed by `root_uuid`.
@@ -53,7 +60,7 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
         # last one in the callback list.
         id_in_cb_list = estimator._skl_callbacks.index(self)
         for cb in estimator._skl_callbacks[id_in_cb_list + 1 :]:
-            if isinstance(cb, (ProgressBar, ProgressBarMonoThread)) and cb is not self:
+            if isinstance(cb, ProgressBar) and cb is not self:
                 # This callback is not the last `ProgressBar` instance in the
                 # list of registered callbacks for this estimator, therefore,
                 # it disables its own execution in the context of the current
@@ -64,23 +71,28 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
                 self._disabled_runs.add(context.root_uuid)
                 return
 
-        # Lazily create the per-fit transport state. `setup` runs on the main
-        # process for the common case where `ProgressBar` is registered on (or
-        # auto-propagated from) the outermost estimator. In the degraded case
-        # where the outer function does not support callbacks, this may run
-        # inside a worker process; that worker will then open its own channel
-        # and the events will be process-local — the callback runs in slightly
-        # degraded mode but does not crash.
-        queue = Queue()
-        # `queue.put` is the message consumer that the channel will use to forward
-        # information to the rich monitor thread.
-        self._channels[context.root_uuid] = Channel(message_consumer=queue.put)
+        if self.monothreaded:
+            renderer = _RichProgressRenderer(auto_refresh=False)
+            renderer.start()
+            _run_renderers[context.root_uuid] = renderer
+        else:
+            # Lazily create the per-fit transport state. `setup` runs on the main
+            # process for the common case where `ProgressBar` is registered on (or
+            # auto-propagated from) the outermost estimator. In the degraded case
+            # where the outer function does not support callbacks, this may run
+            # inside a worker process; that worker will then open its own channel
+            # and the events will be process-local — the callback runs in slightly
+            # degraded mode but does not crash.
+            queue = Queue()
+            # `queue.put` is the message consumer that the channel will use to forward
+            # information to the rich monitor thread.
+            self._channels[context.root_uuid] = Channel(message_consumer=queue.put)
 
-        progress_monitor = RichProgressMonitor(queue=queue)
-        progress_monitor.start()
+            progress_monitor = RichProgressMonitor(queue=queue)
+            progress_monitor.start()
 
-        _run_queues[context.root_uuid] = queue
-        _run_monitors[context.root_uuid] = progress_monitor
+            _run_queues[context.root_uuid] = queue
+            _run_monitors[context.root_uuid] = progress_monitor
 
     def on_fit_task_begin(self, estimator, context):
         """Method called at the beginning of each fit task of the estimator.
@@ -100,22 +112,25 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
             or context.parent is None
             or context.source_estimator_name is not None
         ):
-            # We pass the minimal information to the queue that is necessary to create a
+            # We pass the minimal information that is necessary to create a
             # progress bar and not the context to avoid pickling the context and its
             # ancestors.
             path = [ctx.task_id for ctx in get_context_path(context)]
-            self._channels[context.root_uuid].send(
-                {
-                    "event": "begin",
-                    "path": path,
-                    "task_name": context.task_name,
-                    "task_id": context.task_id,
-                    "max_subtasks": context.max_subtasks,
-                    "estimator_name": context.estimator_name,
-                    "source_estimator_name": context.source_estimator_name,
-                    "source_task_name": context.source_task_name,
-                },
-            )
+            message = {
+                "event": "begin",
+                "path": path,
+                "task_name": context.task_name,
+                "task_id": context.task_id,
+                "max_subtasks": context.max_subtasks,
+                "estimator_name": context.estimator_name,
+                "source_estimator_name": context.source_estimator_name,
+                "source_task_name": context.source_task_name,
+            }
+            if self.monothreaded:
+                renderer = _run_renderers[context.root_uuid]
+                renderer.on_task_begin(message)
+            else:
+                self._channels[context.root_uuid].send(message)
 
     def on_fit_task_end(self, estimator, context):
         """Method called at the end of each fit task of the estimator.
@@ -132,123 +147,29 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
         if context.root_uuid in self._disabled_runs:
             return
 
-        self._channels[context.root_uuid].send(
-            {
-                "event": "end",
-                "path": [ctx.task_id for ctx in get_context_path(context)],
-            },
-        )
+        message = {"path": [ctx.task_id for ctx in get_context_path(context)]}
 
-    def teardown(self, estimator, context):
-        if context.root_uuid in self._disabled_runs:
-            self._disabled_runs.remove(context.root_uuid)
-        else:
-            # Fit is finished. Signal that the queue won't receive any more tasks, close
-            # the monitor thread and the channel.
-            _run_queues.pop(context.root_uuid).put(None)
-            _run_monitors.pop(context.root_uuid).join()
-            self._channels.pop(context.root_uuid).close()
-
-
-class ProgressBarMonoThread(AutoPropagatedCallbackMixin, FitCallback):
-    """Single-threaded callback that displays progress bars for each iterative step.
-
-    Functionally equivalent to :class:`ProgressBar` for single-process execution,
-    without spawning any background threads.
-
-    Parameters
-    ----------
-    max_propagation_depth : int, default=1
-        The maximum depth of nested levels of estimators to display progress bars for.
-        0 means that the progress of only the outermost estimator is displayed.
-        If set to None, all levels are displayed.
-
-    Notes
-    -----
-    This callback requires rich to be installed.
-    """
-
-    @validate_params(
-        {"max_propagation_depth": [Interval(Integral, 0, None, closed="left"), None]},
-        prefer_skip_nested_validation=True,
-    )
-    def __init__(self, max_propagation_depth=1):
-        check_rich_support("ProgressBarMonoThread")
-
-        self.max_propagation_depth = max_propagation_depth
-        self._disabled_runs = set()
-
-    def setup(self, estimator, context):
-        id_in_cb_list = estimator._skl_callbacks.index(self)
-        for cb in estimator._skl_callbacks[id_in_cb_list + 1 :]:
-            if isinstance(cb, (ProgressBar, ProgressBarMonoThread)) and cb is not self:
-                self._disabled_runs.add(context.root_uuid)
-                return
-
-        renderer = _RichProgressRenderer(auto_refresh=False)
-        renderer.start()
-        _run_renderers[context.root_uuid] = renderer
-
-    def on_fit_task_begin(self, estimator, context):
-        """Method called at the beginning of each fit task of the estimator.
-
-        Parameters
-        ----------
-        estimator : estimator instance
-            The estimator calling this callback hook.
-
-        context : `sklearn.callback.CallbackContext` instance
-            Context of the corresponding task.
-        """
-        if context.root_uuid not in self._disabled_runs and (
-            context.max_subtasks != 0
-            or context.parent is None
-            or context.source_estimator_name is not None
-        ):
-            path = [ctx.task_id for ctx in get_context_path(context)]
+        if self.monothreaded:
             renderer = _run_renderers[context.root_uuid]
-            renderer.on_task_begin(
-                {
-                    "path": path,
-                    "task_name": context.task_name,
-                    "task_id": context.task_id,
-                    "max_subtasks": context.max_subtasks,
-                    "estimator_name": context.estimator_name,
-                    "source_estimator_name": context.source_estimator_name,
-                    "source_task_name": context.source_task_name,
-                }
-            )
-            renderer.refresh()
-
-    def on_fit_task_end(self, estimator, context):
-        """Method called at the end of each fit task of the estimator.
-
-        Parameters
-        ----------
-        estimator : estimator instance
-            The estimator calling this callback hook.
-
-        context : `sklearn.callback.CallbackContext` instance
-            Context of the corresponding task.
-        """
-        if context.root_uuid in self._disabled_runs:
-            return
-
-        renderer = _run_renderers[context.root_uuid]
-        renderer.on_task_end(
-            {
-                "path": [ctx.task_id for ctx in get_context_path(context)],
-            }
-        )
-        renderer.refresh()
+            renderer.on_task_end(message)
+        else:
+            message["event"] = "end"
+            self._channels[context.root_uuid].send(message)
 
     def teardown(self, estimator, context):
         if context.root_uuid in self._disabled_runs:
             self._disabled_runs.remove(context.root_uuid)
         else:
-            renderer = _run_renderers.pop(context.root_uuid)
-            renderer.refresh()
-            renderer.stop()
+            if self.monothreaded:
+                renderer = _run_renderers.pop(context.root_uuid)
+                renderer.refresh()
+                renderer.stop()
+            else:
+                # Fit is finished. Signal that the queue won't receive any more tasks,
+                # close the monitor thread and the channel.
+                _run_queues.pop(context.root_uuid).put(None)
+                _run_monitors.pop(context.root_uuid).join()
+                self._channels.pop(context.root_uuid).close()
 
 
 try:
