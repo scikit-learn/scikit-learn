@@ -172,9 +172,10 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
         if is_array_api:
             all_numeric = xp.isdtype(X.dtype, "numeric")
         else:
-            # Non-array-API inputs: NumPy arrays, SciPy sparse matrices and
-            # DataFrames, which are checked dtype by dtype and compared with a
-            # sparse-aware allclose.
+            # Inputs that are not array API compatible under the current config:
+            # NumPy arrays when `array_api_dispatch` is disabled, SciPy sparse
+            # matrices and DataFrames. These are checked dtype by dtype and compared
+            # with a sparse-aware allclose.
             if hasattr(X, "dtype"):
                 dtypes = [X.dtype]
             elif hasattr(X, "dtypes"):
