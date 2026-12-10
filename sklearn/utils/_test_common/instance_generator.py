@@ -163,6 +163,7 @@ from sklearn.neural_network import BernoulliRBM, MLPClassifier, MLPRegressor
 from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.preprocessing import (
     Binarizer,
+    FunctionTransformer,
     KBinsDiscretizer,
     KernelCenterer,
     LabelEncoder,
@@ -1057,6 +1058,12 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
         "check_sample_weight_equivalence_on_sparse_data": (
             "sample_weight is not equivalent to removing/repeating samples."
+        ),
+    },
+    FunctionTransformer: {
+        "check_array_api_same_namespace": (
+            "FunctionTransformer is stateless: it does not store any fitted array "
+            "attributes against which the namespace of the inputs could be checked."
         ),
     },
     GaussianNB: {
