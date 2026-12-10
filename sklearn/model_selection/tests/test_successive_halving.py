@@ -938,11 +938,9 @@ def test_array_api_support_tag(SearchCV):
     yield_namespace_device_dtype_combinations(),
 )
 @pytest.mark.parametrize("SearchCV", [HalvingGridSearchCV, HalvingRandomSearchCV])
-@pytest.mark.parametrize(
-    "estimator, param_name", [(Ridge(), "alpha"), (LogisticRegression(), "C")]
-)
+@pytest.mark.parametrize("estimator", [Ridge(), LogisticRegression()])
 def test_array_api_search_cv(
-    SearchCV, estimator, param_name, array_namespace, device_name, dtype_name
+    SearchCV, estimator, array_namespace, device_name, dtype_name
 ):
     """Check that successive halving searches accept array API inputs.
 
@@ -959,7 +957,7 @@ def test_array_api_search_cv(
 
     search = SearchCV(
         estimator,
-        {param_name: [0.1, 1.0]},
+        {"alpha": [0.1, 1.0]},
         cv=2,
         min_resources="smallest",
         random_state=0,
