@@ -548,9 +548,15 @@ def test_spline_transformer_features_encoded_independently(
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("sparse_output", [False, True])
-def test_spline_transformer_preserves_dtype(dtype, sparse_output):
+@pytest.mark.parametrize("knots", ["uniform", "quantile"])
+@pytest.mark.parametrize("use_sample_weight", [False, True])
+def test_spline_transformer_preserves_dtype(
+    dtype, sparse_output, knots, use_sample_weight
+):
     X = np.linspace(0, 1, 20, dtype=dtype).reshape(10, 2)
-    X_trans = SplineTransformer(sparse_output=sparse_output).fit_transform(X)
+    sample_weight = np.ones(X.shape[0]) if use_sample_weight else None
+    splt = SplineTransformer(knots=knots, sparse_output=sparse_output)
+    X_trans = splt.fit(X, sample_weight=sample_weight).transform(X)
     assert X_trans.dtype == dtype
 
 

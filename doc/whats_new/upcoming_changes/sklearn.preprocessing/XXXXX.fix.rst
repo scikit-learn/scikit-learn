@@ -6,5 +6,7 @@
   fitted range raised an error, or were encoded as zeros below the range with
   `sparse_output=True`. `degree=0` also failed with `extrapolation="periodic"`
   and `sparse_output=True`. With `handle_missing="zeros"`, infinite values were
-  accepted and gave infinite or NaN outputs: they now raise an error.
+  accepted and gave infinite or NaN outputs: they now raise an error. `transform`
+  failed for float32 input after a `fit` with `sample_weight` and
+  `knots="quantile"`.
   By :user:`Arthur Lacote <cakedev0>`.

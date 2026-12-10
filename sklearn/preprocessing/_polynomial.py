@@ -770,6 +770,8 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
                 knots = np.nanpercentile(X, percentile_ranks, axis=0)
             else:
                 knots = _weighted_percentile(X, sample_weight, percentile_ranks).T
+                # _weighted_percentile keeps the dtype of X.
+                knots = knots.astype(np.float64, copy=False)
 
         else:
             # knots == 'uniform':
