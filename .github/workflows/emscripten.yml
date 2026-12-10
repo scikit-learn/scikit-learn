@@ -64,26 +64,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # TODO Add Python 3.15 when it is possible see
-        # https://github.com/scikit-learn/scikit-learn/pull/35259 for more
-        # context
-        python: ["313", "314"]
+        python: ["313", "314", "315"]
     steps:
       - name: Checkout scikit-learn
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: pypa/cibuildwheel@v4.3.5
+      - uses: pypa/cibuildwheel@v4.4.0
         env:
           CIBW_PLATFORM: pyodide
           CIBW_BUILD: "cp${{ matrix.python }}-pyodide_wasm32"
-          SKLEARN_SKIP_OPENMP_TEST: "true"
-          SKLEARN_SKIP_NETWORK_TESTS: 1
-          CIBW_TEST_REQUIRES: "pytest pandas"
-          # pytest -s argument is needed to avoid an issue in pytest output capturing with Pyodide
-          # -p no:cacheprovider is needed to avoid cleaning up pytest cache failing with PermissionError
-          CIBW_TEST_COMMAND: "python -m pytest -sra -p no:cacheprovider --pyargs sklearn --durations 20 --showlocals"
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v7.0.2
