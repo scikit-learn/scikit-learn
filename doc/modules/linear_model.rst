@@ -991,7 +991,7 @@ The advantages of Bayesian regression are:
 The disadvantages of Bayesian regression include:
 
 - The fit is iterative and can be time consuming. This holds in particular for
-  :ref:`automatic_relevance_determination`, which needs to invert a matrix in every
+  :ref:`automatic_relevance_determination`, which needs to invert a matrix at every
   iteration.
 
 - The estimated regularization and, in particular, the predictive uncertainty rely
@@ -1107,6 +1107,8 @@ is more robust to ill-posed problems.
     \alpha &= \frac{n_{\text{samples}} - \gamma + 2 \alpha_1}
                    {||X \mu - y||_2^2 + 2 \alpha_2}
 
+  Here, :math:`\alpha_1`, :math:`\alpha_2`, :math:`\lambda_1` and :math:`\lambda_2`
+  denote the hyperparameters ``alpha_1``, ``alpha_2``, ``lambda_1`` and ``lambda_2``.
   The quantity :math:`\gamma`, with :math:`0 \leq \gamma \leq n_{\text{features}}`, can
   be interpreted as the effective number of coefficients that are determined by the
   data. The iteration stops once the change of the coefficients is smaller than
@@ -1202,10 +1204,10 @@ Vector Machine*.
 
 .. dropdown:: References
 
-  The first reference is one of the original ones for the ARD prior, there in the
-  context of neural networks. The second one introduces the algorithm under the name
-  relevance vector machine, the third one is a tutorial on it. The fourth one gives a
-  textbook treatment in Sections 7.2.1 and 7.2.2. The last one relates ARD to maximum
+  The first reference is one of the original works on the ARD prior and discusses it
+  in the context of neural networks. The second one introduces the algorithm under the
+  name relevance vector machine, the third one is a tutorial on it. The fourth one gives
+  a textbook treatment in Sections 7.2.1 and 7.2.2. The last one relates ARD to maximum
   a posteriori estimation with sparsity-inducing penalties like the Lasso.
 
   * :doi:`Neal, R. M. (1996). Bayesian Learning for Neural Networks.
