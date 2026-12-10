@@ -12,11 +12,12 @@ from sklearn.callback._transport import Channel
 from sklearn.utils._optional_dependencies import check_rich_support
 from sklearn.utils._param_validation import Interval, validate_params
 
-# Per-fit local queues and monitors, keyed by the run's `root_uuid`. Both are not
-# picklable so they live here rather than on the callback instance. Entries are added in
-# `setup` and removed in `teardown`.
+# Per-fit local queues, monitors, and renderers, keyed by the run's `root_uuid`. These
+# are not picklable so they live here rather than on the callback instance. Entries are
+# added in `setup` and removed in `teardown`.
 _run_queues = {}
 _run_monitors = {}
+_run_renderers = {}
 
 
 class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
@@ -52,7 +53,7 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
         # last one in the callback list.
         id_in_cb_list = estimator._skl_callbacks.index(self)
         for cb in estimator._skl_callbacks[id_in_cb_list + 1 :]:
-            if isinstance(cb, ProgressBar) and cb is not self:
+            if isinstance(cb, (ProgressBar, ProgressBarMonoThread)) and cb is not self:
                 # This callback is not the last `ProgressBar` instance in the
                 # list of registered callbacks for this estimator, therefore,
                 # it disables its own execution in the context of the current
@@ -149,7 +150,109 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
             self._channels.pop(context.root_uuid).close()
 
 
+class ProgressBarMonoThread(AutoPropagatedCallbackMixin, FitCallback):
+    """Single-threaded callback that displays progress bars for each iterative step.
+
+    Functionally equivalent to :class:`ProgressBar` for single-process execution,
+    without spawning any background threads.
+
+    Parameters
+    ----------
+    max_propagation_depth : int, default=1
+        The maximum depth of nested levels of estimators to display progress bars for.
+        0 means that the progress of only the outermost estimator is displayed.
+        If set to None, all levels are displayed.
+
+    Notes
+    -----
+    This callback requires rich to be installed.
+    """
+
+    @validate_params(
+        {"max_propagation_depth": [Interval(Integral, 0, None, closed="left"), None]},
+        prefer_skip_nested_validation=True,
+    )
+    def __init__(self, max_propagation_depth=1):
+        check_rich_support("ProgressBarMonoThread")
+
+        self.max_propagation_depth = max_propagation_depth
+        self._disabled_runs = set()
+
+    def setup(self, estimator, context):
+        id_in_cb_list = estimator._skl_callbacks.index(self)
+        for cb in estimator._skl_callbacks[id_in_cb_list + 1 :]:
+            if isinstance(cb, (ProgressBar, ProgressBarMonoThread)) and cb is not self:
+                self._disabled_runs.add(context.root_uuid)
+                return
+
+        renderer = _RichProgressRenderer(auto_refresh=False)
+        renderer.start()
+        _run_renderers[context.root_uuid] = renderer
+
+    def on_fit_task_begin(self, estimator, context):
+        """Method called at the beginning of each fit task of the estimator.
+
+        Parameters
+        ----------
+        estimator : estimator instance
+            The estimator calling this callback hook.
+
+        context : `sklearn.callback.CallbackContext` instance
+            Context of the corresponding task.
+        """
+        if context.root_uuid not in self._disabled_runs and (
+            context.max_subtasks != 0
+            or context.parent is None
+            or context.source_estimator_name is not None
+        ):
+            path = [ctx.task_id for ctx in get_context_path(context)]
+            renderer = _run_renderers[context.root_uuid]
+            renderer.on_task_begin(
+                {
+                    "path": path,
+                    "task_name": context.task_name,
+                    "task_id": context.task_id,
+                    "max_subtasks": context.max_subtasks,
+                    "estimator_name": context.estimator_name,
+                    "source_estimator_name": context.source_estimator_name,
+                    "source_task_name": context.source_task_name,
+                }
+            )
+            renderer.refresh()
+
+    def on_fit_task_end(self, estimator, context):
+        """Method called at the end of each fit task of the estimator.
+
+        Parameters
+        ----------
+        estimator : estimator instance
+            The estimator calling this callback hook.
+
+        context : `sklearn.callback.CallbackContext` instance
+            Context of the corresponding task.
+        """
+        if context.root_uuid in self._disabled_runs:
+            return
+
+        renderer = _run_renderers[context.root_uuid]
+        renderer.on_task_end(
+            {
+                "path": [ctx.task_id for ctx in get_context_path(context)],
+            }
+        )
+        renderer.refresh()
+
+    def teardown(self, estimator, context):
+        if context.root_uuid in self._disabled_runs:
+            self._disabled_runs.remove(context.root_uuid)
+        else:
+            renderer = _run_renderers.pop(context.root_uuid)
+            renderer.refresh()
+            renderer.stop()
+
+
 try:
+    from rich.console import Console
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
     from rich.style import Style
     from rich.text import Text
@@ -190,23 +293,46 @@ except ImportError:
     pass
 
 
-class RichProgressMonitor(Thread):
-    """Thread monitoring the progress of an estimator with rich based display.
+def _is_ipython_notebook():
+    """Return True if running inside an IPython notebook (including JupyterLite)."""
+    try:
+        from IPython import get_ipython
+    except ImportError:
+        return False
+    ipython = get_ipython()
+    if ipython is None:
+        return False
+    return ipython.__class__.__name__ != "TerminalInteractiveShell"
 
-    The display is a list of nested rich tasks using `rich.Progress`. There is one for
-    each non-leaf node in the task tree of the estimator.
+
+class _RichProgressRenderer:
+    """Synchronous rich progress renderer managing a tree of nested `RichTask`s.
 
     Parameters
     ----------
-    queue : `queue.Queue` instance
-        This thread will run until the queue is empty.
+    auto_refresh : bool, default=True
+        Whether `rich.progress.Progress` should spawn its background refresh thread.
+        Set to `False` for strictly single-threaded usage.
     """
 
-    def __init__(self, *, queue):
-        super().__init__()
-        self.queue = queue
+    def __init__(self, *, auto_refresh=True):
+        # In a notebook, `rich.live.Live` (used by `rich.progress.Progress`) only
+        # renders through `ipywidgets`, and `rich` does not detect JupyterLite as a
+        # Jupyter environment, so `refresh()` is a no-op until the cell finishes and
+        # the bar only shows its final state. To get intermediate updates without
+        # `ipywidgets` or a background thread, we instead render the progress
+        # renderable to HTML and push it to the notebook with IPython's
+        # `display(..., display_id=True)` and `handle.update(...)`. This is only used
+        # when `auto_refresh=False` (the single-threaded path) and inside an IPython
+        # shell; otherwise we fall back to the regular `rich.progress.Progress` flow.
+        self._use_ipython_display = not auto_refresh and _is_ipython_notebook()
+        self._display_handle = None
 
-    def run(self):
+        console = (
+            Console(force_jupyter=False, color_system="truecolor")
+            if self._use_ipython_display
+            else None
+        )
         self.progress_ctx = _Progress(
             TextColumn("[progress.description]{task.description}"),
             BarColumn(
@@ -216,22 +342,38 @@ class RichProgressMonitor(Thread):
             ),
             _StyledPercentageColumn("{task.percentage:>3.0f}%"),
             _StyledTimeRemainingColumn(elapsed_when_finished=True),
+            auto_refresh=auto_refresh,
+            console=console,
         )
-
         # Holds the root of the tree of rich tasks (i.e. progress bars) that will be
         # created dynamically as the task tree of the estimator is traversed.
         self.root_rich_task = None
 
-        with self.progress_ctx:
-            while task_info := self.queue.get():
-                if task_info.pop("event") == "begin":
-                    self._on_task_begin(task_info)
-                else:
-                    self._on_task_end(task_info)
+    def start(self):
+        if not self._use_ipython_display:
+            self.progress_ctx.start()
 
+    def stop(self):
+        if not self._use_ipython_display:
+            self.progress_ctx.stop()
+
+    def refresh(self):
+        if self._use_ipython_display:
+            from IPython.display import HTML, display
+            from rich.jupyter import _render_segments
+
+            segments = self.progress_ctx.console.render(
+                self.progress_ctx.get_renderable()
+            )
+            html = HTML(_render_segments(segments))
+            if self._display_handle is None:
+                self._display_handle = display(html, display_id=True)
+            else:
+                self._display_handle.update(html)
+        else:
             self.progress_ctx.refresh()
 
-    def _on_task_begin(self, task_info):
+    def on_task_begin(self, task_info):
         """Create a progress bar for the task and update the list of ordered tasks."""
         path = task_info.pop("path")
 
@@ -248,7 +390,7 @@ class RichProgressMonitor(Thread):
             self.progress_ctx.tasks[task.id] for task in self.root_rich_task
         ]
 
-    def _on_task_end(self, task_info):
+    def on_task_end(self, task_info):
         """Update the progress of the task and its ancestors recursively."""
         path = task_info.pop("path")
         *ancestors, task = self.root_rich_task.get_descendants(path)
@@ -269,6 +411,48 @@ class RichProgressMonitor(Thread):
 
             completed = ancestor.progress * ancestor.total
             self.progress_ctx.update(ancestor.id, completed=completed)
+
+
+class RichProgressMonitor(Thread):
+    """Thread monitoring the progress of an estimator with rich based display.
+
+    The display is a list of nested rich tasks using `rich.Progress`. There is one for
+    each non-leaf node in the task tree of the estimator.
+
+    Parameters
+    ----------
+    queue : `queue.Queue` instance
+        This thread will run until the queue is empty.
+    """
+
+    def __init__(self, *, queue):
+        super().__init__()
+        self.queue = queue
+
+    @property
+    def root_rich_task(self):
+        return self._renderer.root_rich_task
+
+    def run(self):
+        self._renderer = _RichProgressRenderer(auto_refresh=True)
+        self.progress_ctx = self._renderer.progress_ctx
+
+        with self.progress_ctx:
+            while task_info := self.queue.get():
+                if task_info.pop("event") == "begin":
+                    self._on_task_begin(task_info)
+                else:
+                    self._on_task_end(task_info)
+
+            self._renderer.refresh()
+
+    def _on_task_begin(self, task_info):
+        """Create a progress bar for the task and update the list of ordered tasks."""
+        self._renderer.on_task_begin(task_info)
+
+    def _on_task_end(self, task_info):
+        """Update the progress of the task and its ancestors recursively."""
+        self._renderer.on_task_end(task_info)
 
 
 class RichTask:

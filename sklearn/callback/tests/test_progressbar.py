@@ -3,12 +3,13 @@
 
 import re
 import textwrap
+import threading
 from unittest import mock
 
 import pytest
 
 from sklearn.base import clone
-from sklearn.callback import ProgressBar
+from sklearn.callback import ProgressBar, ProgressBarMonoThread
 from sklearn.callback._testing.estimators import (
     HeterogeneousMetaEstimator,
     MaxIterEstimator,
@@ -251,3 +252,185 @@ def test_two_progressbars(capsys):
     # "MaxIterEstimator - fit" should not be displayed as the first progressbar should
     # be disabled.
     assert not re.search(r"MaxIterEstimator - fit", captured.out)
+
+
+# This test inspects the global _run_renderers registry which is not thread-safe
+@pytest.mark.thread_unsafe
+@pytest.mark.parametrize(
+    "InnerEstimator", [MaxIterEstimator, WhileEstimator, NoSubtaskEstimator]
+)
+@pytest.mark.parametrize("max_propagation_depth", [1, 2, None])
+def test_progressbar_monothread(InnerEstimator, max_propagation_depth, capsys):
+    """Check ProgressBarMonoThread output, completion, and zero-thread guarantee."""
+    pytest.importorskip("rich")
+
+    n_inner = 2
+    n_outer = 3
+
+    est = InnerEstimator()
+    meta_est = MetaEstimator(est, n_outer=n_outer, n_inner=n_inner, n_jobs=1)
+    meta_est.set_callbacks(
+        ProgressBarMonoThread(max_propagation_depth=max_propagation_depth)
+    )
+
+    with mock.patch.object(threading.Thread, "start") as mock_thread_start:
+        meta_est.fit()
+        mock_thread_start.assert_not_called()
+
+    captured = capsys.readouterr()
+
+    assert re.search(r"MetaEstimator - fit", captured.out)
+    for i in range(n_outer):
+        assert re.search(rf"MetaEstimator - outer #{i}", captured.out)
+
+    if max_propagation_depth is None or max_propagation_depth > 1:
+        for i in range(n_inner):
+            assert re.search(
+                rf"MetaEstimator - inner \| {est.__class__.__name__} - fit #{i}",
+                captured.out,
+            )
+
+    assert re.search(r"100%", captured.out)
+
+    from sklearn.callback._progressbar import _run_renderers
+
+    assert _run_renderers == {}
+
+
+def test_progressbar_monothread_requires_rich_error():
+    """Check that we raise an informative error when rich is not installed."""
+    try:
+        check_rich_support("test_progressbar_monothread_requires_rich_error")
+        pytest.skip("This test requires rich to not be installed.")
+    except ImportError:
+        err_msg = "ProgressBarMonoThread requires rich"
+        with pytest.raises(ImportError, match=err_msg):
+            ProgressBarMonoThread()
+
+
+def test_progressbar_monothread_clone_after_fit():
+    """Cloning an estimator with ProgressBarMonoThread preserves the reference."""
+    pytest.importorskip("rich")
+    pb = ProgressBarMonoThread()
+    est = MaxIterEstimator().set_callbacks(pb).fit()
+    cloned = clone(est)
+    assert cloned._skl_callbacks[0] is pb
+
+
+def test_progressbar_monothread_progress_during_fit():
+    """Check that bottom-level progress increments linearly in ProgressBarMonoThread."""
+    pytest.importorskip("rich")
+    from sklearn.callback._progressbar import _RichProgressRenderer
+
+    records = []
+    orig_on_task_end = _RichProgressRenderer.on_task_end
+
+    def recording_on_task_end(self, task_info):
+        orig_on_task_end(self, task_info)
+        records.append(self.root_rich_task.progress)
+
+    max_iter = 7
+    with mock.patch.object(_RichProgressRenderer, "on_task_end", recording_on_task_end):
+        MaxIterEstimator(max_iter=max_iter).set_callbacks(ProgressBarMonoThread()).fit()
+
+    expected = [i / max_iter for i in range(1, max_iter + 1)] + [1.0]
+    assert_allclose(records, expected)
+
+
+@pytest.mark.parametrize(
+    "meta_estimator",
+    [
+        MetaEstimator(MaxIterEstimator(max_iter=5), n_outer=4),
+        HeterogeneousMetaEstimator([MaxIterEstimator(max_iter=5), None, None, None]),
+        HeterogeneousMetaEstimator([None, None, MaxIterEstimator(max_iter=5), None]),
+        HeterogeneousMetaEstimator([None, None, None, MaxIterEstimator(max_iter=5)]),
+    ],
+)
+def test_progressbar_monothread_progress_during_fit_composition(meta_estimator):
+    """Check recursive progress computation for ProgressBarMonoThread."""
+    pytest.importorskip("rich")
+    from sklearn.callback._progressbar import _RichProgressRenderer
+
+    records = []
+    orig_on_task_end = _RichProgressRenderer.on_task_end
+
+    def check_progress(task):
+        if not task.children:
+            expected = 1.0
+        else:
+            expected = sum(c.progress for c in task.children.values()) / task.total
+            for child in task.children.values():
+                check_progress(child)
+        assert_allclose(task.progress, expected)
+
+    def recording_on_task_end(self, task_info):
+        path = task_info["path"]
+        orig_on_task_end(self, task_info)
+        records.append([path, self.root_rich_task.progress])
+        check_progress(self.root_rich_task)
+
+    with mock.patch.object(_RichProgressRenderer, "on_task_end", recording_on_task_end):
+        meta = meta_estimator.set_callbacks(ProgressBarMonoThread())
+        meta.fit()
+
+    end_of_outer_subtasks = [progress for path, progress in records if len(path) == 2]
+    expected_progress = [0.25, 0.5, 0.75, 1.0]
+    assert_allclose(end_of_outer_subtasks, expected_progress)
+
+
+def test_progressbar_monothread_estimator_without_subtasks(capsys):
+    """Check that a progress bar is displayed for an estimator without subtasks."""
+    pytest.importorskip("rich")
+
+    NoSubtaskEstimator().set_callbacks(ProgressBarMonoThread()).fit()
+    captured = capsys.readouterr()
+    assert re.search(r"NoSubtaskEstimator - fit", captured.out)
+    assert re.search(r"100%", captured.out)
+
+
+def test_two_progressbars_monothread(capsys):
+    """Only the last progress bar should be displayed when two are attached."""
+    pytest.importorskip("rich")
+
+    est = MaxIterEstimator(max_iter=5)
+    meta_est = MetaEstimator(est, n_outer=2, n_inner=1)
+    meta_est.set_callbacks(
+        ProgressBarMonoThread(max_propagation_depth=1),
+        ProgressBarMonoThread(max_propagation_depth=0),
+    )
+    meta_est.fit()
+    captured = capsys.readouterr()
+    assert re.search(r"MetaEstimator - fit", captured.out)
+    assert not re.search(r"MaxIterEstimator - fit", captured.out)
+
+
+def test_progressbar_monothread_ipython_display():
+    """Check that ProgressBarMonoThread updates live via IPython display handles."""
+    pytest.importorskip("rich")
+    pytest.importorskip("IPython")
+
+    rendered_html = []
+
+    class FakeDisplayHandle:
+        def update(self, obj):
+            rendered_html.append(obj.data)
+
+    def fake_display(obj, *, display_id=False):
+        assert display_id is True
+        rendered_html.append(obj.data)
+        return FakeDisplayHandle()
+
+    with (
+        mock.patch(
+            "sklearn.callback._progressbar._is_ipython_notebook", return_value=True
+        ),
+        mock.patch("IPython.display.display", side_effect=fake_display),
+    ):
+        MaxIterEstimator(max_iter=4).set_callbacks(ProgressBarMonoThread()).fit()
+
+    # Initial 0%, intermediate states (25%, 50%, 75%), and final 100% are rendered.
+    assert any("0%" in html for html in rendered_html)
+    assert any("25%" in html for html in rendered_html)
+    assert any("50%" in html for html in rendered_html)
+    assert any("75%" in html for html in rendered_html)
+    assert "100%" in rendered_html[-1]
