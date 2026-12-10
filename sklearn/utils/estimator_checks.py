@@ -15,7 +15,7 @@ from functools import partial, wraps
 from inspect import signature
 from io import BytesIO
 from numbers import Integral, Real
-from pickle import Pickler, PicklingError
+from pickle import Pickler
 from typing import Callable, Literal
 
 import joblib
@@ -5669,7 +5669,7 @@ def check_estimator_internal_state_unchanged_by_inference(name, estimator_orig):
         """Some attributes may be unpickleable, so handle that case."""
         try:
             return _pickled_bytes(value)
-        except (PicklingError, TypeError):
+        except Exception:
             return None
 
     estimator_before_bytes = _pickled_bytes(estimator)
