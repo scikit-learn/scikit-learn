@@ -46,21 +46,21 @@ from sklearn.utils.fixes import parse_version, sp_version
     yield_namespace_device_dtype_combinations(),
 )
 @pytest.mark.parametrize("ill_conditioned", [False, True])
-@config_context(array_api_dispatch=True)
 def test_solve_newton_system(array_namespace, device, dtype_name, ill_conditioned):
     xp, device = _array_api_for_tests(array_namespace, device, dtype_name)
-    dtype = getattr(xp, dtype_name or "float64")
-    small = xp.finfo(dtype).eps / 4 if ill_conditioned else 0.5
-    hessian = xp.asarray([[1, 0], [0, small]], dtype=dtype, device=device)
-    # The gradient has no component along the poorly conditioned direction.
-    gradient = xp.asarray([1, 0], dtype=dtype, device=device)
-    if ill_conditioned:
-        with pytest.raises((linalg.LinAlgWarning, _SingularMatrixError)):
-            _solve_newton_system(hessian, gradient, xp)
-    else:
-        step = _solve_newton_system(hessian, gradient, xp)
-        assert step.dtype == gradient.dtype
-        assert_allclose(_convert_to_numpy(hessian @ step, xp), [-1, 0])
+    with config_context(array_api_dispatch=True):
+        dtype = getattr(xp, dtype_name or "float64")
+        small = xp.finfo(dtype).eps / 4 if ill_conditioned else 0.5
+        hessian = xp.asarray([[1, 0], [0, small]], dtype=dtype, device=device)
+        # The gradient has no component along the poorly conditioned direction.
+        gradient = xp.asarray([1, 0], dtype=dtype, device=device)
+        if ill_conditioned:
+            with pytest.raises((linalg.LinAlgWarning, _SingularMatrixError)):
+                _solve_newton_system(hessian, gradient, xp)
+        else:
+            step = _solve_newton_system(hessian, gradient, xp)
+            assert step.dtype == gradient.dtype
+            assert_allclose(_convert_to_numpy(hessian @ step, xp), [-1, 0])
 
 
 def test_newton_cholesky_array_api_zero_curvature():
