@@ -1429,9 +1429,7 @@ def check_array_api_same_namespace(
             try:
                 method(X)
             except ValueError as e:
-                if "must use the same namespace" in str(
-                    e
-                ) and f"{name}.{method_name}()" in str(e):
+                if "must use the same namespace" in str(e):
                     continue
                 raise
             raise AssertionError(

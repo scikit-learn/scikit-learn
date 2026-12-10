@@ -194,6 +194,7 @@ base estimator also does:
 
 - :class:`calibration.CalibratedClassifierCV` (with `method="temperature"`)
 - :class:`pipeline.FeatureUnion`
+- :class:`pipeline.Pipeline`
 - :class:`model_selection.GridSearchCV`
 - :class:`model_selection.RandomizedSearchCV`
 - :class:`model_selection.HalvingGridSearchCV`
