@@ -1032,7 +1032,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_array_api_mixed_inputs": (
             "`classes_` follows the namespace and device of `y`, not `X`"
         ),
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
     },
     ColumnTransformer: {
         "check_estimators_empty_data_messages": "FIXME",
