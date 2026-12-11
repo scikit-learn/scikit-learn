@@ -591,9 +591,6 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
     },
     GaussianMixture: {
         "check_dict_unchanged": dict(max_iter=5, n_init=2),
-        "check_array_api_input": dict(
-            max_iter=5, n_init=2, init_params="random_from_data"
-        ),
     },
     GaussianRandomProjection: {"check_dict_unchanged": dict(n_components=1)},
     GraphicalLasso: {"check_array_api_input": dict(max_iter=5, alpha=1.0)},

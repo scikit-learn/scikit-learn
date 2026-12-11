@@ -1,0 +1,5 @@
+- :class:`cluster.KMeans` (with ``algorithm="lloyd"``),
+  :func:`cluster.kmeans_plusplus`, and :class:`mixture.GaussianMixture` (with
+  ``init_params="kmeans"`` and ``init_params="k-means++"``) now support Array
+  API compatible inputs.
+  By :user:`Olivier Grisel <ogrisel>`.
