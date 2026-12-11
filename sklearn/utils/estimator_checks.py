@@ -5644,9 +5644,16 @@ def check_estimator_internal_state_unchanged_by_inference(name, estimator_orig):
     """
     estimator, X_train, y_train, X_test, y_test = _fit_estimator(estimator_orig)
 
+    def maybe_pickle(value):
+        """Some attributes may be unpickleable, so handle that case."""
+        try:
+            return _pickled_bytes(value)
+        except Exception:
+            return None
+
     estimator_before_bytes = _pickled_bytes(estimator)
     attrs_before_bytes = {
-        key: _pickled_bytes(value) for (key, value) in estimator.__dict__.items()
+        key: maybe_pickle(value) for (key, value) in estimator.__dict__.items()
     }
     for method_name in _INFERENCE_METHODS:
         if not hasattr(estimator, method_name):
@@ -5664,8 +5671,9 @@ def check_estimator_internal_state_unchanged_by_inference(name, estimator_orig):
                 # lazy iterables.
                 list(result)
         estimator_after_bytes = _pickled_bytes(estimator)
+
         attrs_after_bytes = {
-            key: _pickled_bytes(value) for (key, value) in estimator.__dict__.items()
+            key: maybe_pickle(value) for (key, value) in estimator.__dict__.items()
         }
         missing = object()
         mismatching_attrs = {
