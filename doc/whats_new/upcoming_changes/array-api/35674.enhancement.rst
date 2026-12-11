@@ -1,0 +1,5 @@
+- :class:`pipeline.Pipeline` now exposes the `array_api_support` estimator tag when
+  all its steps support array API compatible inputs, which enables the dedicated
+  array API common tests for pipelines and for meta-estimators wrapping them such
+  as :class:`model_selection.GridSearchCV`.
+  By :user:`Olivier Grisel <ogrisel>`.

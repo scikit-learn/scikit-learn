@@ -26,13 +26,13 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.random_projection import _sparse_random_matrix
 from sklearn.svm import SVR
 from sklearn.utils import (
-    _safe_indexing,
     as_float_array,
     check_array,
     check_symmetric,
     check_X_y,
     deprecated,
     indexable,
+    safe_indexing,
 )
 from sklearn.utils._array_api import (
     _is_numpy_namespace,
@@ -61,6 +61,7 @@ from sklearn.utils.fixes import (
     DIA_CONTAINERS,
     DOK_CONTAINERS,
     _sparse_random_array,
+    parse_version,
 )
 from sklearn.utils.validation import (
     FLOAT_DTYPES,
@@ -140,7 +141,7 @@ def test_as_float_array():
     assert as_float_array(X, copy=False) is X
     # Test that if X is fortran ordered it stays
     X = np.asfortranarray(X)
-    assert np.isfortran(as_float_array(X, copy=True))
+    assert as_float_array(X, copy=True).flags.f_contiguous
 
     # Test the copy parameter with some matrices
     matrices = [
@@ -1896,13 +1897,13 @@ def test_check_method_params(indices):
     for key in ["sparse-row", "sparse-row2", "scalar-int", "scalar-str", "None"]:
         assert result[key] is _params[key]
 
-    assert result["list"] == _safe_indexing(_params["list"], indices_)
-    assert_array_equal(result["array"], _safe_indexing(_params["array"], indices_))
+    assert result["list"] == safe_indexing(_params["list"], indices_)
+    assert_array_equal(result["array"], safe_indexing(_params["array"], indices_))
     assert_allclose_dense_sparse(
-        result["sparse-col"], _safe_indexing(_params["sparse-col"], indices_)
+        result["sparse-col"], safe_indexing(_params["sparse-col"], indices_)
     )
     assert_allclose_dense_sparse(
-        result["sparse-col2"], _safe_indexing(_params["sparse-col2"], indices_)
+        result["sparse-col2"], safe_indexing(_params["sparse-col2"], indices_)
     )
 
 
@@ -2265,6 +2266,7 @@ def test_check_array_array_api_has_non_finite():
             check_array(X_inf)
 
 
+@pytest.mark.parametrize("convert_to_narwhals", [False, True])
 @pytest.mark.parametrize(
     "extension_dtype, regular_dtype",
     [
@@ -2276,7 +2278,7 @@ def test_check_array_array_api_has_non_finite():
 )
 @pytest.mark.parametrize("include_object", [True, False])
 def test_check_array_multiple_extensions(
-    extension_dtype, regular_dtype, include_object
+    convert_to_narwhals, extension_dtype, regular_dtype, include_object
 ):
     """Check pandas extension arrays give the same result as non-extension arrays."""
     pd = pytest.importorskip("pandas")
@@ -2290,6 +2292,8 @@ def test_check_array_multiple_extensions(
         X_regular["b"] = pd.Series(["a", "b", "c", "d"], dtype="object")
 
     X_extension = X_regular.assign(a=X_regular["a"].astype(extension_dtype))
+    if convert_to_narwhals:
+        X_extension = nw.from_native(X_extension)
 
     X_regular_checked = check_array(X_regular, dtype=None)
     X_extension_checked = check_array(X_extension, dtype=None)
@@ -2406,9 +2410,19 @@ def test_check_array_writeable_df():
     df = pd.DataFrame(X, copy=False)
 
     out = check_array(df, copy=False, force_writeable=True)
-    # df is backed by a writeable array, no copy is needed
-    assert np.may_share_memory(out, df)
     assert out.flags.writeable
+    copy_on_write = (
+        parse_version(pd.__version__).major >= 3
+        or pd.options.mode.copy_on_write is True
+    )
+    if not copy_on_write:
+        # without Copy-on-Write, df is backed by a writeable array, no copy is needed
+        assert np.may_share_memory(out, df)
+    else:
+        # with Copy-on-Write (default in pandas >= 3 or
+        # pd.options.mode.copy_on_write == True), np.asarray(df) is read-only to
+        # protect other DataFrames that may share its memory, a copy is made
+        assert not np.may_share_memory(out, df)
 
     X.flags.writeable = False
     df = pd.DataFrame(X, copy=False)
@@ -2417,6 +2431,21 @@ def test_check_array_writeable_df():
     # df is backed by a read-only array, a copy is made
     assert not np.may_share_memory(out, df)
     assert out.flags.writeable
+
+
+def test_check_array_writeable_df_copy_on_write():
+    """Check that writing to the output of check_array does not modify another
+    DataFrame sharing memory with the input under pandas Copy-on-Write.
+    """
+    pd = pytest.importorskip("pandas", minversion="3")
+
+    df = pd.DataFrame({"a": [1.0, 2.0], "b": [3.0, 4.0]})
+    view = df[:]
+    assert not np.asarray(view).flags.writeable
+
+    out = check_array(view, copy=False, force_writeable=True)
+    out[0, 0] = 100.0
+    assert df["a"].iloc[0] == 1.0
 
 
 @skip_if_array_api_compat_not_configured
@@ -2558,3 +2587,84 @@ def test_indexable_return_type(constructor_name):
         expected_type = type(X)
     X = indexable(X)[0]
     assert isinstance(X, expected_type)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("label_dtype", ["uint8", "uint16", "uint32", "uint64"])
+@pytest.mark.parametrize("values", [[0], [1], [0, 1], [1, 1, 1]])
+def test_check_pos_label_consistency_unsigned_array_api(
+    array_namespace, device_name, dtype_name, label_dtype, values
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    with config_context(array_api_dispatch=True):
+        y_true = xp.asarray(values, dtype=getattr(xp, label_dtype), device=device)
+        assert _check_pos_label_consistency(1, y_true) == 1
+        assert _check_pos_label_consistency(0, y_true) == 0
+        assert _check_pos_label_consistency(None, y_true) == 1
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("label_dtype", ["int8", "int16", "int32", "int64"])
+@pytest.mark.parametrize("values", [[0], [1], [-1], [0, 1], [-1, 1], [1, 1, 1]])
+def test_check_pos_label_consistency_signed_array_api(
+    array_namespace, device_name, dtype_name, label_dtype, values
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    with config_context(array_api_dispatch=True):
+        y_true = xp.asarray(values, dtype=getattr(xp, label_dtype), device=device)
+        assert _check_pos_label_consistency(1, y_true) == 1
+        assert _check_pos_label_consistency(0, y_true) == 0
+        assert _check_pos_label_consistency(None, y_true) == 1
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("unsigned", [True, False])
+@pytest.mark.parametrize(
+    "label_dtype",
+    ["int8", "int16", "int32", "int64"],
+)
+@pytest.mark.parametrize("values", [[0, 1, 2], [1, 2]])
+def test_check_pos_label_consistency_integer_raises(
+    array_namespace, device_name, dtype_name, unsigned, label_dtype, values
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    if unsigned:
+        label_dtype = "u" + label_dtype
+
+    with config_context(array_api_dispatch=True):
+        y_true = xp.asarray(values, dtype=getattr(xp, label_dtype), device=device)
+        with pytest.raises(ValueError, match="y_true takes value in"):
+            _check_pos_label_consistency(None, y_true)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_check_pos_label_consistency_bool_array_api(
+    array_namespace, device_name, dtype_name
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    with config_context(array_api_dispatch=True):
+        y_true = xp.asarray([False, True], device=device)
+        assert _check_pos_label_consistency(True, y_true) is True
+        assert _check_pos_label_consistency(False, y_true) is False
+        assert _check_pos_label_consistency(None, y_true) is True
+
+        y_true = xp.ones(3, dtype=xp.bool, device=device)
+        assert _check_pos_label_consistency(True, y_true) is True
+        assert _check_pos_label_consistency(False, y_true) is False
+        assert _check_pos_label_consistency(None, y_true) is True
