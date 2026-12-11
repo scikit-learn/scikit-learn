@@ -1487,6 +1487,40 @@ def test_simple_imputation_inverse_transform(missing_value):
 
 
 @pytest.mark.parametrize("missing_value", [-1, np.nan])
+def test_simple_imputation_inverse_transform_empty_features(missing_value):
+    # non-regression test for
+    # https://github.com/scikit-learn/scikit-learn/issues/27012
+    # A feature that is empty (only missing values) at `fit` time is dropped
+    # from the output when `keep_empty_features=False`. `inverse_transform`
+    # must not shift the remaining features left and must restore the empty
+    # feature as `missing_values`.
+    X_fit = np.array(
+        [
+            [missing_value, 2, 3],
+            [missing_value, 5, 6],
+        ]
+    )
+    X_new = np.array(
+        [
+            [1, 2, 3],
+            [4, 5, 6],
+        ]
+    )
+    imputer = SimpleImputer(
+        missing_values=missing_value, strategy="mean", add_indicator=True
+    )
+    X_inv = imputer.fit(X_fit).inverse_transform(imputer.transform(X_new))
+
+    # the observed features are recovered in place, not shifted left
+    assert_array_equal(X_inv[:, 1:], X_new[:, 1:])
+    # the empty feature cannot be recovered and is restored as missing_values
+    if np.isnan(missing_value):
+        assert np.all(np.isnan(X_inv[:, 0]))
+    else:
+        assert_array_equal(X_inv[:, 0], missing_value)
+
+
+@pytest.mark.parametrize("missing_value", [-1, np.nan])
 def test_simple_imputation_inverse_transform_exceptions(missing_value):
     X_1 = np.array(
         [
