@@ -596,12 +596,12 @@ cdef inline bint is_constant_sparse_column(
     const floating[::1] X_data,
     int32_t startptr,
     int32_t endptr,
-    unsigned int n_samples,
+    int32_t n_samples,
 ) noexcept nogil:
     """Return whether X_data[startptr:endptr] is a full column of a single value."""
     cdef int32_t i_ind
 
-    if endptr - startptr != <int32_t> n_samples:
+    if endptr - startptr != n_samples:
         return False
     for i_ind in range(startptr + 1, endptr):
         if X_data[i_ind] != X_data[startptr]:
