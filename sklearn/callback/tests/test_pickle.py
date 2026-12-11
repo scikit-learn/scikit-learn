@@ -164,6 +164,7 @@ class _TraversalRecorder(pickle.Pickler):
         return None  # pickle `obj` as usual
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize("factory", CALLBACK_FACTORIES)
 def test_channel_state_is_not_walked_by_the_pickler(factory, monkeypatch):
     """Check that pickling a callback never traverses state its channels write to.

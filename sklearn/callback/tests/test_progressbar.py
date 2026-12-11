@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import re
+import sys
 import textwrap
 import threading
+import types
 from unittest import mock
 
 import pytest
@@ -295,3 +297,64 @@ def test_progressbar_monothread(InnerEstimator, max_propagation_depth, capsys):
     from sklearn.callback._progressbar import _run_renderers
 
     assert _run_renderers == {}
+
+
+def test_progressbar_ipython_notebook(monkeypatch):
+    """Check that monothreaded ProgressBar renders HTML via IPython display."""
+    pytest.importorskip("rich")
+    from sklearn.callback._progressbar import (
+        _is_ipython_notebook,
+        _RichProgressRenderer,
+    )
+
+    # Monkeypatch a fake Ipython non-terminal environment to make _is_ipython_notebook
+    # return True.
+    class FakeInteractiveShell:
+        pass
+
+    class FakeHTML:
+        def __init__(self, data):
+            self.data = data
+
+    displayed = []
+    updated = []
+
+    class FakeDisplayHandle:
+        def update(self, obj):
+            updated.append(obj)
+
+    def fake_display(obj, *, display_id=False):
+        displayed.append((obj, display_id))
+        return FakeDisplayHandle()
+
+    fake_ipython = types.ModuleType("IPython")
+    # _is_ipython_notebook checks that get_ipython() returns an object with a class
+    # name that is not "TerminalInteractiveShell"
+    fake_ipython.get_ipython = lambda: FakeInteractiveShell()
+    fake_ipython_display = types.ModuleType("IPython.display")
+    fake_ipython_display.HTML = FakeHTML
+    fake_ipython_display.display = fake_display
+
+    monkeypatch.setitem(sys.modules, "IPython", fake_ipython)
+    monkeypatch.setitem(sys.modules, "IPython.display", fake_ipython_display)
+
+    assert _is_ipython_notebook() is True
+
+    MaxIterEstimator(max_iter=2).set_callbacks(ProgressBar(monothreaded=True)).fit()
+
+    assert len(displayed) == 1
+    html_obj, display_id = displayed[0]
+    assert display_id is True
+    assert isinstance(html_obj, FakeHTML)
+    assert "<pre" in html_obj.data
+    assert "MaxIterEstimator - fit" in html_obj.data
+    assert "100%" in html_obj.data
+
+    # Calling refresh() a second time updates the existing display handle in place.
+    renderer = _RichProgressRenderer(auto_refresh=False)
+    renderer.refresh()
+    renderer.refresh()
+    assert len(displayed) == 2
+    assert len(updated) == 1
+    assert isinstance(updated[0], FakeHTML)
+    assert "<pre" in updated[0].data
