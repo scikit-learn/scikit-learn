@@ -1,0 +1,3 @@
+- :func:`metrics.coverage_error` now accepts sparse label indicators for
+  ``y_true`` when ``y_score`` uses NumPy.
+  By :user:`weekin25-glitch <weekin25-glitch>`.
