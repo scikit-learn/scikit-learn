@@ -2899,12 +2899,10 @@ def enet_coordinate_descent_multinomial(
                 ):
                     norm2_cols_X[:, j] = 0
         else:
-            for j in range(n_features):
-                i = 1
-                while i < n_samples and X_[i, j] == X_[0, j]:
-                    i += 1
-                if i == n_samples:
-                    norm2_cols_X[:, j] = 0
+            # Column by column, to avoid a temporary of the shape of X.
+            norm2_cols_X[
+                :, [np.all(X[:, j] == X[0, j]) for j in range(n_features)]
+            ] = 0
 
     # Gap Safe Screening Rules, see https://arxiv.org/abs/1802.07481, Eq. 11
     if do_screening:
