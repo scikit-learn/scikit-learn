@@ -29,7 +29,35 @@ def _get_dense_mask(X, value_to_mask):
             Xt = np.zeros(X.shape, dtype=bool)
         else:
             # np.isnan does not work on object dtypes.
-            Xt = _object_dtype_isnan(X)
+            try:
+                Xt = _object_dtype_isnan(X)
+            except TypeError as exc:
+                with suppress(ImportError):
+                    import pandas
+
+                    pandas_na = getattr(pandas, "NA", None)
+                    if pandas_na is not None:
+                        pandas_na_bool = type(pandas_na).__bool__
+                        # Avoid replaying potentially stateful object comparisons.
+                        tb = exc.__traceback__
+                        while tb is not None:
+                            if (
+                                tb.tb_frame.f_globals.get("__name__")
+                                == pandas_na_bool.__module__
+                                and tb.tb_frame.f_code.co_name.rsplit(".", 1)[-1]
+                                == pandas_na_bool.__name__
+                            ):
+                                if any(value is pandas_na for value in X.flat):
+                                    raise ValueError(
+                                        "Cannot use np.nan as the missing value "
+                                        "marker when the input contains pandas.NA. "
+                                        "Convert the input to a pandas nullable "
+                                        "dtype or use pandas.NA as the missing "
+                                        "value marker if the estimator supports it."
+                                    ) from None
+                                break
+                            tb = tb.tb_next
+                raise
     else:
         Xt = X == value_to_mask
 
