@@ -3353,6 +3353,9 @@ def test_intercept_scaling_deprecated(est, intercept_scaling):
 @pytest.mark.parametrize("container", [np.asarray] + CSR_CONTAINERS)
 def test_newton_cd_multinomial_constant_column(container):
     """Check that multinomial newton-cd ignores a constant column with intercepts."""
+    # TODO(scipy 1.17): remove once scipy >= 1.17 is minimal version.
+    if container is not np.asarray and sp_version < parse_version("1.17"):
+        pytest.skip("scipy version 1.17 required for sparse slicing")
     # The rounding errors that trigger the divergence depend on the data and the
     # platform, so a single seed would not be a reliable check.
     for seed in range(30):
