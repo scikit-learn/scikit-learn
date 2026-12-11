@@ -193,6 +193,40 @@ def test_move_to_sparse():
             move_to(sparse1, None, xp=xp_torch, device=device_cpu)
 
 
+@pytest.mark.parametrize(
+    "array",
+    [
+        pytest.param(
+            numpy.ma.masked_array([1.0, 2.0], mask=[True, False]), id="masked array"
+        ),
+        pytest.param(numpy.float64(3.0), id="numpy scalar"),
+        pytest.param(
+            numpy.rec.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f8")]),
+            id="recarray",
+        ),
+    ],
+)
+def test_move_to_numpy_leaves_numpy_untouched(array):
+    """NumPy inputs are returned as-is when the target namespace is NumPy.
+
+    The general conversion path round trips through dlpack, which returns a plain
+    ``ndarray`` and so would drop the mask of a masked array, for example of
+    ``GridSearchCV.cv_results_["param_*"]`` moved with ``move_estimator_to``.
+    """
+    assert move_to(array, xp=np_compat, device="cpu") is array
+    assert move_to(array, xp=numpy, device=None) is array
+
+
+def test_move_to_numpy_leaves_numpy_untouched_mixed_inputs():
+    """NumPy inputs are returned as-is when mixed with `None` and sparse inputs."""
+    masked = numpy.ma.masked_array([1.0, 2.0], mask=[True, False])
+    X_sparse = sp.csr_matrix(numpy.eye(2))
+    out = move_to(masked, None, X_sparse, xp=numpy, device="cpu")
+    assert out[0] is masked
+    assert out[1] is None
+    assert out[2] is X_sparse
+
+
 def test_move_to_numpy_negative_strides_to_torch():
     """Check NumPy arrays with negative strides can be moved to torch."""
     pytest.importorskip("torch")
@@ -1187,25 +1221,6 @@ def test_swapaxes(namespace, device_name, dtype_name):
     with config_context(array_api_dispatch=True):
         result_xp = _swapaxes(X_xp, 0, 1)
     assert_array_equal(move_to(result_xp, xp=numpy, device="cpu"), result_np)
-
-
-@pytest.mark.parametrize(
-    "array, description",
-    [
-        (numpy.ma.masked_array([1.0, 2.0], mask=[True, False]), "masked array"),
-        (numpy.float64(3.0), "numpy scalar"),
-        (numpy.rec.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f8")]), "recarray"),
-    ],
-)
-def test_move_to_numpy_leaves_numpy_untouched(array, description):
-    """NumPy inputs are returned as-is when the target namespace is NumPy.
-
-    The general conversion path round trips through dlpack, which returns a plain
-    ``ndarray`` and so would drop a mask or a record dtype, for example of
-    ``GridSearchCV.cv_results_["param_*"]`` moved with ``move_estimator_to``.
-    """
-    assert move_to(array, xp=np_compat, device="cpu") is array
-    assert move_to(array, xp=numpy, device=None) is array
 
 
 @pytest.mark.parametrize(

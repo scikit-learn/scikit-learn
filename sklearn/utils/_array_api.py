@@ -573,16 +573,6 @@ def move_to(*arrays, xp, device):
         Tuple of arrays with the same namespace and device as reference. Single array
         returned if only one `arrays` input.
     """
-    # Short cut for the common case of source and target being Numpy
-    if _is_numpy_namespace(xp) and (device is None or device == "cpu"):
-        if all(isinstance(array, (numpy.ndarray, numpy.generic)) for array in arrays):
-            # NumPy arrays are already where they need to be.
-            # The general path below is lossy for `ndarray` subclasses because
-            # it round trips through dlpack. A masked array would
-            # come back as a plain `ndarray` with its mask silently dropped, which
-            # matters for e.g. `GridSearchCV.cv_results_["param_*"]`.
-            return arrays[0] if len(arrays) == 1 else arrays
-
     if isinstance(device, str) and device == "xpu":  # pragma: nocover
         # XXX: Workaround for PyTorch XPU bug for `from_dlpack` calls with
         # device strings that do not include any device number suffix.
@@ -591,6 +581,7 @@ def move_to(*arrays, xp, device):
 
     sparse_mask = [sp.issparse(array) for array in arrays]
     none_mask = [array is None for array in arrays]
+    target_is_numpy_cpu = _is_numpy_namespace(xp) and device in (None, "cpu")
     if any(sparse_mask) and not _is_numpy_namespace(xp):
         raise TypeError(
             "Sparse arrays are only accepted (and passed through) when the target "
@@ -613,6 +604,8 @@ def move_to(*arrays, xp, device):
         if is_none:
             converted_arrays.append(None)
         elif is_sparse:
+            converted_arrays.append(array)
+        elif target_is_numpy_cpu and isinstance(array, (numpy.ndarray, numpy.generic)):
             converted_arrays.append(array)
         else:
             xp_array, _, device_array = get_namespace_and_device(array)
