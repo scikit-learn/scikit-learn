@@ -525,6 +525,8 @@ class NeighborsBase(MultiOutputMixin, BaseEstimator, metaclass=ABCMeta):
             self.effective_metric_params_ = self.metric_params.copy()
 
         effective_p = self.effective_metric_params_.get("p", self.p)
+        if effective_p is None:
+            effective_p = 2
         if self.metric == "minkowski":
             self.effective_metric_params_["p"] = effective_p
 
