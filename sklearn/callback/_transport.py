@@ -160,9 +160,10 @@ class Channel:
         only releases the connection, even in the process that opened the listener,
         where closing the listener would cut off the original channel.
         """
-        self.disconnect()
-        if self._message_consumer is not None:
-            close_listener(self._listener_address)
+        if not _IS_WASM:
+            self.disconnect()
+            if self._message_consumer is not None:
+                close_listener(self._listener_address)
 
     def is_reusable(self):
         """Whether this channel, freshly unpickled, can be used as is.

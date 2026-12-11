@@ -1,3 +1,2 @@
-- Callback transport can now be used in WASM environments like pyodide. In particular,
-  :class:`callback.ScoringMonitor` now works in WASM.
+- Callbacks can now be used in WASM environments like pyodide.
   By :user:`François Paugam <FrancoisPgm>`.
