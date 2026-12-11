@@ -581,6 +581,7 @@ def move_to(*arrays, xp, device):
 
     sparse_mask = [sp.issparse(array) for array in arrays]
     none_mask = [array is None for array in arrays]
+    target_is_numpy_cpu = _is_numpy_namespace(xp) and device in (None, "cpu")
     if any(sparse_mask) and not _is_numpy_namespace(xp):
         raise TypeError(
             "Sparse arrays are only accepted (and passed through) when the target "
@@ -603,6 +604,8 @@ def move_to(*arrays, xp, device):
         if is_none:
             converted_arrays.append(None)
         elif is_sparse:
+            converted_arrays.append(array)
+        elif target_is_numpy_cpu and isinstance(array, (numpy.ndarray, numpy.generic)):
             converted_arrays.append(array)
         else:
             xp_array, _, device_array = get_namespace_and_device(array)
