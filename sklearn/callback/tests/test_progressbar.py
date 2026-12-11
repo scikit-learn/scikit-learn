@@ -2,13 +2,17 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import re
+import sys
 import textwrap
+import threading
+import types
 from unittest import mock
 
 import pytest
 
 from sklearn.base import clone
 from sklearn.callback import ProgressBar
+from sklearn.callback._progressbar import _is_ipython_notebook, _RichProgressRenderer
 from sklearn.callback._testing.estimators import (
     HeterogeneousMetaEstimator,
     MaxIterEstimator,
@@ -20,10 +24,12 @@ from sklearn.utils._optional_dependencies import check_rich_support
 from sklearn.utils._testing import (
     assert_allclose,
     assert_run_python_script_without_output,
+    skip_callback_test_if_wasm,
 )
 from sklearn.utils.parallel import Parallel, delayed
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize("n_jobs", [1, 2])
 @pytest.mark.parametrize("prefer", ["threads", "processes"])
 @pytest.mark.parametrize(
@@ -64,6 +70,7 @@ def test_progressbar(n_jobs, prefer, InnerEstimator, max_propagation_depth, caps
     assert not re.search(r"\b[0-9]{1,2}%", captured.out)
 
 
+@skip_callback_test_if_wasm
 def test_progressbar_requires_rich_error():
     """Check that we raise an informative error when rich is not installed."""
     try:
@@ -75,6 +82,7 @@ def test_progressbar_requires_rich_error():
             ProgressBar()
 
 
+@skip_callback_test_if_wasm
 def test_clone_after_fit():
     """Cloning an estimator with a ProgressBar preserves the callback reference.
 
@@ -88,6 +96,7 @@ def test_clone_after_fit():
     assert cloned._skl_callbacks[0] is pb
 
 
+@skip_callback_test_if_wasm
 # This test inspects the global _run_queues/monitors registries which is not thread-safe
 @pytest.mark.thread_unsafe
 @pytest.mark.parametrize("backend", ["threading", "loky"])
@@ -120,6 +129,7 @@ def test_progressbar_no_callback_support(backend):
     assert _run_monitors == {}
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize("prefer", ["threads", "processes"])
 def test_progressbar_outside_main_module(prefer):
     """Check that ProgressBar does not trigger spawn errors outside `__main__`."""
@@ -145,6 +155,7 @@ def test_progressbar_outside_main_module(prefer):
     )
 
 
+@skip_callback_test_if_wasm
 def test_progress_during_fit():
     """Check that the completion of a bottom-level progressbar increments linearly."""
     pytest.importorskip("rich")
@@ -166,6 +177,7 @@ def test_progress_during_fit():
     assert_allclose(records, expected)
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize(
     "meta_estimator",
     [
@@ -211,6 +223,7 @@ def test_progress_during_fit_composition(meta_estimator):
     assert_allclose(end_of_outer_subtasks, expected_progress)
 
 
+@skip_callback_test_if_wasm
 def test_estimator_without_subtasks(capsys):
     """Check that a progress bar is displayed for an estimator without subtasks."""
     pytest.importorskip("rich")
@@ -221,6 +234,7 @@ def test_estimator_without_subtasks(capsys):
     assert re.search(r"100%", captured.out)
 
 
+@skip_callback_test_if_wasm
 def test_two_progressbars(capsys):
     """Test attaching two progress bars to the same estimator.
 
@@ -241,3 +255,116 @@ def test_two_progressbars(capsys):
     # "MaxIterEstimator - fit" should not be displayed as the first progressbar should
     # be disabled.
     assert not re.search(r"MaxIterEstimator - fit", captured.out)
+
+
+# This test inspects the global _run_renderers registry which is not thread-safe
+@pytest.mark.thread_unsafe
+@pytest.mark.parametrize(
+    "InnerEstimator", [MaxIterEstimator, WhileEstimator, NoSubtaskEstimator]
+)
+@pytest.mark.parametrize("max_propagation_depth", [1, 2, None])
+def test_progressbar_monothread(InnerEstimator, max_propagation_depth, capsys):
+    """Check monothreaded ProgressBar output, completion, and zero-thread guarantee."""
+    pytest.importorskip("rich")
+
+    n_inner = 2
+    n_outer = 3
+
+    est = InnerEstimator()
+    meta_est = MetaEstimator(est, n_outer=n_outer, n_inner=n_inner, n_jobs=1)
+    meta_est.set_callbacks(
+        ProgressBar(max_propagation_depth=max_propagation_depth, monothreaded=True)
+    )
+
+    with mock.patch.object(threading.Thread, "start") as mock_thread_start:
+        meta_est.fit()
+        mock_thread_start.assert_not_called()
+
+    captured = capsys.readouterr()
+
+    assert re.search(r"MetaEstimator - fit", captured.out)
+    for i in range(n_outer):
+        assert re.search(rf"MetaEstimator - outer #{i}", captured.out)
+
+    if max_propagation_depth is None or max_propagation_depth > 1:
+        for i in range(n_inner):
+            assert re.search(
+                rf"MetaEstimator - inner \| {est.__class__.__name__} - fit #{i}",
+                captured.out,
+            )
+
+    assert re.search(r"100%", captured.out)
+
+    from sklearn.callback._progressbar import _run_renderers
+
+    assert _run_renderers == {}
+
+
+def test_is_python_notebook():
+    """Check that _is_ipython_notebook returns False for a non-notebook environment."""
+
+    assert _is_ipython_notebook() is False
+
+
+def test_progressbar_ipython_notebook(monkeypatch):
+    """Check that monothreaded ProgressBar renders HTML via IPython display."""
+    pytest.importorskip("rich")
+
+    # Monkeypatch a fake Ipython notebook environment to make _is_ipython_notebook
+    # return True.
+    class FakeInteractiveShell:
+        pass
+
+    class FakeHTML:
+        def __init__(self, data):
+            self.data = data
+
+    displayed = []
+    updated = []
+
+    class FakeDisplayHandle:
+        def update(self, obj):
+            updated.append(obj)
+
+    def fake_display(obj, *, display_id=False):
+        displayed.append((obj, display_id))
+        return FakeDisplayHandle()
+
+    fake_ipython = types.ModuleType("IPython")
+    # _is_ipython_notebook checks that get_ipython() returns an object with a class
+    # name that is not "TerminalInteractiveShell"
+    fake_ipython.get_ipython = lambda: FakeInteractiveShell()
+    fake_ipython_display = types.ModuleType("IPython.display")
+    fake_ipython_display.HTML = FakeHTML
+    fake_ipython_display.display = fake_display
+
+    monkeypatch.setitem(sys.modules, "IPython", fake_ipython)
+    monkeypatch.setitem(sys.modules, "IPython.display", fake_ipython_display)
+
+    assert _is_ipython_notebook() is True
+
+    MaxIterEstimator(max_iter=2).set_callbacks(ProgressBar(monothreaded=True)).fit()
+
+    assert len(displayed) == 1
+    html_obj, display_id = displayed[0]
+    assert display_id is True
+    assert isinstance(html_obj, FakeHTML)
+    assert "<pre" in html_obj.data  # JUPYTER_HTML_FORMAT wrapper
+    assert "MaxIterEstimator - fit" in html_obj.data
+    # The initial display is rendered at the beginning of the fit, before any task has
+    # ended.
+    assert "100%" not in html_obj.data
+
+    assert len(updated) > 1  # The display should be updated at each task begin and end.
+    assert all(isinstance(obj, FakeHTML) for obj in updated)
+    assert "100%" in updated[-1].data
+
+    # Calling refresh() a second time updates the existing display handle in place.
+    n_updated = len(updated)
+    renderer = _RichProgressRenderer(auto_refresh=False)
+    renderer.refresh()
+    renderer.refresh()
+    assert len(displayed) == 2
+    assert len(updated) == n_updated + 1
+    assert isinstance(updated[-1], FakeHTML)
+    assert "<pre" in updated[-1].data

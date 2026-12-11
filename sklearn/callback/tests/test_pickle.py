@@ -19,9 +19,11 @@ import textwrap
 import pytest
 
 from sklearn.callback import ProgressBar, ScoringMonitor
+from sklearn.callback._testing.callbacks import RecordingCallback
 from sklearn.callback._testing.estimators import MaxIterEstimator
 from sklearn.callback._transport import Channel
 from sklearn.datasets import make_regression
+from sklearn.utils._testing import skip_callback_test_if_wasm
 
 
 def _pb():
@@ -92,6 +94,7 @@ def test_callbacks_refit_after_pickle_in_same_process(capsys):
     assert restored_logs[0].train_scores == original_logs[0].train_scores
 
 
+@skip_callback_test_if_wasm
 def test_callbacks_refit_after_load_in_fresh_process(tmp_path, capsys):
     """An estimator with callbacks survives unpickling in a fresh interpreter.
 
@@ -162,6 +165,7 @@ class _TraversalRecorder(pickle.Pickler):
         return None  # pickle `obj` as usual
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize("factory", CALLBACK_FACTORIES)
 def test_channel_state_is_not_walked_by_the_pickler(factory, monkeypatch):
     """Check that pickling a callback never traverses state its channels write to.
@@ -217,3 +221,19 @@ def test_channel_state_is_not_walked_by_the_pickler(factory, monkeypatch):
         monkeypatch.setattr(callback.__class__, hook_name, checked(hook))
 
     MaxIterEstimator(max_iter=3).set_callbacks(callback).fit()
+
+
+def test_channel_pickling_in_wasm(monkeypatch):
+    """Check that an pickled channel in WASM can be used after unpickling."""
+
+    monkeypatch.setattr("sklearn.callback._transport._IS_WASM", True)
+
+    cb = RecordingCallback()
+    cb._channel.send(1)
+    pickled = pickle.dumps(cb)
+    unpickled = pickle.loads(pickled)
+
+    # RecordingCallback does not ship its record when pickling, so it is empty
+    assert unpickled.record == []
+    unpickled._channel.send(2)
+    assert unpickled.record == [2]

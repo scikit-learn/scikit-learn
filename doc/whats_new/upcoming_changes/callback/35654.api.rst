@@ -1,0 +1,5 @@
+- :class:`callback.ProgressBar` now takes a `monothreaded` parameter to control whether
+  to use a single thread for the progress bar. The default is False, which means that
+  the progress bar will be displayed in a separate thread and corresponds to the
+  behavior in previous versions.
+  By :user:`François Paugam <FrancoisPgm>`.

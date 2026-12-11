@@ -19,7 +19,8 @@ from sklearn.callback._testing.estimators import (
 from sklearn.callback._transport import _listeners
 from sklearn.datasets import make_regression
 from sklearn.metrics import check_scoring, get_scorer, make_scorer
-from sklearn.utils._testing import assert_allclose
+from sklearn.utils._testing import assert_allclose, skip_callback_test_if_wasm
+from sklearn.utils.fixes import _IS_WASM
 from sklearn.utils.parallel import Parallel, delayed
 
 
@@ -312,10 +313,11 @@ def test_logged_values_meta_estimator(
         pytest.importorskip("pandas")
 
     n_outer, n_inner, max_iter = 3, 2, 5
+    n_jobs = 1 if _IS_WASM else 2
     callback = ScoringMonitor(scoring_train=scoring_train, scoring_val=scoring_val)
     est = MaxIterEstimator(max_iter=max_iter).set_callbacks(callback)
     meta_est = MetaEstimator(
-        est, n_outer=n_outer, n_inner=n_inner, n_jobs=2, prefer=prefer
+        est, n_outer=n_outer, n_inner=n_inner, n_jobs=n_jobs, prefer=prefer
     )
     X, y, X_val, y_val, sample_weight, sample_weight_val = _fit_for_logged_values(
         meta_est, scoring_val, with_sample_weight
@@ -532,6 +534,7 @@ def test_get_logs_include_lineage_ancestor_retrieval(as_pandas):
     assert ancestors_info_path == expected_ancestors_info_path
 
 
+@skip_callback_test_if_wasm
 @pytest.mark.parametrize("backend", ["threading", "loky"])
 def test_scoring_monitor_no_callback_support(backend):
     """Test ScoringMonitor within a parallelized function not supporting callbacks.
@@ -568,6 +571,7 @@ def test_scoring_monitor_no_callback_support(backend):
         assert log.estimator_name == "MaxIterEstimator"
 
 
+@skip_callback_test_if_wasm
 def test_scoring_monitor_listener_closed_on_gc():
     """Check that listener is closed when callback is garbage collected."""
     callback = ScoringMonitor(scoring_train="r2")

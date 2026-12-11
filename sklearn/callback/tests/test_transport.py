@@ -17,6 +17,12 @@ from sklearn.callback._transport import (
     Channel,
     _listeners,
 )
+from sklearn.utils.fixes import _IS_WASM
+
+pytestmark = pytest.mark.skipif(
+    _IS_WASM,
+    reason="WASM is monothreaded.",
+)
 
 
 def _transport_threads():
@@ -419,3 +425,18 @@ def test_rejected_handshake_keeps_accept_thread():
         channel.close()
 
     _assert_no_leftover_threads(baseline)
+
+
+def test_wasm_channel(monkeypatch):
+    """Check that a channel works in WASM."""
+    monkeypatch.setattr("sklearn.callback._transport._IS_WASM", True)
+    record = []
+    channel = Channel(record.append)
+    channel.send("message")
+    assert record == ["message"]
+    assert channel._message_consumer is not None
+    assert not hasattr(channel, "_listener_address")
+    assert not hasattr(channel, "_authkey")
+    assert not hasattr(channel, "_lock")
+    assert channel._connection is None
+    assert channel.is_reusable() is False
