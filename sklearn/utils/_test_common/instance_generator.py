@@ -5,7 +5,6 @@ import os
 import re
 import sys
 import warnings
-from contextlib import suppress
 from functools import partial
 from inspect import isfunction
 
@@ -77,7 +76,9 @@ from sklearn.feature_selection import (
     RFE,
     RFECV,
     SelectFdr,
+    SelectFpr,
     SelectFromModel,
+    SelectFwe,
     SelectKBest,
     SequentialFeatureSelector,
 )
@@ -162,6 +163,7 @@ from sklearn.neural_network import BernoulliRBM, MLPClassifier, MLPRegressor
 from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.preprocessing import (
     Binarizer,
+    FunctionTransformer,
     KBinsDiscretizer,
     KernelCenterer,
     LabelEncoder,
@@ -207,7 +209,10 @@ INIT_PARAMS = {
     BernoulliRBM: dict(n_iter=5, batch_size=10),
     Birch: dict(n_clusters=2),
     BisectingKMeans: dict(n_init=2, n_clusters=2, max_iter=5),
-    CalibratedClassifierCV: dict(estimator=LogisticRegression(), cv=3),
+    CalibratedClassifierCV: [
+        dict(estimator=LogisticRegression(), cv=3),
+        dict(estimator=LogisticRegression(), cv=3, method="temperature"),
+    ],
     CCA: dict(n_components=1, max_iter=5),
     ClassifierChain: dict(estimator=LogisticRegression(), cv=3),
     ColumnTransformer: dict(transformers=[("trans1", StandardScaler(), [0, 1])]),
@@ -612,6 +617,9 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
     KernelPCA: {
         "check_dict_unchanged": dict(n_components=1),
         "check_array_api_input": dict(fit_inverse_transform=True),
+        "check_estimator_internal_state_unchanged_by_inference": dict(
+            fit_inverse_transform=True
+        ),
     },
     KMeans: {"check_dict_unchanged": dict(max_iter=5, n_clusters=1, n_init=2)},
     LassoLars: {"check_non_transformer_estimators_n_iter": dict(alpha=0.0)},
@@ -754,6 +762,15 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
             dict(solver="lsqr"),
         ],
     },
+    SelectFdr: {
+        "check_estimator_internal_state_unchanged_by_inference": dict(alpha=1.0)
+    },
+    SelectFpr: {
+        "check_estimator_internal_state_unchanged_by_inference": dict(alpha=1.0)
+    },
+    SelectFwe: {
+        "check_estimator_internal_state_unchanged_by_inference": dict(alpha=1.0)
+    },
     SkewedChi2Sampler: {"check_dict_unchanged": dict(n_components=1)},
     SimpleImputer: {"check_array_api_input": dict(add_indicator=True)},
     SparseCoder: {
@@ -764,6 +781,9 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
             dictionary=rng.normal(size=(5, 5))
         ),
         "check_fit_idempotent": dict(dictionary=rng.normal(size=(5, 2))),
+        "check_estimator_internal_state_unchanged_by_inference": dict(
+            dictionary=rng.normal(size=(5, 2))
+        ),
         "check_transformer_preserve_dtypes": dict(
             dictionary=rng.normal(size=(5, 3)).astype(np.float32)
         ),
@@ -821,9 +841,11 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
 
 def _tested_estimators(type_filter=None):
     for _, Estimator in all_estimators(type_filter=type_filter):
-        with suppress(SkipTest):
-            for estimator in _construct_instances(Estimator):
-                yield estimator
+        if Estimator in SKIPPED_ESTIMATORS:
+            # _construct_instances would raise SkipTest and a SkipTestWarning.
+            continue
+        for estimator in _construct_instances(Estimator):
+            yield estimator
 
 
 try:
@@ -1005,6 +1027,12 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
             "sample_weight is not equivalent to removing/repeating samples."
         ),
     },
+    CalibratedClassifierCV: {
+        # Only run for method="temperature", the only method with array API support.
+        "check_array_api_mixed_inputs": (
+            "`classes_` follows the namespace and device of `y`, not `X`"
+        ),
+    },
     ColumnTransformer: {
         "check_estimators_empty_data_messages": "FIXME",
         "check_estimators_nan_inf": "FIXME",
@@ -1036,6 +1064,12 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
         "check_sample_weight_equivalence_on_sparse_data": (
             "sample_weight is not equivalent to removing/repeating samples."
+        ),
+    },
+    FunctionTransformer: {
+        "check_array_api_same_namespace": (
+            "FunctionTransformer is stateless: it does not store any fitted array "
+            "attributes against which the namespace of the inputs could be checked."
         ),
     },
     GaussianNB: {
@@ -1244,6 +1278,9 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     Pipeline: {
+        # Fails because the first step of the tested instances, StandardScaler,
+        # does not call check_same_namespace yet.
+        "check_array_api_same_namespace": "check_same_namespace not yet added",
         "check_dont_overwrite_parameters": (
             "Pipeline changes the `steps` parameter, which it shouldn't."
             "Therefore this test is x-fail until we fix this."
