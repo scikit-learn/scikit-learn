@@ -1868,6 +1868,23 @@ def test_metric_params_interface():
         est.fit(X, y)
 
 
+@pytest.mark.parametrize(
+    "Estimator", [neighbors.NearestNeighbors, neighbors.KNeighborsClassifier]
+)
+@pytest.mark.parametrize("metric_params", [None, {"p": None}])
+def test_minkowski_default_p(Estimator, metric_params):
+    X = np.array([[0, 0], [1, 0], [0, 2], [3, 1], [4, 3], [5, 5]])
+    y = np.array([0, 0, 0, 1, 1, 1])
+
+    model = Estimator(n_neighbors=2, p=None, metric_params=metric_params).fit(X, y)
+    reference = Estimator(n_neighbors=2, p=2).fit(X, y)
+
+    assert model.effective_metric_ == "euclidean"
+    assert_allclose(model.kneighbors(X)[0], reference.kneighbors(X)[0])
+    if Estimator is neighbors.KNeighborsClassifier:
+        assert_array_equal(model.predict(X), reference.predict(X))
+
+
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_predict_sparse_ball_kd_tree(csr_container):
     rng = np.random.RandomState(0)

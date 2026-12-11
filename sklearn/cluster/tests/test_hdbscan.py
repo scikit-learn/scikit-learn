@@ -200,6 +200,14 @@ def test_hdbscan_algorithms(algo, metric):
         hdb.fit(X)
 
 
+@pytest.mark.parametrize("algorithm", ["auto", "kd_tree", "ball_tree"])
+def test_hdbscan_minkowski_default_p(algorithm):
+    reference = HDBSCAN(metric="euclidean", algorithm=algorithm).fit(X)
+    model = HDBSCAN(metric="minkowski", algorithm=algorithm).fit(X)
+
+    assert_array_equal(model.labels_, reference.labels_)
+
+
 def test_dbscan_clustering():
     """
     Tests that HDBSCAN can generate a sufficiently accurate dbscan clustering.
