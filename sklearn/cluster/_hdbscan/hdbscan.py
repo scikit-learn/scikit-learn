@@ -56,6 +56,7 @@ from sklearn.metrics._dist_metrics import DistanceMetric
 from sklearn.metrics.pairwise import _VALID_METRICS
 from sklearn.neighbors import BallTree, KDTree, NearestNeighbors
 from sklearn.utils._param_validation import Interval, StrOptions
+from sklearn.utils.extmath import safe_sparse_dot
 from sklearn.utils.validation import (
     _allclose_dense_sparse,
     _assert_all_finite,
@@ -941,7 +942,17 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
             data = X[mask]
             strength = self.probabilities_[mask]
             if make_centroids:
-                self.centroids_[idx] = np.average(data, weights=strength, axis=0)
+                if issparse(data):
+                    weight_sum = strength.sum()
+                    if weight_sum == 0:
+                        raise ZeroDivisionError(
+                            "Weights sum to zero, can't be normalized"
+                        )
+                    self.centroids_[idx] = (
+                        safe_sparse_dot(strength, data, dense_output=True) / weight_sum
+                    )
+                else:
+                    self.centroids_[idx] = np.average(data, weights=strength, axis=0)
             if make_medoids:
                 # TODO: Implement weighted argmin PWD backend
                 dist_mat = pairwise_distances(
@@ -949,7 +960,11 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
                 )
                 dist_mat = dist_mat * strength
                 medoid_index = np.argmin(dist_mat.sum(axis=1))
-                self.medoids_[idx] = data[medoid_index]
+                self.medoids_[idx] = (
+                    data[[medoid_index]].toarray().ravel()
+                    if issparse(data)
+                    else data[medoid_index]
+                )
         return
 
     def dbscan_clustering(self, cut_distance, min_cluster_size=5):

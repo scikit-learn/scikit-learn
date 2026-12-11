@@ -347,6 +347,17 @@ def test_hdbscan_centers(algorithm):
     assert hdb.medoids_.shape[0] == 0
 
 
+def test_hdbscan_centers_sparse(csr_container):
+    """Tests that HDBSCAN computes identical centers for sparse and dense inputs."""
+    H, _ = make_blobs(n_samples=100, random_state=123, centers=[(0.0, 0.0), (5.0, 5.0)])
+    hdb_dense = HDBSCAN(store_centers="both").fit(H)
+    hdb_sparse = HDBSCAN(store_centers="both").fit(csr_container(H))
+
+    assert_array_equal(hdb_dense.labels_, hdb_sparse.labels_)
+    assert_allclose(hdb_dense.centroids_, hdb_sparse.centroids_)
+    assert_allclose(hdb_dense.medoids_, hdb_sparse.medoids_)
+
+
 def test_hdbscan_allow_single_cluster_with_epsilon():
     """
     Tests that HDBSCAN single-cluster selection with epsilon works correctly.
