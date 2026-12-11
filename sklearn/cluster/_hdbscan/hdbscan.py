@@ -884,7 +884,7 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
             self.probabilities_ = new_probabilities
 
         if self.store_centers:
-            self._weighted_cluster_center(X)
+            self._weighted_cluster_center(self._raw_data)
         return self
 
     def fit_predict(self, X, y=None):

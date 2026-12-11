@@ -347,6 +347,27 @@ def test_hdbscan_centers(algorithm):
     assert hdb.medoids_.shape[0] == 0
 
 
+@pytest.mark.parametrize("store_centers", ["centroid", "medoid", "both"])
+def test_hdbscan_centers_with_non_finite_values(store_centers):
+    """Tests that HDBSCAN computes centers when X contains NaN or Inf values."""
+    H, _ = make_blobs(n_samples=100, random_state=123, centers=[(0.0, 0.0), (5.0, 5.0)])
+    H_with_missing = H.copy()
+    H_with_missing[0, 0] = np.nan
+    H_with_missing[1, 0] = np.inf
+
+    hdb = HDBSCAN(store_centers=store_centers, metric="nan_euclidean").fit(
+        H_with_missing
+    )
+    assert hdb.labels_[0] == _OUTLIER_ENCODING["missing"]["label"]
+    assert hdb.labels_[1] == _OUTLIER_ENCODING["infinite"]["label"]
+    if store_centers in ("centroid", "both"):
+        assert np.isfinite(hdb.centroids_).all()
+        assert hdb.centroids_.shape[0] > 0
+    if store_centers in ("medoid", "both"):
+        assert np.isfinite(hdb.medoids_).all()
+        assert hdb.medoids_.shape[0] > 0
+
+
 def test_hdbscan_allow_single_cluster_with_epsilon():
     """
     Tests that HDBSCAN single-cluster selection with epsilon works correctly.
