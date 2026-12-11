@@ -33,12 +33,13 @@ from sklearn.tests.metadata_routing_common import (
     _Registry,
     check_recorded_metadata,
 )
-from sklearn.utils._indexing import _safe_indexing
+from sklearn.utils._indexing import safe_indexing
 from sklearn.utils._testing import (
     _convert_container,
     assert_allclose_dense_sparse,
     assert_almost_equal,
     assert_array_equal,
+    skip_if_use_threading_backend_with_high_parallelism,
 )
 from sklearn.utils.fixes import CSR_CONTAINERS, _sparse_eye_array
 
@@ -1209,6 +1210,7 @@ def test_column_transformer_no_estimators():
     assert ct.transformers_[-1][2] == [0, 1, 2]
 
 
+@skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize(
     ["est", "pattern"],
     [
@@ -2634,7 +2636,7 @@ def test_column_transformer_column_renaming(dataframe_lib):
             # special case of a transformer returning 0-columns, e.g feature selector
             (
                 "E",
-                FunctionTransformer(lambda x: _safe_indexing(x, [], axis=1)),
+                FunctionTransformer(lambda x: safe_indexing(x, [], axis=1)),
                 ["x1", "x2", "x3"],
             ),
         ],
@@ -2724,6 +2726,7 @@ def test_routing_passed_metadata_not_supported(method):
         getattr(trs, method)([[1]], sample_weight=[1], prop="a")
 
 
+@skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("method", ["transform", "fit_transform", "fit"])
 @config_context(enable_metadata_routing=True)
 def test_metadata_routing_for_column_transformer(method):
@@ -2797,7 +2800,7 @@ def test_metadata_routing_no_fit_transform():
 
 
 @pytest.mark.parametrize("method", ["transform", "fit_transform", "fit"])
-@config_context(enable_metadata_routing=True)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_metadata_routing_error_for_column_transformer(method):
     """Test that the right error is raised when metadata is not requested."""
     X = np.array([[0, 1, 2], [2, 4, 6]]).T
