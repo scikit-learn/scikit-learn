@@ -1,0 +1,4 @@
+- :class:`linear_model.Lasso` and :class:`linear_model.ElasticNet` no longer diverge
+  or return a wrong fit on sparse `X` with a constant column, when fitted with
+  `sample_weight`, `fit_intercept=True` and (almost) no penalty.
+  By :user:`Arthur Lacote <cakedev0>`.
