@@ -872,6 +872,24 @@ def test_sample_weight_negative_raises(method):
         getattr(TargetEncoder(cv=2), method)(X, y, sample_weight=sample_weight)
 
 
+@pytest.mark.parametrize("smooth", [3.0, "auto"])
+def test_sample_weight_zero_weight_training_fold_raises(smooth):
+    """Check that a cross fitting split whose training part only has zero-weight
+    samples raises an informative error, even though the total weight is positive.
+    """
+    X = np.array([[0], [1], [0], [1], [0], [1]])
+    y = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    sample_weight = np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    encoder = TargetEncoder(smooth=smooth, cv=2)
+
+    # `fit` uses all the samples and is well-defined.
+    encoder.fit(X, y, sample_weight=sample_weight)
+    assert encoder.target_mean_ == pytest.approx(1.0)
+
+    with pytest.raises(ValueError, match="total `sample_weight` of zero"):
+        encoder.fit_transform(X, y, sample_weight=sample_weight)
+
+
 @config_context(enable_metadata_routing=True)
 def test_sample_weight_metadata_routing(global_random_seed):
     """Check that a meta-estimator can route `sample_weight` to `fit_transform`."""

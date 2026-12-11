@@ -429,6 +429,17 @@ class TargetEncoder(OneToOneFeatureMixin, _BaseEncoder):
             sample_weight_train = (
                 None if sample_weight is None else sample_weight[train_idx]
             )
+            # Zero weight is equivalent to removing the sample, so such a split has
+            # no training data. Falling back to `target_mean_` would leak the
+            # targets of the validation part into its own encodings.
+            if sample_weight_train is not None and not np.any(sample_weight_train):
+                raise ValueError(
+                    "The training part of a cross fitting split has a total "
+                    "`sample_weight` of zero, so its target encodings are "
+                    "undefined. Each training split must contain samples with "
+                    "positive weight: remove zero-weight samples or use a "
+                    "different `cv`."
+                )
             y_train_mean = np.average(y_train, weights=sample_weight_train, axis=0)
 
             if self.target_type_ == "multiclass":
