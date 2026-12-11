@@ -59,7 +59,9 @@ class Channel:
     def __init__(self, message_consumer):
         self._message_consumer = message_consumer
         self._lock = Lock()
-        self._listener_address, self._authkey = open_listener(message_consumer)
+        # Pass a weak reference to `self` so that the finalizer below can close the
+        # listener.
+        self._listener_address, self._authkey = open_listener(weakref.ref(self))
         weakref.finalize(self, close_listener, self._listener_address)
 
     def __getstate__(self):
@@ -174,15 +176,17 @@ class Channel:
         return True
 
 
-def open_listener(message_consumer):
+def open_listener(channel_ref):
     """Create a listener for incoming messages on the main process.
 
     Also registers the listener in the module-level dict.
 
     Parameters
     ----------
-    message_consumer : callable
-        Called with each incoming message.
+    channel_ref : weakref.ref
+        Weak reference to the owning :class:`Channel`. Using a weak reference avoids
+        rooting the channel (and anything reachable from its `message_consumer`) in
+        the listener threads, which would prevent garbage collection and leak threads.
 
     Returns
     -------
@@ -208,7 +212,14 @@ def open_listener(message_consumer):
         # once the message has actually been consumed here.
         try:
             while True:
-                message_consumer(conn.recv())
+                message = conn.recv()
+                channel = channel_ref()
+                if channel is None:
+                    return
+                try:
+                    channel._message_consumer(message)
+                finally:
+                    del channel, message
                 conn.send(None)
         except (EOFError, OSError):
             return
