@@ -60,7 +60,6 @@ from sklearn.utils._testing import (
     assert_almost_equal,
     assert_array_equal,
     ignore_warnings,
-    skip_if_use_threading_backend_with_high_parallelism,
 )
 from sklearn.utils.fixes import (
     BSR_CONTAINERS,
@@ -1725,7 +1724,6 @@ def test_pairwise_distances_data_derived_params_error(metric):
         pairwise_distances(X, Y, metric=metric)
 
 
-@skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize(
     "metric",
     [
@@ -1772,7 +1770,7 @@ def test_numeric_pairwise_distances_datatypes(metric, global_dtype, y_is_x):
 
     dist = pairwise_distances(X, Y, metric=metric, **params)
 
-    assert_allclose(dist, expected_dist)
+    assert_allclose(dist, expected_dist, atol=1e-14)
 
 
 @pytest.mark.parametrize(

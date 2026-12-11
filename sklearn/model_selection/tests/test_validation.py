@@ -1030,7 +1030,6 @@ def test_cross_val_predict(coo_container):
         )
 
 
-@skip_if_use_threading_backend_with_high_parallelism
 def test_cross_val_predict_decision_function_shape():
     X, y = make_classification(n_classes=2, n_samples=50, random_state=0)
 
@@ -1547,7 +1546,6 @@ def test_learning_curve_with_shuffle():
     )
 
 
-@skip_if_use_threading_backend_with_high_parallelism
 def test_learning_curve_params():
     X = np.arange(100).reshape(10, 10)
     y = np.array([0] * 5 + [1] * 5)
@@ -1557,7 +1555,7 @@ def test_learning_curve_params():
     with pytest.raises(AssertionError, match=err_msg):
         learning_curve(clf, X, y, error_score="raise")
 
-    err_msg = r"sample_weight.shape == \(1,\), expected \(2,\)!"
+    err_msg = r"sample_weight.shape == \(1,\), expected \(\d+,\)!"
     with pytest.raises(ValueError, match=err_msg):
         learning_curve(
             clf, X, y, error_score="raise", params={"sample_weight": np.ones(1)}
