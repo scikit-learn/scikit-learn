@@ -173,6 +173,8 @@ Estimators
 - :class:`discriminant_analysis.LinearDiscriminantAnalysis` (with `solver="svd"`)
 - :class:`naive_bayes.GaussianNB`
 - :class:`preprocessing.Binarizer`
+- :class:`preprocessing.FunctionTransformer` (as long as `func` and `inverse_func`
+  accept and return array API compatible inputs)
 - :class:`preprocessing.KernelCenterer`
 - :class:`preprocessing.LabelBinarizer` (with `sparse_output=False`)
 - :class:`preprocessing.LabelEncoder`
@@ -192,6 +194,7 @@ base estimator also does:
 
 - :class:`calibration.CalibratedClassifierCV` (with `method="temperature"`)
 - :class:`pipeline.FeatureUnion`
+- :class:`pipeline.Pipeline`
 - :class:`model_selection.GridSearchCV`
 - :class:`model_selection.RandomizedSearchCV`
 - :class:`model_selection.HalvingGridSearchCV`
