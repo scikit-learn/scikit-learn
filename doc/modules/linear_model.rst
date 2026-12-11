@@ -1231,35 +1231,44 @@ Vector Machine*.
 Logistic regression
 ===================
 
-The logistic regression is implemented in :class:`LogisticRegression`. Despite
-its name, it is implemented as a linear model for classification rather than
-regression in terms of the scikit-learn/ML nomenclature. The logistic
-regression is also known in the literature as logit regression,
-maximum-entropy classification (MaxEnt) or the log-linear classifier. In this
-model, the probabilities describing the possible outcomes of a single trial
-are modeled using a `logistic function
-<https://en.wikipedia.org/wiki/Logistic_function>`_.
+:class:`LogisticRegression` is, despite its name, a linear model for classification
+and not for regression, at least in terms of scikit-learn/machine-learning
+nomenclature. It is also known as logit regression, maximum-entropy classification
+(MaxEnt) or log-linear classifier. The model predicts the probability of each class by
+passing the linear predictor :math:`Xw` through the `logistic function
+<https://en.wikipedia.org/wiki/Logistic_function>`_, which takes the role of the
+inverse link or response function :math:`h`. It can handle binary as well as
+multiclass (multinomial) targets::
 
-This implementation can fit binary, One-vs-Rest, or multinomial logistic
-regression with optional :math:`\ell_1`, :math:`\ell_2` or Elastic-Net
-regularization.
+    >>> from sklearn.linear_model import LogisticRegression
+    >>> X = [[0.], [1.], [2.], [3.]]
+    >>> y = [0, 0, 1, 1]
+    >>> clf = LogisticRegression().fit(X, y)
+    >>> clf.predict([[1.], [2.5]])
+    array([0, 1])
+    >>> clf.predict_proba([[2.5]]).round(2)
+    array([[0.28, 0.72]])
+
+The coefficients are estimated by minimizing the :ref:`log loss <log_loss>` with an
+optional :math:`\ell_1`, :math:`\ell_2` or Elastic-Net penalty. The strength of the
+penalty is set by ``alpha`` and the mixing of :math:`\ell_1` and :math:`\ell_2` by
+``l1_ratio``.
 
 .. note:: **Regularization**
 
-    Regularization is applied by default, which is common in machine
-    learning but not in statistics. Another advantage of regularization is
-    that it improves numerical stability. No regularization amounts to
-    setting `alpha` to zero.
+  Regularization is applied by default, ``alpha=1``, which is common in machine
+  learning but not in statistics. Another advantage of regularization is that it
+  improves numerical stability. No regularization amounts to setting ``alpha=0``.
 
-.. note:: **Logistic Regression as a special case of the Generalized Linear Models (GLM)**
-
-    Logistic regression is a special case of
-    :ref:`generalized_linear_models` with a Binomial / Bernoulli conditional
-    distribution and a Logit link. The numerical output of the logistic
-    regression, which is the predicted probability, can be used as a classifier
-    by applying a threshold (by default 0.5) to it. This is how it is
-    implemented in scikit-learn, so it expects a categorical target, making
-    the Logistic Regression a classifier.
+Logistic regression is a special case of the :ref:`generalized_linear_models` with a
+logit link and a Bernoulli conditional distribution, i.e. a Binomial distribution with
+a single trial. For multiclass targets, the latter generalizes to the Categorical
+distribution, i.e. a Multinomial distribution with a single trial.
+What makes it a classifier in scikit-learn is that it expects a categorical
+target and that ``predict`` returns the most probable class. In the binary
+case, this amounts to applying a threshold of 0.5 to the predicted probability, which
+maximizes the expected accuracy and thereby treats false positives and false negatives
+as equally costly. For other choices of the threshold, see :ref:`threshold_tuning`.
 
 .. rubric:: Examples
 
@@ -1275,284 +1284,251 @@ Binary Case
 
 For notational ease, we assume that the target :math:`y_i` takes values in the
 set :math:`\{0, 1\}` for data point :math:`i`.
-Once fitted, the :meth:`~sklearn.linear_model.LogisticRegression.predict_proba`
-method of :class:`~sklearn.linear_model.LogisticRegression` predicts
+Once fitted, :meth:`~sklearn.linear_model.LogisticRegression.predict_proba` predicts
 the probability of the positive class :math:`P(y_i=1|X_i)` as
 
 .. math:: \hat{p}(X_i) = \operatorname{expit}(X_i w) = \frac{1}{1 + \exp(-X_i w)}.
 
-
-As an optimization problem, binary
-class logistic regression with regularization term :math:`r(w)` minimizes the
-following objective function:
+The objective function to minimize is the penalized log loss:
 
 .. math::
     :name: regularized-logistic-loss
 
-    \min_{w} \frac{1}{S}\sum_{i=1}^n s_i
+    \min_{w} \frac{1}{S}\sum_{i=1}^{n_{\text{samples}}} s_i
     \left(-y_i \log(\hat{p}(X_i)) - (1 - y_i) \log(1 - \hat{p}(X_i))\right)
-    + \frac{\alpha}{S} r(w)\,,
+    + \frac{\alpha}{S} \left(\rho ||w||_1 + \frac{1 - \rho}{2} ||w||_2^2\right)
 
-where :math:`{s_i}` corresponds to the weights assigned by the user to a
-specific training sample (the vector :math:`s` is formed by element-wise
-multiplication of the class weights and sample weights),
-and the sum :math:`S = \sum_{i=1}^n s_i`. For `sample_weight=None` (and no
-class weights), we have :math:`s_i=1` and :math:`S = n_{\text{samples}}`.
+Here, :math:`\rho=\text{l1_ratio}` gives a pure :math:`\ell_2` penalty for
+:math:`\rho=0` (the default), a pure :math:`\ell_1` penalty for :math:`\rho=1` and an
+Elastic-Net penalty in between. As always, the intercept is not penalized.
+The :math:`s_i` are the weights of the training samples, i.e. the product of
+``sample_weight`` and the weights resulting from ``class_weight``, and
+:math:`S = \sum_i s_i` is their sum. Without weights, :math:`s_i=1` and
+:math:`S = n_{\text{samples}}`.
 
-We currently provide four choices for the regularization or penalty term :math:`r(w)`
-via the arguments `alpha` and `l1_ratio`:
+.. note::
 
-+-------------------------------+-------------------------------------------------+
-| penalty                       | :math:`r(w)`                                    |
-+===============================+=================================================+
-| none (`alpha=0`)              | :math:`0`                                       |
-+-------------------------------+-------------------------------------------------+
-| :math:`\ell_1` (`l1_ratio=1`) | :math:`\|w\|_1`                                 |
-+-------------------------------+-------------------------------------------------+
-| :math:`\ell_2` (`l1_ratio=0`) | :math:`\frac{1}{2}\|w\|_2^2 = \frac{1}{2}w^T w` |
-+-------------------------------+-------------------------------------------------+
-| ElasticNet (`0<l1_ratio<1`)   | :math:`\frac{1 - \rho}{2}w^T w + \rho \|w\|_1`  |
-+-------------------------------+-------------------------------------------------+
+  The penalty is scaled by :math:`1/S` relative to the average loss. This is the same
+  scaling behaviour of ``alpha`` with ``n_samples`` as for :class:`Ridge`, but a
+  different one than for :class:`Lasso`, :class:`ElasticNet` and the
+  :ref:`generalized_linear_models` like :class:`PoissonRegressor`, see the note in
+  :ref:`lasso`. As a consequence, the influence of the penalty diminishes for a fixed
+  ``alpha`` with growing ``n_samples``.
 
-For ElasticNet, :math:`\rho` (which corresponds to the `l1_ratio` parameter)
-controls the strength of :math:`\ell_1` regularization vs. :math:`\ell_2`
-regularization. Elastic-Net is equivalent to :math:`\ell_1` when
-:math:`\rho = 1` and equivalent to :math:`\ell_2` when :math:`\rho=0`.
+  This scaling has a Bayesian interpretation, similar to
+  :ref:`bayesian_ridge_regression`: with the :math:`\ell_2` penalty, the solution is
+  the maximum a posteriori estimate under a Normal prior on the coefficients with mean
+  zero and precision :math:`\alpha`, independent of ``n_samples``.
 
 Multinomial Case
 ----------------
 
-The binary case can be extended to :math:`K` classes leading to the multinomial
-logistic regression, see also `log-linear model
-<https://en.wikipedia.org/wiki/Multinomial_logistic_regression#As_a_log-linear_model>`_.
-
-.. note::
-   It is possible to parameterize a :math:`K`-class classification model
-   using only :math:`K-1` weight vectors, leaving one class probability fully
-   determined by the other class probabilities by leveraging the fact that all
-   class probabilities must sum to one. We deliberately choose to overparameterize the model
-   using :math:`K` weight vectors for ease of implementation and to preserve the
-   symmetrical inductive bias regarding ordering of classes, see [16]_. This effect becomes
-   especially important when using regularization. The choice of overparameterization can be
-   detrimental for unpenalized models since then the solution may not be unique, as shown in [16]_.
+For :math:`K \geq 3` classes, :class:`LogisticRegression` fits a multinomial logistic
+regression: there is one coefficient vector per class and the class probabilities are
+given by the softmax function. The softmax function is the multiclass generalization
+of the logistic function and maps the linear predictors of all classes to
+probabilities that sum to one. All classes are fit jointly by minimizing the
+(penalized) multinomial log loss, which is expected to give better calibrated
+probabilities than fitting one binary model per class
+(:class:`~sklearn.multiclass.OneVsRestClassifier`).
 
 .. dropdown:: Mathematical details
 
-  Let :math:`y_i \in \{1, \ldots, K\}` be the label (ordinal) encoded target variable for observation :math:`i`.
-  Instead of a single coefficient vector, we now have
-  a matrix of coefficients :math:`W` where each row vector :math:`W_k` corresponds to class
-  :math:`k`. We aim at predicting the class probabilities :math:`P(y_i=k|X_i)` via
-  :meth:`~sklearn.linear_model.LogisticRegression.predict_proba` as:
+  Let :math:`y_i \in \{1, \ldots, K\}` be the label encoded target variable for
+  observation :math:`i`. Instead of a single coefficient vector, we now have a matrix
+  of coefficients :math:`W` of shape ``(n_classes, n_features)`` where each row vector
+  :math:`W_k` corresponds to class :math:`k`, and :math:`X_i W_k` includes the
+  intercept of class :math:`k`. The class probabilities :math:`P(y_i=k|X_i)` are
+  predicted by :meth:`~sklearn.linear_model.LogisticRegression.predict_proba` as:
 
-  .. math:: \hat{p}_k(X_i) = \frac{\exp(X_i W_k + W_{0, k})}{\sum_{l=0}^{K-1} \exp(X_i W_l + W_{0, l})}.
+  .. math:: \hat{p}_k(X_i) = \frac{\exp(X_i W_k)}{\sum_{l=1}^{K} \exp(X_i W_l)}.
 
-  The objective for the optimization becomes
+  The objective function to minimize becomes
 
   .. math::
-    \min_W -\frac{1}{S}\sum_{i=1}^n \sum_{k=0}^{K-1} s_{ik} [y_i = k] \log(\hat{p}_k(X_i))
-    + \frac{\alpha}{S} r(W)\,,
+    \min_W -\frac{1}{S}\sum_{i=1}^{n_{\text{samples}}} s_i
+    \sum_{k=1}^{K} [y_i = k] \log(\hat{p}_k(X_i))
+    + \frac{\alpha}{S} \left(\rho ||W||_{1,1} + \frac{1 - \rho}{2} ||W||_{\text{Fro}}^2
+    \right)
 
-  where :math:`[P]` represents the Iverson bracket which evaluates to :math:`0`
-  if :math:`P` is false, otherwise it evaluates to :math:`1`.
+  where the Iverson bracket :math:`[y_i = k]` equals :math:`1` if :math:`y_i = k` and
+  :math:`0` otherwise, :math:`||W||_{1,1} = \sum_{kj} |W_{kj}|` is the sum of the
+  absolute values of all coefficients and
+  :math:`||W||_{\text{Fro}}^2 = \sum_{kj} W_{kj}^2` the sum of their squares. The
+  weights :math:`s_i` and their sum :math:`S` are the same as in the binary case.
 
-  Again, :math:`s_{ik}` are the weights assigned by the user (multiplication of sample
-  weights and class weights) with their sum :math:`S = \sum_{i=1}^n \sum_{k=0}^{K-1} s_{ik}`.
-  For `sample_weight=None` (and no class weights), we have :math:`s_i=1` and
-  :math:`S = n_{\text{samples}}`.
+  Note that :math:`K` classes could be modeled with only :math:`K-1` coefficient
+  vectors, because the class probabilities must sum to one. We deliberately choose
+  the overparameterized model with :math:`K` coefficient vectors, because it treats
+  all classes symmetrically, which is important in particular when a penalty is used,
+  see Simon et al. (2013) below. The downside is that the unpenalized parameters are
+  not unique: adding the same constant to the intercepts of all classes or, without
+  penalty (``alpha=0``), to the coefficients of a feature for all classes does not
+  change the predicted probabilities. Starting from zero, which is the default
+  initialization, all solvers arrive at the symmetric solution, in which the
+  intercepts as well as the coefficients of each feature sum to zero over the classes.
+  This symmetry is, however, not always enforced, which matters for
+  ``warm_start=True``: ``"sag"`` and ``"saga"`` enforce neither, ``"lbfgs"`` and
+  ``"newton-cg"`` only the intercepts, and ``"newton-cholesky"``, ``"newton-cd-gram"``
+  and ``"newton-cd"`` both.
 
-  We currently provide four choices for the regularization or penalty term :math:`r(W)`
-  via the arguments `alpha` and `l1_ratio`, where :math:`m` is the number of features:
+  .. rubric:: References
 
-  +-------------------------------+----------------------------------------------------------------------------------+
-  | penalty                       | :math:`r(W)`                                                                     |
-  +===============================+==================================================================================+
-  | none (`alpha=0`)              | :math:`0`                                                                        |
-  +-------------------------------+----------------------------------------------------------------------------------+
-  | :math:`\ell_1` (`l1_ratio=1`) | :math:`\|W\|_{1,1} = \sum_{i=1}^m\sum_{j=1}^{K}|W_{i,j}|`                        |
-  +-------------------------------+----------------------------------------------------------------------------------+
-  | :math:`\ell_2` (`l1_ratio=0`) | :math:`\frac{1}{2}\|W\|_F^2 = \frac{1}{2}\sum_{i=1}^m\sum_{j=1}^{K} W_{i,j}^2`   |
-  +-------------------------------+----------------------------------------------------------------------------------+
-  | ElasticNet (`0<l1_ratio<1`)   | :math:`\frac{1 - \rho}{2}\|W\|_F^2 + \rho \|W\|_{1,1}`                           |
-  +-------------------------------+----------------------------------------------------------------------------------+
+  * Section 4.3.4 in Bishop, C. M. (2006). Pattern Recognition and Machine Learning.
+    Springer.
+
+  * :arxiv:`Simon, N., Friedman, J., & Hastie, T. (2013).
+    A Blockwise Descent Algorithm for Group-penalized Multiresponse and
+    Multinomial Regression. <1311.6529>`
+
+Setting the regularization parameter
+------------------------------------
+
+:class:`LogisticRegressionCV` implements logistic regression with built-in
+cross-validation to find the optimal ``alpha`` and ``l1_ratio`` among the candidates
+``alphas`` and ``l1_ratios`` according to ``scoring``. It is more efficient than a
+generic grid search because, for each ``l1_ratio``, the solvers are warm-started
+(see :term:`Glossary <warm_start>`) along the path of ``alphas``. If you set ``alphas``
+manually, pass them in decreasing order: the most strongly penalized model, which is
+the easiest to fit, is then trained first.
+
+.. note:: **Feature selection with sparse logistic regression**
+
+  A logistic regression with :math:`\ell_1` penalty yields sparse models, and can
+  thus be used to perform feature selection, as detailed in
+  :ref:`l1_feature_selection`. For binary targets, without ``class_weight`` and with
+  ``l1_ratio=1``, all coefficients are zero for ``alpha`` larger than
+  ``1 / l1_min_c(X, y, loss="log")``, see :func:`sklearn.svm.l1_min_c`.
+
+.. note:: **P-value estimation**
+
+  It is possible to obtain the p-values and confidence intervals for
+  coefficients of models without penalty. The `statsmodels
+  package <https://pypi.org/project/statsmodels/>`_ natively supports this.
+  Within scikit-learn, one could use bootstrapping instead.
 
 .. _logistic_regression_solvers:
 
 Solvers
 -------
 
-The solvers implemented in the class :class:`LogisticRegression`
-are "lbfgs", "liblinear", "newton-cholesky", "newton-cd", "newton-cd-gram",
-"newton-cg", "sag" and "saga":
+The default ``solver="auto"`` picks a solver that suits the penalty: ``"lbfgs"`` for
+``l1_ratio=0``, otherwise ``"newton-cd-gram"`` if ``n_samples >= n_features`` and
+``"newton-cd"`` if not. The chosen solver is stored in the attribute ``solver_``.
 
-The following table summarizes the penalties and multinomial multiclass supported by
-each solver:
+All solvers minimize the same objective function. They all support dense and sparse
+``X``, the multinomial loss and no penalty at all (``alpha=0``). They differ in the
+following points:
 
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-|                              |                       **Solvers**                                                                                                         |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| **Penalties**                | **'lbfgs'** | **'liblinear'** | **'newton-cholesky'** | **'newton-cd'** | **'newton-cd-gram'** | **'newton-cg'** | **'sag'** | **'saga'** |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| L2 penalty                   |     yes     |       yes       |     yes               |     yes         |     yes              |       yes       |    yes    |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| L1 penalty                   |     no      |       yes       |     no                |     yes         |     yes              |       no        |    no     |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| Elastic-Net (L1 + L2)        |     no      |       no        |     no                |     yes         |     yes              |       no        |    no     |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| No penalty                   |     yes     |       no        |     yes               |     yes         |     yes              |       yes       |    yes    |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| **Multiclass support**       |                                                                                                                                           |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| multinomial multiclass       |     yes     |       no        |     yes               |     yes         |     yes              |       yes       |    yes    |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| **Behaviors**                |                                                                                                                                           |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| Penalize the intercept (bad) |     no      |       yes       |     no                |     no          |     no               |       no        |    no     |    no      |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| Faster for large datasets    |     no      |       no        |     no                |     no          |     no               |       no        |    yes    |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| Robust to unscaled datasets  |     yes     |       yes       |     yes               |     yes         |     yes              |       yes       |    no     |    no      |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
+======================= ========= =================== ========= ================ ==================
+Solver                  Order     Penalties           Array API Computes Hessian Needs scaled ``X``
+======================= ========= =================== ========= ================ ==================
+``"lbfgs"``             quasi 2nd L2                  yes       no               no
+``"newton-cg"``         2nd       L2                  yes       no               no
+``"newton-cholesky"``   2nd       L2                  no        yes              no
+``"newton-cd-gram"``    2nd       L2, L1, Elastic-Net no        yes              no
+``"newton-cd"``         2nd       L2, L1, Elastic-Net no        no               no
+``"sag"``               1st       L2                  no        no               yes
+``"saga"``              1st       L2, L1, Elastic-Net no        no               yes
+======================= ========= =================== ========= ================ ==================
 
-The "lbfgs" solver is used by default for its robustness. For
-`n_samples >> n_features`, "newton-cholesky" is a good choice and can reach high
-precision (tiny `tol` values). With L1 or Elastic-Net penalty, "newton-cd-gram" is
-a good choice for `n_samples >> n_features`, while "newton-cd" is a good choice for
-`n_features > n_samples` (or both large).
-For large datasets the "saga" solver is usually faster (than "lbfgs"), in particular
-for low precision (high `tol`).
-For large dataset, you may also consider using :class:`SGDClassifier`
-with `loss="log_loss"`, which might be even faster but requires more tuning.
+The order states which derivatives of the objective function a solver uses: 1st order
+solvers use only gradients, 2nd order solvers, i.e. Newton methods, also use the
+Hessian matrix and quasi 2nd order solvers approximate the Hessian from gradients.
+For more details on the Array API support, see :ref:`array_api`.
 
-.. dropdown:: References
+Guidance on which solver to choose:
 
-  The following references explain some of the solvers.
+- ``"lbfgs"`` is a robust all-rounder with a small memory footprint. It can, however,
+  converge slowly on poorly scaled data or with one-hot encoded categorical features
+  with rare categories.
+- ``"newton-cholesky"`` is a very good choice for ``n_samples`` >>
+  ``n_features * n_classes`` and can reach high precision (tiny ``tol``).
+  With an :math:`\ell_1` or Elastic-Net penalty, the same holds for
+  ``"newton-cd-gram"``. As both explicitly compute the Hessian matrix, their memory
+  usage is quadratic in ``n_features * n_classes``. In addition, the time for the
+  Cholesky decomposition of ``"newton-cholesky"`` is cubic in it.
+- ``"newton-cd"`` and ``"newton-cg"`` take Newton steps without ever constructing the
+  Hessian matrix. This makes them good choices if ``n_features * n_classes`` is
+  large, for instance ``n_features > n_samples``, the former for penalties with
+  ``l1_ratio > 0`` and the latter for ``l1_ratio = 0``.
+- ``"sag"`` and ``"saga"`` can be faster on large datasets, where both ``n_samples``
+  and ``n_features`` are large, in particular for low precision (large ``tol``).
+  Their fast convergence is only guaranteed for features with approximately the same
+  scale, see :ref:`preprocessing_scaler`. For such datasets, you may also consider
+  :class:`SGDClassifier` with ``loss="log_loss"``, which might be even faster but
+  requires more tuning.
 
-  * For "lbfgs", see documentation of
-    :func:`SciPy minimize <scipy:scipy.optimize.minimize>`
+.. dropdown:: Solvers' details
 
-  * "liblinear"
+  * ``"lbfgs"`` is a quasi-Newton method: it uses only gradients and builds up an
+    approximation of the Hessian matrix from a limited number of previous iterations.
+    scikit-learn calls the L-BFGS-B implementation of
+    :func:`SciPy minimize <scipy:scipy.optimize.minimize>`.
 
-    * Fan, R. E., Chang, K. W., Hsieh, C. J., Wang, X. R., & Lin, C. J. (2008).
-      LIBLINEAR: A library for large linear classification.
-      the Journal of machine Learning research, 9, 1871-1874.
-      https://www.jmlr.org/papers/volume9/fan08a/fan08a.pdf
+  * ``"newton-cg"``, also called truncated Newton method, solves for the Newton step
+    only approximately with conjugate gradient iterations. These need products of the
+    Hessian matrix with vectors, but not the Hessian matrix itself.
 
-    * :doi:`Yu, H. F., Huang, F. L., & Lin, C. J. (2011).
-      Dual coordinate descent methods for logistic regression and maximum entropy
-      models. Machine Learning, 85(1), 41-75.
-      <10.1007/s10994-010-5221-8>`
+  * ``"newton-cholesky"`` is a Newton solver, which is, in exact arithmetic,
+    equivalent to iterated reweighted least squares (IRLS): each Newton step amounts
+    to solving the normal equations of a weighted least squares problem exactly.
+    It explicitly computes the Hessian matrix and solves the resulting linear system
+    by a Cholesky decomposition, the standard method for symmetric positive definite
+    matrices.
 
-  * SAG -- :arxiv:`Schmidt, M., Le Roux, N., & Bach, F. (2017).
+  * ``"newton-cd-gram"`` and ``"newton-cd"`` also take Newton steps, but include the
+    non-smooth :math:`\ell_1` penalty: each step is a penalized (weighted) least
+    squares problem, which is solved with the same
+    :ref:`coordinate descent <coordinate_descent>` algorithm that is used for
+    :class:`ElasticNet`. ``"newton-cd-gram"`` passes the Hessian matrix as precomputed
+    Gram matrix, while ``"newton-cd"`` avoids computing it. Instead, ``"newton-cd"``
+    needs a square root of the Hessian matrix. In the multinomial case, it is obtained
+    analytically from the LDL (Cholesky) decomposition of the covariance matrix of the
+    multinomial distribution, which is due to Tanabe & Sagae (1992). Both solvers
+    build on the ideas of Yuan et al. (2012).
+
+  * ``"sag"`` (Stochastic Average Gradient) and ``"saga"`` are incremental gradient
+    methods: each update uses the gradient of a single sample together with a memory
+    of the gradients of all other samples. ``"saga"`` is a variant of ``"sag"`` that
+    also supports the non-smooth :math:`\ell_1` penalty.
+
+  .. rubric:: References
+
+  * ``"newton-cd"`` and ``"newton-cd-gram"``: Yuan, G.-X., Ho, C.-H., & Lin, C.-J.
+    (2012).
+    `An Improved GLMNET for L1-regularized Logistic Regression
+    <https://www.jmlr.org/papers/v13/yuan12a.html>`_.
+    Journal of Machine Learning Research, 13, 1999-2030.
+
+  * ``"newton-cd"``: :doi:`Tanabe, K., & Sagae, M. (1992). An Exact Cholesky
+    Decomposition and the Generalized Inverse of the Variance-Covariance Matrix of the
+    Multinomial Distribution, with Applications. Journal of the Royal Statistical
+    Society Series B: Statistical Methodology, 54(1), 211-219.
+    <10.1111/j.2517-6161.1992.tb01875.x>`
+
+  * ``"sag"``: :arxiv:`Schmidt, M., Le Roux, N., & Bach, F. (2017).
     Minimizing finite sums with the stochastic average gradient.
     Mathematical Programming, 162(1), 83-112.
     <1309.2388>`
 
-  * SAGA -- :arxiv:`Defazio, A., Bach, F., & Lacoste-Julien, S. (2014).
+  * ``"saga"``: :arxiv:`Defazio, A., Bach, F., & Lacoste-Julien, S. (2014).
     SAGA: A fast incremental gradient method with support for non-strongly convex
     composite objectives. Advances in neural information processing systems, 27.
     <1407.0202>`
 
+  * Minka, T. P. `A comparison of numerical optimizers for logistic regression
+    <https://tminka.github.io/papers/logreg/minka-logreg.pdf>`_
+
 .. _liblinear_differences:
 
-Differences between solvers
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.. note:: **Differences from liblinear**
 
-There might be a difference in the scores obtained between
-:class:`LogisticRegression` with ``solver=liblinear`` or
-:class:`~sklearn.svm.LinearSVC` and the external liblinear library directly,
-when ``fit_intercept=False`` and the fit ``coef_`` (or) the data to be predicted
-are zeroes. This is because for the sample(s) with ``decision_function`` zero,
-:class:`LogisticRegression` and :class:`~sklearn.svm.LinearSVC` predict the
-negative class, while liblinear predicts the positive class. Note that a model
-with ``fit_intercept=False`` and having many samples with ``decision_function``
-zero, is likely to be an underfit, bad model and you are advised to set
-``fit_intercept=True`` and increase the ``intercept_scaling``.
-
-.. dropdown:: Solvers' details
-
-  * The solver "liblinear" uses a coordinate descent (CD) algorithm, and relies
-    on the excellent C++ `LIBLINEAR library
-    <https://www.csie.ntu.edu.tw/~cjlin/liblinear/>`_, which is shipped with
-    scikit-learn. However, the CD algorithm implemented in liblinear cannot learn a
-    true multinomial (multiclass) model. If you still want to use "liblinear" on
-    multiclass problems, you can use a "one-vs-rest" scheme
-    `OneVsRestClassifier(LogisticRegression(solver="liblinear"))`, see
-    `:class:`~sklearn.multiclass.OneVsRestClassifier`. Note that minimizing the
-    multinomial loss is expected to give better calibrated results as compared to
-    a "one-vs-rest" scheme.
-    For :math:`\ell_1` regularization :func:`sklearn.svm.l1_min_c` allows to
-    calculate the lower bound for C, which equals 1/alpha in order
-    to get a non "null" (all feature weights to zero) model.
-
-  * The "lbfgs", "newton-cg", "newton-cholesky" and "sag" solvers only support
-    :math:`\ell_2` regularization or no regularization, and are found to converge
-    faster for some high-dimensional data. These solvers (and "saga")
-    learn a true multinomial logistic regression model [5]_.
-
-  * The "sag" solver uses Stochastic Average Gradient descent [6]_. It is faster
-    than other solvers for large datasets, when both the number of samples and the
-    number of features are large.
-
-  * The "saga" solver [7]_ is a variant of "sag" that also supports the non-smooth
-    :math:`\ell_1` penalty (`l1_ratio=1`). This is therefore the solver of choice for
-    sparse multinomial logistic regression. It is also the only solver that supports
-    Elastic-Net (`0 < l1_ratio < 1`).
-
-  * The "lbfgs" is an optimization algorithm that approximates the
-    Broyden–Fletcher–Goldfarb–Shanno algorithm [8]_, which belongs to
-    quasi-Newton methods. As such, it can deal with a wide range of different training
-    data and is therefore the default solver. Its performance, however, suffers on poorly
-    scaled datasets and on datasets with one-hot encoded categorical features with rare
-    categories.
-
-  * The "newton-cholesky" solver is an exact Newton solver that calculates the Hessian
-    matrix and solves the resulting linear system. It is a very good choice for
-    `n_samples` >> `n_features` and can reach high precision (tiny values of `tol`),
-    but has a few shortcomings: Only :math:`\ell_2` regularization is supported.
-    Furthermore, because the Hessian matrix is explicitly computed, the memory usage
-    has a quadratic dependency on `n_features` as well as on `n_classes`.
-
-  For a comparison of some of these solvers, see [9]_.
-
-  .. rubric:: References
-
-  .. [5] Christopher M. Bishop: Pattern Recognition and Machine Learning, Chapter 4.3.4
-
-  .. [6] Mark Schmidt, Nicolas Le Roux, and Francis Bach: `Minimizing Finite Sums with the Stochastic Average Gradient. <https://hal.inria.fr/hal-00860051/document>`_
-
-  .. [7] Aaron Defazio, Francis Bach, Simon Lacoste-Julien:
-      :arxiv:`SAGA: A Fast Incremental Gradient Method With Support for
-      Non-Strongly Convex Composite Objectives. <1407.0202>`
-
-  .. [8] https://en.wikipedia.org/wiki/Broyden%E2%80%93Fletcher%E2%80%93Goldfarb%E2%80%93Shanno_algorithm
-
-  .. [9] Thomas P. Minka `"A comparison of numerical optimizers for logistic regression"
-          <https://tminka.github.io/papers/logreg/minka-logreg.pdf>`_
-
-  .. [16] :arxiv:`Simon, Noah, J. Friedman and T. Hastie.
-      "A Blockwise Descent Algorithm for Group-penalized Multiresponse and
-      Multinomial Regression." <1311.6529>`
-
-
-.. note:: **Feature selection with sparse logistic regression**
-
-   A logistic regression with :math:`\ell_1` penalty yields sparse models, and can
-   thus be used to perform feature selection, as detailed in
-   :ref:`l1_feature_selection`.
-
-.. note:: **P-value estimation**
-
-    It is possible to obtain the p-values and confidence intervals for
-    coefficients in cases of regression without penalization. The `statsmodels
-    package <https://pypi.org/project/statsmodels/>`_ natively supports this.
-    Within sklearn, one could use bootstrapping instead as well.
-
-
-:class:`LogisticRegressionCV` implements Logistic Regression with built-in
-cross-validation support, to find the optimal `alpha` and `l1_ratio` parameters
-according to the ``scoring`` attribute. The "newton-cg", "sag", "saga" and
-"lbfgs" solvers are found to be faster for high-dimensional dense data, due
-to warm-starting (see :term:`Glossary <warm_start>`).
+  For samples with ``decision_function`` equal to zero, :class:`LogisticRegression`
+  and :class:`~sklearn.svm.LinearSVC` predict the negative class, while the external
+  liblinear library predicts the positive class. This can lead to different scores,
+  in particular with ``fit_intercept=False`` and when ``coef_`` or the data to be
+  predicted are all zeros.
 
 .. _Generalized_linear_regression:
 
