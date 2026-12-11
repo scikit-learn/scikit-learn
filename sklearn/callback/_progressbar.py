@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 from datetime import timedelta
+from functools import lru_cache
 from numbers import Integral
 from queue import Queue
 from threading import Thread
@@ -129,6 +130,7 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
             if self.monothreaded:
                 renderer = _run_renderers[context.root_uuid]
                 renderer.on_task_begin(message)
+                renderer.refresh()
             else:
                 self._channels[context.root_uuid].send(message)
 
@@ -152,6 +154,7 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
         if self.monothreaded:
             renderer = _run_renderers[context.root_uuid]
             renderer.on_task_end(message)
+            renderer.refresh()
         else:
             message["event"] = "end"
             self._channels[context.root_uuid].send(message)
@@ -172,7 +175,14 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
                 self._channels.pop(context.root_uuid).close()
 
 
-try:
+@lru_cache(maxsize=1)
+def _get_rich_components():
+    """Lazily import `rich` and build the custom progress classes.
+
+    Deferred to first use rather than module import time so that environments where
+    `rich` is installed or loaded after `sklearn.callback` is imported (such as
+    JupyterLite / Pyodide) do not fail with a `NameError`.
+    """
     from rich.console import Console
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
     from rich.style import Style
@@ -210,8 +220,15 @@ try:
             text.style = "#29ABE2" if task.finished else "#F7931E"
             return text
 
-except ImportError:
-    pass
+    return (
+        Console,
+        BarColumn,
+        TextColumn,
+        Style,
+        _Progress,
+        _StyledTimeRemainingColumn,
+        _StyledPercentageColumn,
+    )
 
 
 def _is_ipython_notebook():
@@ -248,6 +265,16 @@ class _RichProgressRenderer:
         # shell; otherwise we fall back to the regular `rich.progress.Progress` flow.
         self._use_ipython_display = not auto_refresh and _is_ipython_notebook()
         self._display_handle = None
+
+        (
+            Console,
+            BarColumn,
+            TextColumn,
+            Style,
+            _Progress,
+            _StyledTimeRemainingColumn,
+            _StyledPercentageColumn,
+        ) = _get_rich_components()
 
         console = (
             Console(force_jupyter=False, color_system="truecolor")

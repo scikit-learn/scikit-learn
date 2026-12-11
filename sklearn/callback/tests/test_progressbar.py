@@ -351,13 +351,20 @@ def test_progressbar_ipython_notebook(monkeypatch):
     assert isinstance(html_obj, FakeHTML)
     assert "<pre" in html_obj.data  # JUPYTER_HTML_FORMAT wrapper
     assert "MaxIterEstimator - fit" in html_obj.data
-    assert "100%" in html_obj.data
+    # The initial display is rendered at the beginning of the fit, before any task has
+    # ended.
+    assert "100%" not in html_obj.data
+
+    assert len(updated) > 1  # The display should be updated at each task begin and end.
+    assert all(isinstance(obj, FakeHTML) for obj in updated)
+    assert "100%" in updated[-1].data
 
     # Calling refresh() a second time updates the existing display handle in place.
+    n_updated = len(updated)
     renderer = _RichProgressRenderer(auto_refresh=False)
     renderer.refresh()
     renderer.refresh()
     assert len(displayed) == 2
-    assert len(updated) == 1
-    assert isinstance(updated[0], FakeHTML)
-    assert "<pre" in updated[0].data
+    assert len(updated) == n_updated + 1
+    assert isinstance(updated[-1], FakeHTML)
+    assert "<pre" in updated[-1].data
