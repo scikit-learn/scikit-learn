@@ -52,13 +52,18 @@ def test_metadata_routing_callback_consumer():
 
 
 @config_context(enable_metadata_routing=True)
-@pytest.mark.parametrize("n_jobs", [1, 2])
+@pytest.mark.parametrize(
+    "n_jobs",
+    [
+        1,
+        pytest.param(
+            2,
+            marks=pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded"),
+        ),
+    ],
+)
 def test_metadata_routing_callback_consumer_in_metaestimator(n_jobs):
     """Test a callback that requests metadata in a meta-estimator."""
-
-    if _IS_WASM and n_jobs != 1:
-        pytest.skip("WASM is monothreaded")
-
     cb = (
         RecordingCallback()
         .set_on_fit_task_begin_request(requested_arg_begin="foo")

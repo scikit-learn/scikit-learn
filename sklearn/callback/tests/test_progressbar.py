@@ -12,6 +12,7 @@ import pytest
 
 from sklearn.base import clone
 from sklearn.callback import ProgressBar
+from sklearn.callback._progressbar import _is_ipython_notebook, _RichProgressRenderer
 from sklearn.callback._testing.estimators import (
     HeterogeneousMetaEstimator,
     MaxIterEstimator,
@@ -299,15 +300,17 @@ def test_progressbar_monothread(InnerEstimator, max_propagation_depth, capsys):
     assert _run_renderers == {}
 
 
+def test_is_python_notebook():
+    """Check that _is_ipython_notebook returns False for a non-notebook environment."""
+
+    assert _is_ipython_notebook() is False
+
+
 def test_progressbar_ipython_notebook(monkeypatch):
     """Check that monothreaded ProgressBar renders HTML via IPython display."""
     pytest.importorskip("rich")
-    from sklearn.callback._progressbar import (
-        _is_ipython_notebook,
-        _RichProgressRenderer,
-    )
 
-    # Monkeypatch a fake Ipython non-terminal environment to make _is_ipython_notebook
+    # Monkeypatch a fake Ipython notebook environment to make _is_ipython_notebook
     # return True.
     class FakeInteractiveShell:
         pass
@@ -346,7 +349,7 @@ def test_progressbar_ipython_notebook(monkeypatch):
     html_obj, display_id = displayed[0]
     assert display_id is True
     assert isinstance(html_obj, FakeHTML)
-    assert "<pre" in html_obj.data
+    assert "<pre" in html_obj.data  # JUPYTER_HTML_FORMAT wrapper
     assert "MaxIterEstimator - fit" in html_obj.data
     assert "100%" in html_obj.data
 

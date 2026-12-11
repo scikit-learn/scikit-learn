@@ -121,7 +121,16 @@ def test_multiple_teardown_errors_are_grouped():
     assert callback_2.count_hooks("teardown") == 1
 
 
-@pytest.mark.parametrize("n_jobs", [1, 2])
+@pytest.mark.parametrize(
+    "n_jobs",
+    [
+        1,
+        pytest.param(
+            2,
+            marks=pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded"),
+        ),
+    ],
+)
 @pytest.mark.parametrize("prefer", ["threads", "processes"])
 @pytest.mark.parametrize(
     "Callback", [RecordingCallback, RecordingAutoPropagatedCallback]
@@ -135,9 +144,6 @@ def test_function_no_callback_support(n_jobs, prefer, Callback):
     are called once for each fit of the sub-estimator and the number of tasks is the sum
     of the number of tasks from all the sub-estimators.
     """
-
-    if _IS_WASM and n_jobs != 1:
-        pytest.skip("WASM is monothreaded")
 
     def clone_and_fit(estimator):
         clone(estimator).fit()

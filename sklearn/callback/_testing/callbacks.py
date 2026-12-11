@@ -28,6 +28,11 @@ class RecordingCallback(FitCallback):
         # which would grow the pickle size exponentially.
         return {**self.__dict__, "record": []}
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if not self._channel.is_reusable():
+            self._channel = Channel(self.record.append)
+
     def setup(self, estimator, context):
         self._channel.send(
             {"name": "setup", "estimator": estimator, "context": context},

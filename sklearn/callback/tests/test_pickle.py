@@ -19,6 +19,7 @@ import textwrap
 import pytest
 
 from sklearn.callback import ProgressBar, ScoringMonitor
+from sklearn.callback._testing.callbacks import RecordingCallback
 from sklearn.callback._testing.estimators import MaxIterEstimator
 from sklearn.callback._transport import Channel
 from sklearn.datasets import make_regression
@@ -220,3 +221,19 @@ def test_channel_state_is_not_walked_by_the_pickler(factory, monkeypatch):
         monkeypatch.setattr(callback.__class__, hook_name, checked(hook))
 
     MaxIterEstimator(max_iter=3).set_callbacks(callback).fit()
+
+
+def test_channel_pickling_in_wasm(monkeypatch):
+    """Check that an pickled channel in WASM can be used after unpickling."""
+
+    monkeypatch.setattr("sklearn.callback._transport._IS_WASM", True)
+
+    cb = RecordingCallback()
+    cb._channel.send(1)
+    pickled = pickle.dumps(cb)
+    unpickled = pickle.loads(pickled)
+
+    # RecordingCallback does not ship its record when pickling, so it is empty
+    assert unpickled.record == []
+    unpickled._channel.send(2)
+    assert unpickled.record == [2]

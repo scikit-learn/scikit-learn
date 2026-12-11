@@ -439,4 +439,4 @@ def test_wasm_channel(monkeypatch):
     assert not hasattr(channel, "_authkey")
     assert not hasattr(channel, "_lock")
     assert channel._connection is None
-    assert channel.is_reusable() is True
+    assert channel.is_reusable() is False

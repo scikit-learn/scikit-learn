@@ -72,8 +72,10 @@ class Channel:
         # a copy takes the cross-process path of `send` instead of the in-process fast
         # path. A worker that is itself pickling this channel should not share its live
         # client, and the copy opens its own connection and lock when unpickled.
+        # In WASM there is no listener to reconnect to, so the copy is not usable on its
+        # own: its owner must replace it on unpickling.
         if _IS_WASM:
-            return {"_message_consumer": self._message_consumer}
+            return {}
         return {
             "_listener_address": self._listener_address,
             "_authkey": self._authkey,
@@ -175,9 +177,12 @@ class Channel:
 
         - The listener is no longer reachable, e.g. unpickling in a fresh interpreter,
           or on a host that cannot reach the original listener.
+
+        - We are in WASM, where there is no listener and no message consumer is
+          pickled, so the copy cannot deliver messages.
         """
         if _IS_WASM:
-            return True
+            return False
         if self._listener_address in _listeners:
             return False
         try:
