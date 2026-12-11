@@ -635,3 +635,37 @@ def test_hdbscan_cluster_selection_epsilon_large(method, allow_single_cluster):
     labels = model.fit_predict(X)
     expected = [0, 0, 0, 0] if allow_single_cluster else [0, 0, 1, 1]
     assert_array_equal(labels, expected)
+
+
+@pytest.mark.parametrize("cluster_selection_method", ["eom", "leaf"])
+def test_hdbscan_epsilon_merges_micro_clusters(cluster_selection_method):
+    """Non-regression test for non-zero `cluster_selection_epsilon` merging
+    nested micro-clusters when `parent != root` in `traverse_upwards`.
+
+    Non-regression test for:
+    https://github.com/scikit-learn/scikit-learn/issues/33219
+    """
+    rng = np.random.RandomState(0)
+    blobs = [
+        rng.normal(loc=(center + offset, 0.0), scale=0.03, size=(20, 2))
+        for center in (0.0, 20.0, 40.0)
+        for offset in (0.0, 0.3, 0.6)
+    ]
+    X = np.vstack(blobs)
+
+    labels_no_epsilon = HDBSCAN(
+        min_cluster_size=5,
+        cluster_selection_epsilon=0.0,
+        cluster_selection_method=cluster_selection_method,
+        copy=False,
+    ).fit_predict(X)
+    assert len(set(labels_no_epsilon[labels_no_epsilon >= 0])) > 3
+
+    labels = HDBSCAN(
+        min_cluster_size=5,
+        cluster_selection_epsilon=1.0,
+        cluster_selection_method=cluster_selection_method,
+        copy=False,
+    ).fit_predict(X)
+    assert len(set(labels[labels >= 0])) == 3
+    assert -1 not in labels
