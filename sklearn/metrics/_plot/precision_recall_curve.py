@@ -287,14 +287,10 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
             self._validate_plot_params(ax=ax, name=name)
         )
         n_curves = len(precision)
-        average_precision, legend_metric = self._get_legend_metric(
-            curve_kwargs, n_curves, average_precision
-        )
-
         curve_kwargs = self._validate_curve_kwargs(
             n_curves,
             name,
-            legend_metric,
+            average_precision,
             "AP",
             curve_kwargs=curve_kwargs,
             default_curve_kwargs={"drawstyle": "steps-post"},
