@@ -3361,9 +3361,9 @@ def test_newton_cd_multinomial_constant_column(container):
         y = np.minimum(rng.poisson(np.exp(X @ [0.3, -0.2, 0.1] + 0.5)), 2)
         sw = rng.lognormal(size=100)
         X_constant = np.c_[X, np.ones(100)]
-        lbfgs = LogisticRegression(C=np.inf, solver="lbfgs", tol=1e-8, max_iter=1000)
+        lbfgs = LogisticRegression(alpha=0, solver="lbfgs", tol=1e-8, max_iter=1000)
         lbfgs.fit(X, y, sample_weight=sw)
-        newton_cd = LogisticRegression(C=np.inf, solver="newton-cd", tol=1e-8)
+        newton_cd = LogisticRegression(alpha=0, solver="newton-cd", tol=1e-8)
         newton_cd.fit(container(X_constant), y, sample_weight=sw)
         assert_allclose(
             newton_cd.predict_proba(container(X_constant)),
