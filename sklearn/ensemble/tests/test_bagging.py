@@ -443,6 +443,55 @@ def test_oob_score_regression():
         )
         regr.fit(X_train, y_train)
 
+    never_oob = np.unique(regr.estimators_samples_[0])
+    assert not np.isnan(regr.oob_prediction_).any()
+    assert_array_equal(regr.oob_prediction_[never_oob], 0)
+
+
+@pytest.mark.parametrize(
+    "estimator",
+    [
+        DecisionTreeClassifier(random_state=0),
+        Perceptron(random_state=0, max_iter=1000),
+    ],
+)
+def test_oob_decision_function_never_oob_samples(estimator):
+    # Samples that are never out-of-bag get 0 probabilities, not NaN.
+    # The UserWarning is enough; there should be no divide warning.
+    # See gh-21490.
+    rng = np.random.RandomState(0)
+    X = rng.rand(12, 3)
+    y = (X[:, 0] > 0.5).astype(int)
+
+    warn_msg = (
+        "Some inputs do not have OOB scores. This probably means too few "
+        "estimators were used to compute any reliable oob estimates."
+    )
+    with pytest.warns(UserWarning, match=warn_msg) as warnings_record:
+        clf = BaggingClassifier(
+            estimator=estimator,
+            n_estimators=2,
+            bootstrap=True,
+            oob_score=True,
+            random_state=0,
+        ).fit(X, y)
+
+    assert not any(
+        issubclass(warning.category, RuntimeWarning) for warning in warnings_record
+    )
+
+    in_bag_sets = [set(samples) for samples in clf.estimators_samples_]
+    never_oob = np.array(sorted(set.intersection(*in_bag_sets)))
+    assert never_oob.size > 0
+
+    oob_values = clf.oob_decision_function_
+    assert not np.isnan(oob_values).any()
+    assert_array_equal(oob_values[never_oob], 0)
+
+    oob_rows = np.ones(len(y), dtype=bool)
+    oob_rows[never_oob] = False
+    assert_allclose(oob_values[oob_rows].sum(axis=1), 1)
+
 
 def test_single_estimator():
     # Check singleton ensembles.

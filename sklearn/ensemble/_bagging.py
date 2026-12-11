@@ -810,10 +810,10 @@ class BaggingClassifier(ClassifierMixin, BaseBagging):
 
     oob_decision_function_ : ndarray of shape (n_samples, n_classes)
         Decision function computed with out-of-bag estimate on the training
-        set. If n_estimators is small it might be possible that a data point
-        was never left out during the bootstrap. In this case,
-        `oob_decision_function_` might contain NaN. This attribute exists
-        only when ``oob_score`` is True.
+        set. If ``n_estimators`` is small it might be possible that a data
+        point was never left out during the bootstrap. In this case, the
+        predicted probabilities for such data points are 0. This attribute
+        exists only when ``oob_score`` is True.
 
     See Also
     --------
@@ -903,21 +903,18 @@ class BaggingClassifier(ClassifierMixin, BaseBagging):
 
             else:
                 p = estimator.predict((X[mask, :])[:, features])
-                j = 0
+                predictions[np.flatnonzero(mask), p] += 1
 
-                for i in range(n_samples):
-                    if mask[i]:
-                        predictions[i, p[j]] += 1
-                        j += 1
-
-        if (predictions.sum(axis=1) == 0).any():
+        prediction_sums = predictions.sum(axis=1)
+        if (prediction_sums == 0).any():
             warn(
                 "Some inputs do not have OOB scores. "
                 "This probably means too few estimators were used "
                 "to compute any reliable oob estimates."
             )
+            prediction_sums[prediction_sums == 0] = 1
 
-        oob_decision_function = predictions / predictions.sum(axis=1)[:, np.newaxis]
+        oob_decision_function = predictions / prediction_sums[:, np.newaxis]
         oob_score = accuracy_score(y, np.argmax(predictions, axis=1))
 
         self.oob_decision_function_ = oob_decision_function
@@ -1310,9 +1307,9 @@ class BaggingRegressor(RegressorMixin, BaseBagging):
 
     oob_prediction_ : ndarray of shape (n_samples,)
         Prediction computed with out-of-bag estimate on the training
-        set. If n_estimators is small it might be possible that a data point
-        was never left out during the bootstrap. In this case,
-        `oob_prediction_` might contain NaN. This attribute exists only
+        set. If ``n_estimators`` is small it might be possible that a data
+        point was never left out during the bootstrap. In this case, the
+        predictions for such data points are 0. This attribute exists only
         when ``oob_score`` is True.
 
     See Also
