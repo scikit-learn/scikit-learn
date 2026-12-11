@@ -265,3 +265,51 @@ def test_n_features_in_(est):
     assert not hasattr(est, "n_features_in_")
     est.fit(X)
     assert est.n_features_in_ == 20
+
+
+def test_svd_arpack_order(global_random_seed):
+    """Check that arpack and randomized _svd discard the largest singular vectors."""
+    rng = np.random.RandomState(global_random_seed)
+    X = rng.rand(20, 15)
+
+    est_rand = SpectralCoclustering(
+        svd_method="randomized", random_state=global_random_seed
+    )
+    est_arpack = SpectralCoclustering(
+        svd_method="arpack", random_state=global_random_seed
+    )
+
+    u_rand, v_rand = est_rand._svd(X, n_components=4, n_discard=1)
+    u_arp, v_arp = est_arpack._svd(X, n_components=4, n_discard=1)
+
+    assert_array_almost_equal(np.abs(u_arp), np.abs(u_rand), decimal=5)
+    assert_array_almost_equal(np.abs(v_arp), np.abs(v_rand), decimal=5)
+
+
+def test_svd_arpack_nan_fallback(global_random_seed, monkeypatch):
+    """Check that the eigsh fallback returns n_components vectors in descending order"""
+    from scipy.sparse.linalg import svds as real_svds
+
+    rng = np.random.RandomState(global_random_seed)
+    X = rng.rand(20, 15)
+
+    def svds_with_nan(*args, **kwargs):
+        u, s, vt = real_svds(*args, **kwargs)
+        return u * np.nan, s, vt * np.nan
+
+    est_rand = SpectralCoclustering(
+        svd_method="randomized", random_state=global_random_seed
+    )
+    est_arpack = SpectralCoclustering(
+        svd_method="arpack", random_state=global_random_seed
+    )
+
+    u_rand, v_rand = est_rand._svd(X, n_components=4, n_discard=1)
+
+    monkeypatch.setattr("sklearn.cluster._bicluster.svds", svds_with_nan)
+    u_arp, v_arp = est_arpack._svd(X, n_components=4, n_discard=1)
+
+    assert u_arp.shape == (20, 3)
+    assert v_arp.shape == (15, 3)
+    assert_array_almost_equal(np.abs(u_arp), np.abs(u_rand), decimal=5)
+    assert_array_almost_equal(np.abs(v_arp), np.abs(v_rand), decimal=5)
