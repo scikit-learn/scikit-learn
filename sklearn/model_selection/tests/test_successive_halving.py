@@ -4,9 +4,12 @@ import numpy as np
 import pytest
 from scipy.stats import expon, norm, randint
 
+from sklearn import clone, config_context
+from sklearn.base import is_classifier
 from sklearn.datasets import make_classification
 from sklearn.dummy import DummyClassifier
 from sklearn.experimental import enable_halving_search_cv  # noqa: F401
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import (
     GroupKFold,
     GroupShuffleSplit,
@@ -29,7 +32,18 @@ from sklearn.model_selection.tests.test_search import (
     check_cv_results_keys,
 )
 from sklearn.svm import SVC, LinearSVC
-from sklearn.utils._testing import skip_if_use_threading_backend_with_high_parallelism
+from sklearn.utils import get_tags
+from sklearn.utils._array_api import (
+    _convert_to_numpy,
+    array_device,
+    get_namespace,
+    yield_namespace_device_dtype_combinations,
+)
+from sklearn.utils._testing import (
+    _array_api_for_tests,
+    assert_allclose,
+    skip_if_use_threading_backend_with_high_parallelism,
+)
 
 
 class FastClassifier(DummyClassifier):
@@ -908,4 +922,56 @@ def test_halving_random_search_list_of_dicts():
         )
         for i in range(n_candidates_all)
         if all_cv_results["param_kernel"][i] == "rbf"
+    )
+
+
+@pytest.mark.parametrize("SearchCV", [HalvingGridSearchCV, HalvingRandomSearchCV])
+def test_array_api_support_tag(SearchCV):
+    """The `array_api_support` tag of the search follows the sub-estimator."""
+    params = {"alpha": [0.1, 1.0]}
+    assert get_tags(SearchCV(Ridge(), params)).array_api_support is True
+    assert get_tags(SearchCV(LinearSVC(), {"C": [1.0]})).array_api_support is False
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("SearchCV", [HalvingGridSearchCV, HalvingRandomSearchCV])
+@pytest.mark.parametrize("estimator", [Ridge(), LogisticRegression()])
+def test_array_api_search_cv(
+    SearchCV, estimator, array_namespace, device_name, dtype_name
+):
+    """Check that successive halving searches accept array API inputs.
+
+    Using a classifier covers the computation of the number of classes used to
+    determine `min_resources_`.
+    """
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    X, y = make_classification(n_samples=60, n_features=5, random_state=0)
+    X_np = X.astype(dtype_name)
+    y_np = y if is_classifier(estimator) else y.astype(dtype_name)
+    X_xp = xp.asarray(X_np, device=device)
+    y_xp = xp.asarray(y_np, device=device)
+
+    search = SearchCV(
+        estimator,
+        {"alpha": [0.1, 1.0]},
+        cv=2,
+        min_resources="smallest",
+        random_state=0,
+        error_score="raise",
+    )
+    search_np = clone(search).fit(X_np, y_np)
+
+    with config_context(array_api_dispatch=True):
+        search_xp = clone(search).fit(X_xp, y_xp)
+        y_pred_xp = search_xp.predict(X_xp)
+        assert get_namespace(y_pred_xp)[0].__name__ == xp.__name__
+        assert array_device(y_pred_xp) == array_device(X_xp)
+
+    assert search_xp.min_resources_ == search_np.min_resources_
+    assert_allclose(
+        _convert_to_numpy(y_pred_xp, xp=xp), search_np.predict(X_np), atol=1e-4
     )
