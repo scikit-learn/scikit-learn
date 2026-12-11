@@ -218,6 +218,13 @@ class BaseEstimator(ReprHTMLMixin, _HTMLDocumentationLinkMixin, _MetadataRequest
     @classmethod
     def _get_param_names(cls):
         """Get parameter names for the estimator"""
+        # Make a copy, since some callers might mutate it.
+        return cls._get_param_names_cached()[:]
+
+    @classmethod
+    @functools.lru_cache
+    def _get_param_names_cached(cls):
+        """Get parameter names for the estimator, caching the results."""
         # fetch the constructor
         init = cls.__init__
         if init is object.__init__:
