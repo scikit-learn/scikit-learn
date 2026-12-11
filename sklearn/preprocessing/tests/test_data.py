@@ -2988,7 +2988,7 @@ def test_standard_scaler_callback_support(fit_method):
     assert cb.count_hooks("on_fit_task_begin") == 1
     assert cb.count_hooks("on_fit_task_end") == 1
 
-    task_end_record = [rec for rec in cb.record if rec["name"] == "on_fit_task_end"][0]
+    task_end_record = cb.get_records("on_fit_task_end")[0]
     fitted_scaler = task_end_record["kwargs"]["fitted_estimator"]
     assert_allclose(fitted_scaler.transform(X), Xt)
 

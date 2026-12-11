@@ -2168,13 +2168,11 @@ def test_fit_and_score_with_callback_metadata(callbacks_owner):
     for callback, expected_n_samples in ((cb_no_split, len(X)), (cb_split, len(train))):
         begin_args = [
             rec["kwargs"]["requested_arg_begin"]
-            for rec in callback.record
-            if rec["name"] == "on_fit_task_begin"
+            for rec in callback.get_records("on_fit_task_begin")
         ]
         end_args = [
             rec["kwargs"]["requested_arg_end"]
-            for rec in callback.record
-            if rec["name"] == "on_fit_task_end"
+            for rec in callback.get_records("on_fit_task_end")
         ]
         assert begin_args
         assert [arg.shape[0] for arg in begin_args] == [expected_n_samples] * len(
