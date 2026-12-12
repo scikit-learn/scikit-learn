@@ -383,8 +383,15 @@ def extract_patches_2d(image, patch_size, *, max_patches=None, random_state=None
     max_patches : int or float, default=None
         The maximum number of patches to extract. If `max_patches` is a float
         between 0 and 1, it is taken to be a proportion of the total number
-        of patches. If `max_patches` is None it corresponds to the total number
-        of patches that can be extracted.
+        of patches. If `max_patches` is None, all the patches that can be
+        extracted are returned, in order.
+
+        If `max_patches` is not None, patch locations are sampled uniformly at
+        random **with replacement**, so the same patch may be returned several
+        times. An integer `max_patches` larger than the total number of
+        patches is capped to that total. In that case, the result still
+        contains random patches, possibly duplicated, and not every patch of
+        the image: use `max_patches=None` to get all the patches.
 
     random_state : int, RandomState instance, default=None
         Determines the random number generator used for random sampling when
@@ -396,9 +403,11 @@ def extract_patches_2d(image, patch_size, *, max_patches=None, random_state=None
     -------
     patches : array of shape (n_patches, patch_height, patch_width) or \
         (n_patches, patch_height, patch_width, n_channels)
-        The collection of patches extracted from the image, where `n_patches`
-        is either `max_patches` or the total number of patches that can be
-        extracted.
+        The collection of patches extracted from the image. `n_patches` is
+        the total number of patches that can be extracted,
+        `(image_height - patch_height + 1) * (image_width - patch_width + 1)`,
+        if `max_patches` is None; `min(max_patches, total)` if `max_patches`
+        is an int; and `int(max_patches * total)` if `max_patches` is a float.
 
     Examples
     --------
@@ -544,6 +553,12 @@ class PatchExtractor(TransformerMixin, BaseEstimator):
         a float in (0, 1), it is taken to mean a proportion of the total number
         of patches. If set to None, extract all possible patches.
 
+        If `max_patches` is not None, patch locations are sampled uniformly at
+        random **with replacement** in each image, so the same patch may be
+        returned several times. An integer `max_patches` larger than the total
+        number of patches of an image is capped to that total. See
+        :func:`extract_patches_2d` for details.
+
     random_state : int, RandomState instance, default=None
         Determines the random number generator used for random sampling when
         `max_patches is not None`. Use an int to make the randomness
@@ -634,8 +649,9 @@ class PatchExtractor(TransformerMixin, BaseEstimator):
         patches : array of shape (n_patches, patch_height, patch_width) or \
                 (n_patches, patch_height, patch_width, n_channels)
             The collection of patches extracted from the images, where
-            `n_patches` is either `n_samples * max_patches` or the total
-            number of patches that can be extracted.
+            `n_patches` is `n_samples` times the number of patches extracted
+            per image. See the `max_patches` parameter for how that number
+            is computed.
         """
         X = validate_data(
             self,
