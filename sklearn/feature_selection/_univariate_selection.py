@@ -101,22 +101,26 @@ def f_oneway(*args):
             mean, var = mean_variance_axis(a, axis=0)
         else:
             a = np.asarray(a, dtype=np.float64)
+            if a.ndim == 1:
+                a = a[:, None]
             mean, var = a.mean(axis=0), a.var(axis=0)
         means.append(mean)
         counts.append(a.shape[0])
-        sswn += a.shape[0] * var
+        sswn = sswn + a.shape[0] * var
 
-    means = np.asarray(means)
+    # A single feature in one group can be shared across the other groups'
+    # columns. Broadcast only the summaries, not the observations.
+    means = np.stack(np.broadcast_arrays(*means))
     means -= means[0].copy()
     grand_mean = np.average(means, axis=0, weights=counts)
-    ssbn = np.dot(counts, (means - grand_mean) ** 2)
+    ssbn = np.tensordot(counts, (means - grand_mean) ** 2, axes=1)
     dfbn = n_classes - 1
     dfwn = sum(counts) - n_classes
     msb = ssbn / float(dfbn)
     msw = sswn / float(dfwn)
     constant_features_idx = np.where(msw == 0.0)[0]
     if np.nonzero(msb)[0].size != msb.size and constant_features_idx.size:
-        warnings.warn("Features %s are constant." % constant_features_idx, UserWarning)
+        warnings.warn(f"Features {constant_features_idx} are constant.", UserWarning)
     f = msb / msw
     # flatten matrix to vector in sparse case
     f = np.asarray(f).ravel()
