@@ -417,6 +417,9 @@ build_metadata_list = [
         ],
         "package_constraints": {
             "python": "3.14",
+            # TODO: unpin in the future, for more details see:
+            # https://github.com/scikit-learn/scikit-learn/pull/35639
+            "jupyterlite-sphinx": "<0.23",
         },
     },
     {
@@ -458,7 +461,7 @@ build_metadata_list = [
         "python_version": "3.12.5",
     },
     {
-        "name": "ubuntu_atlas",
+        "name": "ubuntu_system",
         "type": "pip",
         "tag": "main-ci",
         "folder": "build_tools/github",
@@ -473,12 +476,10 @@ build_metadata_list = [
             "meson-python",
         ],
         "package_constraints": {
-            "joblib": "min",
             "narwhals": "min",
             "threadpoolctl": "min",
-            "cython": "min",
         },
-        "python_version": "3.12.3",
+        "python_version": "3.14.4",
     },
     {
         "name": "lint",
@@ -710,9 +711,6 @@ def write_pip_lock_file(build_metadata):
             "-n",
             f"pip-tools-python{python_version}",
             f"python={python_version}",
-            # TODO remove the following line once pip-tools is compatible with pip 26.0,
-            # see https://github.com/jazzband/pip-tools/issues/2319
-            "pip=25.3",
             "pip-tools",
             "-y",
         ]

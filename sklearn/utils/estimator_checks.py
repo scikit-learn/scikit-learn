@@ -13,7 +13,9 @@ from contextlib import nullcontext
 from copy import deepcopy
 from functools import partial, wraps
 from inspect import signature
+from io import BytesIO
 from numbers import Integral, Real
+from pickle import Pickler
 from typing import Callable, Literal
 
 import joblib
@@ -60,14 +62,15 @@ from sklearn.metrics import accuracy_score, adjusted_rand_score, f1_score
 from sklearn.metrics.pairwise import linear_kernel, pairwise_distances, rbf_kernel
 from sklearn.model_selection import LeaveOneGroupOut, ShuffleSplit, train_test_split
 from sklearn.model_selection._validation import _safe_split
+from sklearn.neighbors import BallTree, KDTree
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler, scale
-from sklearn.utils import _safe_indexing, shuffle
+from sklearn.utils import safe_indexing, shuffle
 from sklearn.utils._array_api import (
     NamespaceAndDevice,
     _atol_for_type,
     _max_precision_float_dtype,
-    array_device,
+    assert_same_namespace_and_device,
     get_namespace,
     move_to,
     yield_mixed_namespace_input_permutations,
@@ -468,6 +471,7 @@ def _yield_all_checks(estimator, legacy: bool):
     yield check_set_params
     yield check_dict_unchanged
     yield check_fit_idempotent
+    yield check_estimator_internal_state_unchanged_by_inference
     yield check_fit_check_is_fitted
     if not tags.no_validation:
         yield check_n_features_in
@@ -1205,28 +1209,15 @@ def check_array_api_input(
     with config_context(array_api_dispatch=True):
         est_xp.fit(X_xp, y_xp, **fit_kwargs_xp)
 
-    X_ns = xp_X.__name__
-    y_ns = xp_other.__name__
-
     array_attributes = {
         key: value for key, value in vars(est).items() if isinstance(value, np.ndarray)
     }
 
-    # Fitted attributes which are arrays must have the same namespace as `X`,
-    # except `classes_`, to allow it to be string when `y` is string.
+    # Fitted array attributes follow `X`, except `classes_`, which follows `y`.
     for attribute_name, attribute_value in array_attributes.items():
         est_xp_attr = getattr(est_xp, attribute_name)
-        # `classes_` should be in same ns and device as `y`
-        expected_xp, expected_ns = (
-            (y_xp, y_ns) if attribute_name == "classes_" else (X_xp, X_ns)
-        )
-        with config_context(array_api_dispatch=True):
-            attribute_ns = get_namespace(est_xp_attr)[0].__name__
-            assert array_device(est_xp_attr) == array_device(expected_xp)
-        assert attribute_ns == expected_ns, (
-            f"'{attribute_name}' attribute is in wrong namespace, expected "
-            f"{expected_ns} got {attribute_ns}"
-        )
+        expected = y_xp if attribute_name == "classes_" else X_xp
+        assert_same_namespace_and_device(est_xp_attr, expected, name=attribute_name)
 
         est_xp_attr_np = move_to(est_xp_attr, xp=np, device="cpu")
         if check_values:
@@ -1321,24 +1312,14 @@ def check_array_api_input(
             with config_context(array_api_dispatch=True):
                 result_xp = getattr(est_xp, method_name)(X_xp)
 
-        with config_context(array_api_dispatch=True):
-            result_ns = get_namespace(result_xp)[0].__name__
-        # `predict` would be string when `y` is string
-        expected_ns = X_ns
+        expected = X_xp
+        # `predict` would be string and on same device as `y`
         if other_ns_and_device == "string" and method_name == "predict":
-            expected_ns = y_ns
-        assert result_ns == expected_ns, (
-            f"'{method}' output is in wrong namespace, expected {expected_ns}, "
-            f"got {result_ns}."
-        )
+            expected = y_xp
 
+        # All other methods
         if expect_only_array_outputs:
-            # `predict` would be string and on same device as `y`
-            expected_xp = X_xp
-            if other_ns_and_device == "string" and method_name == "predict":
-                expected_xp = y_xp
-            with config_context(array_api_dispatch=True):
-                assert array_device(result_xp) == array_device(expected_xp)
+            assert_same_namespace_and_device(result_xp, expected, name=method_name)
 
             result_xp_np = move_to(result_xp, xp=np, device="cpu")
             if check_values:
@@ -1351,6 +1332,15 @@ def check_array_api_input(
             elif hasattr(result, "shape"):
                 assert result.shape == result_xp_np.shape
                 assert result.dtype == result_xp_np.dtype
+        else:
+            # Output could be sparse or list, only check namespace
+            with config_context(array_api_dispatch=True):
+                result_ns = get_namespace(result_xp)[0].__name__
+                expected_ns = get_namespace(expected)[0].__name__
+            assert get_namespace(result_xp)[0] == get_namespace(expected)[0], (
+                f"'{method_name}' output is in wrong namespace, expected: "
+                f"{expected_ns}, got: {result_ns}"
+            )
 
         if method_name == "transform" and hasattr(est, "inverse_transform"):
             with config_context(array_api_dispatch=False):
@@ -1359,14 +1349,9 @@ def check_array_api_input(
                 inverse_result_xp = est_xp.inverse_transform(result_xp)
 
             if expect_only_array_outputs:
-                with config_context(array_api_dispatch=True):
-                    inverse_result_ns = get_namespace(inverse_result_xp)[0].__name__
-                assert inverse_result_ns == X_ns, (
-                    "'inverse_transform' output is in wrong namespace, expected"
-                    f" {X_ns}, got {inverse_result_ns}."
+                assert_same_namespace_and_device(
+                    inverse_result_xp, X_xp, name="inverse_transform"
                 )
-                with config_context(array_api_dispatch=True):
-                    assert array_device(result_xp) == array_device(X_xp)
 
                 inverse_result_xp_np = move_to(inverse_result_xp, xp=np, device="cpu")
                 if check_values:
@@ -1376,7 +1361,7 @@ def check_array_api_input(
                         err_msg="inverse_transform did not the return the same result",
                         atol=_atol_for_type(X.dtype),
                     )
-                elif hasattr(result, "shape"):
+                elif hasattr(inverse_result, "shape"):
                     assert inverse_result.shape == inverse_result_xp_np.shape
                     assert inverse_result.dtype == inverse_result_xp_np.dtype
 
@@ -1444,9 +1429,7 @@ def check_array_api_same_namespace(
             try:
                 method(X)
             except ValueError as e:
-                if "must use the same namespace" in str(
-                    e
-                ) and f"{name}.{method_name}()" in str(e):
+                if "must use the same namespace" in str(e):
                     continue
                 raise
             raise AssertionError(
@@ -2122,8 +2105,8 @@ def check_methods_sample_order_invariance(name, estimator_orig):
 
         if hasattr(estimator, method):
             assert_allclose_dense_sparse(
-                _safe_indexing(getattr(estimator, method)(X), idx),
-                getattr(estimator, method)(_safe_indexing(X, idx)),
+                safe_indexing(getattr(estimator, method)(X), idx),
+                getattr(estimator, method)(safe_indexing(X, idx)),
                 atol=1e-9,
                 err_msg=msg,
             )
@@ -4498,21 +4481,16 @@ def check_fit_non_negative(name, estimator_orig):
         estimator.fit(X, y)
 
 
-def check_fit_idempotent(name, estimator_orig):
-    # Check that est.fit(X) is the same as est.fit(X).fit(X). Ideally we would
-    # check that the estimated parameters during training (e.g. coefs_) are
-    # the same, but having a universal comparison function for those
-    # attributes is difficult and full of edge cases. So instead we check that
-    # predict(), predict_proba(), decision_function() and transform() return
-    # the same results.
-
-    check_methods = ["predict", "transform", "decision_function", "predict_proba"]
+def _fit_estimator(estimator_orig):
     rng = np.random.RandomState(0)
 
     estimator = clone(estimator_orig)
     set_random_state(estimator)
-    if "warm_start" in estimator.get_params().keys():
+    param_keys = estimator.get_params().keys()
+    if "warm_start" in param_keys:
         estimator.set_params(warm_start=False)
+    if "add_indicator" in param_keys:
+        estimator.set_params(add_indicator=True)
 
     n_samples = 100
     X = rng.normal(loc=100, size=(n_samples, 2))
@@ -4529,7 +4507,20 @@ def check_fit_idempotent(name, estimator_orig):
 
     # Fit for the first time
     estimator.fit(X_train, y_train)
+    return (estimator, X_train, y_train, X_test, y_test)
 
+
+def check_fit_idempotent(name, estimator_orig):
+    # Check that est.fit(X) is the same as est.fit(X).fit(X). Ideally we would
+    # check that the estimated parameters during training (e.g. coefs_) are
+    # the same, but having a universal comparison function for those
+    # attributes is difficult and full of edge cases. So instead we check that
+    # predict(), predict_proba(), decision_function() and transform() return
+    # the same results.
+
+    estimator, X_train, y_train, X_test, _ = _fit_estimator(estimator_orig)
+
+    check_methods = ["predict", "transform", "decision_function", "predict_proba"]
     result = {
         method: getattr(estimator, method)(X_test)
         for method in check_methods
@@ -5591,6 +5582,115 @@ def check_classifier_not_supporting_multiclass(name, estimator_orig):
         ValueError, match="Only binary classification is supported.", err_msg=err_msg
     ):
         estimator.fit(X, y)
+
+
+class _StatePickler(Pickler):
+    """Add some extra pickling logic to work around edge cases."""
+
+    def reducer_override(self, obj: object) -> tuple:
+        if isinstance(obj, (KDTree, BallTree)):
+            # TODO(1.12): this should be removed when these deprecated stats are
+            # removed. These are not really thread-safe, but they're also just
+            # deprecated stats, so they don't meaningfully affect anything.
+            state = obj.__getstate__()
+            assert len(state) == 13
+            # Specifically we're overwriting int(self.n_trims),
+            # int(self.n_leaves), int(self.n_splits), int(self.n_calls):
+            state = state[:-6] + (0, 0, 0, 0) + state[-2:]
+            return (obj.__class__.__setstate__, state)
+
+        return NotImplemented
+
+
+def _pickled_bytes(obj: object) -> bytes:
+    """
+    Pickled bytes of a Python object; effectively a verbose hash, since
+    dictionary and set order iteration is stables.
+
+    Mutating the object should change the result.
+    """
+    f = BytesIO()
+    _StatePickler(f).dump(obj)
+    return f.getvalue()
+
+
+_INFERENCE_METHODS = [
+    "apply",
+    "decision_function",
+    "decision_path",
+    "inverse_transform",
+    "kneighbors",
+    "kneighbors_graph",
+    "predict",
+    "predict_joint_log_proba",
+    "predict_log_proba",
+    "predict_proba",
+    "radius_neighbors",
+    "score",
+    "score_samples",
+    "staged_predict",
+    "staged_predict_proba",
+    "transform",
+]
+
+
+def check_estimator_internal_state_unchanged_by_inference(name, estimator_orig):
+    """
+    Estimators' internal state should not be changed by inference methods, in
+    order to ensure thread safety.
+
+    Bit like ``check_dict_unchanged`` but hopefully covers many more edge
+    cases.
+    """
+    estimator, X_train, y_train, X_test, y_test = _fit_estimator(estimator_orig)
+
+    def maybe_pickle(value):
+        """Some attributes may be unpickleable, so handle that case."""
+        try:
+            return _pickled_bytes(value)
+        except Exception:
+            return None
+
+    estimator_before_bytes = _pickled_bytes(estimator)
+    attrs_before_bytes = {
+        key: maybe_pickle(value) for (key, value) in estimator.__dict__.items()
+    }
+    for method_name in _INFERENCE_METHODS:
+        if not hasattr(estimator, method_name):
+            continue
+        method = getattr(estimator, method_name)
+        if method_name == "score":
+            method(X_test, y_test)
+        elif method_name == "inverse_transform":
+            result = estimator.transform(X_test)
+            method(result)
+        else:
+            result = method(X_test)
+            if hasattr(result, "__iter__"):
+                # Call list() to handle methods that return generators or other
+                # lazy iterables.
+                list(result)
+        estimator_after_bytes = _pickled_bytes(estimator)
+
+        attrs_after_bytes = {
+            key: maybe_pickle(value) for (key, value) in estimator.__dict__.items()
+        }
+        missing = object()
+        mismatching_attrs = {
+            k
+            for k in attrs_after_bytes
+            if attrs_before_bytes.get(k, missing) != attrs_after_bytes[k]
+        }
+        mismatching_attrs |= {
+            k
+            for k in attrs_before_bytes
+            if attrs_after_bytes.get(k, missing) != attrs_before_bytes[k]
+        }
+        err_message = (
+            f"State of {estimator} changed when running {method_name}(),"
+            + f" mismatching attributes are {mismatching_attrs}"
+        )
+        assert estimator_after_bytes == estimator_before_bytes, err_message
 
 
 def _fit_estimator_with_recording_callback(estimator_orig):

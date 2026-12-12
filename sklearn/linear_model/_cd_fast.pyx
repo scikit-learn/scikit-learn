@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 from libc.math cimport fabs, sqrt
-from libc.stdlib cimport free, malloc
 from libc.string cimport memset
 import numpy as np
 
@@ -17,7 +16,7 @@ from sklearn.utils._cython_blas cimport (
     _axpy, _dot, _asum, _gemv, _nrm2, _copy, _scal
 )
 from sklearn.utils._cython_blas cimport ColMajor, Trans, NoTrans
-from sklearn.utils._typedefs cimport float64_t, int32_t, uint8_t, uint32_t
+from sklearn.utils._typedefs cimport int32_t, uint8_t, uint32_t
 from sklearn.utils._random cimport our_rand_r
 
 from sklearn.linear_model._linear_loss import Multinomial_LDL_Decomposition
@@ -2297,8 +2296,6 @@ cdef (floating, floating) gap_enet_multinomial(
     const floating[::1, :] y,
     const floating[::1, :] R,  # current residual b - A @ w
     const floating[::1, :] LD_R,  # LD_R = LDL.L_sqrt_D_matmul(R.copy()) * sqrt_sw[:, None]
-    const floating[::1, :] H00_pinv_H0,
-    bint fit_intercept,
     floating[::1, :] XtA,  # XtA = (X.T @ LD_R).T - beta * w is calculated inplace
     bint gap_smaller_eps,
 ) noexcept nogil:
@@ -2315,8 +2312,7 @@ cdef (floating, floating) gap_enet_multinomial(
     cdef unsigned int n_classes = w.shape[0]
     cdef unsigned int n_features = w.shape[1]
     cdef unsigned int n_samples = R.shape[0]
-    cdef floating* LD_R_sum0
-    cdef unsigned int i, j, k
+    cdef unsigned int j, k
     cdef int32_t i_ind
 
     if floating is float:
@@ -2351,22 +2347,11 @@ cdef (floating, floating) gap_enet_multinomial(
                 for k in range(n_classes):
                     XtA[k, j] += X_data[i_ind] * LD_R[X_indices[i_ind], k]
 
-    if fit_intercept:
-        # temporary memory
-        LD_R_sum0 = <floating *> malloc(sizeof(floating) * (n_classes - 1))
-        # XtA -= (H00_pinv_H0.T @ LD_R[:, :-1].sum(axis=0)).reshape(
-        #     n_classes, -1, order="F"
-        # )
-        for k in  range(n_classes - 1):
-            LD_R_sum0[k] = 0
-            for i in range(n_samples):
-                LD_R_sum0[k] += LD_R[i, k]
-        _gemv(
-            ColMajor, Trans, n_classes - 1, n_classes * n_features,
-            -1.0, &H00_pinv_H0[0, 0],
-            n_classes - 1, &LD_R_sum0[0], 1, 1.0, &XtA[0, 0], 1,
-        )
-        free(LD_R_sum0)
+    # Note: With fit_intercept=True, np.sum(LD_R, axis=0) == 0. So the additional term
+    #   XtA -= (H00_pinv_H0.T @ LD_R[:, :-1].sum(axis=0)).reshape(
+    #       n_classes, -1, order="F"
+    #   )
+    # is zero.
     # End XtA
 
     if alpha == 0:
@@ -2424,7 +2409,7 @@ cdef inline void update_LD_R(
     bint fit_intercept,
     floating[::1, :] LD_R,
     floating[::1] x_k,
-    floating[::1, :] xx,
+    floating[::1] d_w0,
 ) noexcept nogil:
     """Update LD_R by LDL[:, k] * X[:, j] * w_kj for class k and feature j.
 
@@ -2433,6 +2418,9 @@ cdef inline void update_LD_R(
         - LD_R = L sqrt(D) R
         - We multiply by sample weights because we want the full hessian,
           sw_proba = sample_weight * proba.
+        - With intercepts, the part of the update of LD_R that stems from the
+          centering of X is postponed by updating d_w0 instead, see
+          enet_coordinate_descent_multinomial.
     """
     cdef unsigned int n_samples = LD_R.shape[0]
     cdef unsigned int n_classes = LD_R.shape[1]
@@ -2445,67 +2433,37 @@ cdef inline void update_LD_R(
         endptr = X_indptr[j + 1]
 
     # L sqrt(D) R += w * LDL[:, k] * X[:, j]
-    if not fit_intercept:
-        # numpy:
-        #   x_k[:] = w_kj * X[:, j] * sw_proba[:, k]
-        #   LD_R[:, k] += x_k
-        #   LD_R -= proba * x_k[:, None]
-        if not X_is_sparse:
-            for i in range(n_samples):
-                x_k[i] = w_kj * X[i, j] * sw_proba[i, k]
-                LD_R[i, k] += (1 - proba[i, k]) * x_k[i]
-        else:
-            memset(&x_k[0], 0, n_samples * sizeof(floating))
-            for i_ind in range(startptr, endptr):
-                i = X_indices[i_ind]
-                x_k[i] = X_data[i_ind] * w_kj * sw_proba[i, k]
-                LD_R[i, k] += (1 - proba[i, k]) * x_k[i]
-
-        for l in range(n_classes):
-            if l != k:
-                for i in range(n_samples):
-                    LD_R[i, l] -= proba[i, l] * x_k[i]
+    # numpy:
+    #   x_k[:] = w_kj * X[:, j] * sw_proba[:, k]
+    #   LD_R[:, k] += x_k
+    #   LD_R -= proba * x_k[:, None]
+    if not X_is_sparse:
+        for i in range(n_samples):
+            x_k[i] = w_kj * X[i, j] * sw_proba[i, k]
+            LD_R[i, k] += (1 - proba[i, k]) * x_k[i]
     else:
-        # numpy:
-        #   xx[:, :-1] = -H00_pinv_H0[:, jn + k][None, :]
-        #   xx[:, -1] = 0
-        #   xx[:, k] += X[:, j]
-        #   xx *= w_kj * sw_proba
-        #   LD_R -= proba * np.sum(xx, axis=1)[:, None]
-        #   LD_R += xx
-
-        # x_k[:] = 0
         memset(&x_k[0], 0, n_samples * sizeof(floating))
-        # xx[:, :] = 0
-        memset(&xx[0, 0], 0, n_samples * n_classes * sizeof(floating))
-        # xx[:, k] += X[:, j]
-        if not X_is_sparse:
-            _copy(n_samples, &X[0, j], 1, &xx[0, k], 1)
-        else:
-            for i_ind in range(startptr, endptr):
-                i = X_indices[i_ind]
-                xx[i, k] = X_data[i_ind]
-        for l in range(n_classes - 1):
-            for i in range(n_samples):
-                xx[i, l] -= H00_pinv_H0[l, k + n_classes * j]
-                xx[i, l] *= w_kj * sw_proba[i, l]
-                LD_R[i, l] += xx[i, l]
-                x_k[i] += xx[i, l]  # x_k = np.sum(xx, axis=1)
-        if k == n_classes - 1:  # H00_pinv_H0[k, :] == 0
-            l = n_classes - 1
-            for i in range(n_samples):
-                xx[i, l] *= w_kj * sw_proba[i, l]
-                LD_R[i, l] += xx[i, l]
-                x_k[i] += xx[i, l]  # x_k = np.sum(xx, axis=1)
-        for l in range(n_classes):
+        for i_ind in range(startptr, endptr):
+            i = X_indices[i_ind]
+            x_k[i] = X_data[i_ind] * w_kj * sw_proba[i, k]
+            LD_R[i, k] += (1 - proba[i, k]) * x_k[i]
+
+    for l in range(n_classes):
+        if l != k:
             for i in range(n_samples):
                 LD_R[i, l] -= proba[i, l] * x_k[i]
 
+    if fit_intercept:
+        # d_w0 += w_kj * H00_pinv_H0[:, n_classes * j + k]
+        _axpy(
+            n_classes - 1, w_kj, &H00_pinv_H0[0, n_classes * j + k], 1, &d_w0[0], 1
+        )
+
 
 def enet_coordinate_descent_multinomial(
-    W,
-    float64_t alpha,
-    float64_t beta,
+    floating[::1, :] W,
+    floating alpha,
+    floating beta,
     X,
     sample_weight,
     raw_prediction,
@@ -2513,7 +2471,7 @@ def enet_coordinate_descent_multinomial(
     proba,
     bint fit_intercept,
     unsigned int max_iter,
-    float64_t tol,
+    floating tol,
     bint do_screening=True,
     bint early_stopping=True,
     int verbose=False,
@@ -2607,6 +2565,31 @@ def enet_coordinate_descent_multinomial(
     where LDL[:, k] is the k-th column of the LDL matrix, i.e. LDL[:, k] has shape
     (n_sampels, n_classes).
 
+    Postponing Intercept Updates
+    ----------------------------
+    With intercepts, X[:, j] for class k is replaced by the centered version
+
+        X[:, j] e_k' - 1 c_kj'    with c_kj = (H00^(-1) H0)[:, kj]
+
+    where e_k is the k-th unit vector. The second term is the effect of the
+    intercepts w0 = H00^(-1) (q0 - H0 w), which change with each coordinate update.
+    We define d_w0 as the change of the intercepts that is not yet applied to LD_R
+
+        d_w0 = w0_new - w0_old = -sum_kj (w_new_kj - w_old_kj) * c_kj
+
+    i.e. each coordinate update gives d_w0 -= (w_new_kj - w_old_kj) * c_kj.
+    Applying this to the rotated residual
+
+        L sqrt(D) R -= LDL d_w0
+
+    costs O(n_samples * n_classes), even for sparse X. We therefore only accumulate
+    d_w0 and apply it to LD_R right before it is needed in full, i.e. for the dual
+    gap. In between, the coordinate updates only need to correct for the missing term
+
+        X[:, j] @ (LDL d_w0)[:, k] = H0[:, kj] @ d_w0
+
+    which costs O(n_classes).
+
     Parameters
     ----------
     W : ndarray of shape (n_classes, n_features + fit_intercept)
@@ -2656,9 +2639,6 @@ def enet_coordinate_descent_multinomial(
     cdef unsigned int n_classes = W.shape[0]
     cdef bint X_is_sparse = sparse.issparse(X)
 
-    if not W.flags["F_CONTIGUOUS"]:
-        raise ValueError("Coefficient W must be F-contiguous.")
-
     if sample_weight is None:
         sw_sum = n_samples
         sw = np.full(fill_value=1 / sw_sum, shape=n_samples, dtype=dtype)
@@ -2666,6 +2646,9 @@ def enet_coordinate_descent_multinomial(
         sw_sum = np.sum(sample_weight)
         sw = sample_weight / sw_sum
     sqrt_sw = np.sqrt(sw)
+    # Samples with zero weight don't contribute: their rows of A, b and R are zero.
+    inv_sqrt_sw = np.zeros_like(sqrt_sw)
+    np.divide(1, sqrt_sw, out=inv_sqrt_sw, where=sqrt_sw > 0)
     norm2_cols_X = np.empty((n_classes, n_features), dtype=dtype, order="C")
     # Note: Full hessian H of LinearModelLoss.gradient_hessian(coef=W, X=X, y=y)
     # divides by sw_sum. So each LDL.XXX_matmul computation must be multiplied by
@@ -2680,21 +2663,22 @@ def enet_coordinate_descent_multinomial(
     x_k = np.empty(n_samples, dtype=dtype)
     xx = np.empty((n_samples, n_classes), dtype=dtype, order="F")
     t_k = np.empty(n_samples, dtype=dtype)
-    if fit_intercept:
-        tt = np.empty((n_samples, n_classes), dtype=dtype, order="F")
+    # Change of the intercepts not yet applied to LD_R, see "Postponing Intercept
+    # Updates" above. The last class has no intercept, d_w0[-1] is always 0.
+    d_w0 = np.zeros(n_classes, dtype=dtype)
 
-    cdef float64_t d_j
-    cdef float64_t Xj_theta
-    cdef float64_t tmp
-    cdef float64_t w_kj
-    cdef float64_t d_w_max
-    cdef float64_t w_max
-    cdef float64_t d_w_j
-    cdef float64_t gap = tol + 1.0
-    cdef float64_t d_w_tol = tol
-    cdef float64_t dual_norm_XtA
-    cdef float64_t radius
-    cdef float64_t y_norm2
+    cdef floating d_j
+    cdef floating Xj_theta
+    cdef floating tmp
+    cdef floating w_kj
+    cdef floating d_w_max
+    cdef floating w_max
+    cdef floating d_w_j
+    cdef floating gap = tol + 1.0
+    cdef floating d_w_tol = tol
+    cdef floating dual_norm_XtA
+    cdef floating radius
+    cdef floating y_norm2
     cdef uint32_t[::1] n_active = np.full(shape=n_classes, fill_value=n_features, dtype=np.uint32)
     cdef uint32_t[:, ::1] active_set
     # TODO: use binset instead of array of bools
@@ -2712,22 +2696,25 @@ def enet_coordinate_descent_multinomial(
         active_set = np.empty((n_classes, n_features), dtype=np.uint32)
         excluded_set = np.empty((n_classes, n_features), dtype=np.uint8)
 
-    W_original = W
+    W_original = np.asarray(W)
+    W_coef = W_original
+    H0 = None
     H00_pinv_H0 = None
     if fit_intercept:
         # See LinearModelLoss.gradient_hessian and NewtonCDGramSolver.inner_solve.
         # We set the intercept of the last class to zero, loops and shapes often
         # have n_classes - 1 instead of n_classes. The missing entries are all zeros,
         # but we often do not add those zeros explicitly.
-        W0 = W[:, -1]  # intercepts, shape (n_classes,)
+        W0 = W_original[:, -1]  # intercepts, shape (n_classes,)
         # W0[-1] = 0  # intercept of last class
         W0[n_classes - 1] = 0  # Cython does not like negative indices
-        W = W[:, :-1]  # coefficients (w/o intercepts), shape (n_classes, n_features)
+        # W_coef = coefficients (w/o intercepts), shape (n_classes, n_features)
+        W_coef = W_original[:, :-1]
         # H00 = H[-n_classes:-1, -n_classes:-1] = Hessian part of intercepts
         H00 = np.zeros((n_classes - 1, n_classes - 1), dtype=dtype)
         # H0 = H[-n_classes:-1, :-n_classes] = Hessian part mixing intercepts with
         # features
-        H0 = np.zeros((n_classes - 1, n_classes * n_features), dtype=dtype)
+        H0 = np.zeros((n_classes - 1, n_classes * n_features), dtype=dtype, order="F")
         H0_coef = np.zeros((n_classes - 1,), dtype=dtype)  # 1' LDL raw_prediction
         h = x_k  # h = temporary for entries of the pointwise hessian
         for k in range(n_classes - 1):
@@ -2773,7 +2760,7 @@ def enet_coordinate_descent_multinomial(
         # grad_pointwise. Then in the main loop, updates of LD_R get more involved.
         # Center raw_prediction: += -intercepts - 1 H00^(-1) H0) coef
         raw_prediction = np.subtract(raw_prediction, W0, order="F")  # creates a copy
-        raw_prediction[:, :-1] -= (H00_pinv_H0 @ W.ravel(order="F"))[None, :]
+        raw_prediction[:, :-1] -= (H00_pinv_H0 @ W_coef.ravel(order="F"))[None, :]
         # Center grad_pointwise: g -= LDL' 1 H00^(-1) 1' g
         t = H00_pinv @ grad_p_sum  # H00^(-1) 1' g
         for k in range(n_classes - 1):
@@ -2792,7 +2779,7 @@ def enet_coordinate_descent_multinomial(
 
     # residual R = b - A w = -(L sqrt(D))^-1 g
     # R[:, :] = LDL.inverse_L_sqrt_D_matmul(-grad_pointwise / sqrt_sw[:, None])
-    np.divide(-grad_pointwise, sqrt_sw[:, None], out=R)
+    np.multiply(-grad_pointwise, inv_sqrt_sw[:, None], out=R)
     LDL.inverse_L_sqrt_D_matmul(R)
 
     # b = A w - (L sqrt(D))^-1 g
@@ -2808,28 +2795,27 @@ def enet_coordinate_descent_multinomial(
     # IMPORTANT NOTE: With fit_intercept=True, np.sum(LD_R, axis=0) == 0.
 
     # Convention: memoryviews have a trailing underscore.
-    cdef float64_t[::1, :] W_ = W
-    cdef const float64_t[::1, :] X_
-    cdef float64_t[::1] X_data
+    cdef floating[::1, :] W_ = W_coef
+    cdef const floating[::1, :] X_
+    cdef floating[::1] X_data
     cdef int32_t[::1] X_indices
     cdef int32_t[::1] X_indptr
-    cdef float64_t[::1, :] b_ = b
-    cdef float64_t[::1] sqrt_sw_ = sqrt_sw
-    cdef float64_t[:, ::1] norm2_cols_X_ = norm2_cols_X
-    cdef float64_t[::1, :] R_ = R
-    cdef float64_t[::1, :] LD_R_ = LD_R
-    cdef float64_t[::1, :] proba_ = proba
-    cdef float64_t[::1, :] XtA_ = XtA
-    cdef float64_t[::1, :] H00_pinv_H0_ = H00_pinv_H0
-    cdef float64_t[::1, :] sw_proba_ = sw_proba
-    cdef float64_t[::1, :] q_inv_ = LDL.q_inv
-    cdef float64_t[::1, :] sqrt_d_ = LDL.sqrt_d
-    cdef float64_t[::1] t_k_ = t_k
-    cdef float64_t[::1] x_k_ = x_k
-    cdef float64_t[::1, :] tt_
-    cdef float64_t[::1, :] xx_ = xx
-    if fit_intercept:
-        tt_ = tt
+    cdef floating[::1, :] b_ = b
+    cdef floating[::1] inv_sqrt_sw_ = inv_sqrt_sw
+    cdef floating[:, ::1] norm2_cols_X_ = norm2_cols_X
+    cdef floating[::1, :] R_ = R
+    cdef floating[::1, :] LD_R_ = LD_R
+    cdef floating[::1, :] proba_ = proba
+    cdef floating[::1, :] XtA_ = XtA
+    cdef floating[::1, :] H0_ = H0
+    cdef floating[::1, :] H00_pinv_H0_ = H00_pinv_H0
+    cdef floating[::1, :] sw_proba_ = sw_proba
+    cdef floating[::1, :] q_inv_ = LDL.q_inv
+    cdef floating[::1, :] sqrt_d_ = LDL.sqrt_d
+    cdef floating[::1] t_k_ = t_k
+    cdef floating[::1] x_k_ = x_k
+    cdef floating[::1] d_w0_ = d_w0
+    cdef floating[::1, :] xx_ = xx
 
     if X_is_sparse:
         if not (
@@ -2857,8 +2843,6 @@ def enet_coordinate_descent_multinomial(
         y=b_,
         R=R_,
         LD_R=LD_R_,
-        H00_pinv_H0=H00_pinv_H0_,
-        fit_intercept=fit_intercept,
         XtA=XtA_,
         gap_smaller_eps=False,
     )
@@ -2868,7 +2852,7 @@ def enet_coordinate_descent_multinomial(
                 f"  inner coordinate descent solver stops early with gap={float(gap)}"
                 f"  <= tol={float(tol)}"
             )
-        return np.asarray(W), gap, tol, 0
+        return W_original, gap, tol, 0
 
     # Compute squared norms of the columns of X.
     # Same as norm2_cols_X = np.square(X).sum(axis=0)
@@ -2886,7 +2870,7 @@ def enet_coordinate_descent_multinomial(
     if not X_is_sparse:
         np.einsum("ij, ik, ij -> kj", X, xx, X, order="C", out=norm2_cols_X)
     else:
-        memset(&norm2_cols_X_[0, 0], 0, n_classes * n_features * sizeof(float64_t))
+        memset(&norm2_cols_X_[0, 0], 0, n_classes * n_features * sizeof(floating))
         for j in range(n_features):
             startptr = X_indptr[j]
             endptr = X_indptr[j + 1]
@@ -2930,7 +2914,7 @@ def enet_coordinate_descent_multinomial(
                             X_indices=X_indices, X_indptr=X_indptr,
                             sw_proba=sw_proba_,
                             proba=proba_, H00_pinv_H0=H00_pinv_H0_,
-                            fit_intercept=fit_intercept, LD_R=LD_R_, x_k=x_k_, xx=xx_,
+                            fit_intercept=fit_intercept, LD_R=LD_R_, x_k=x_k_, d_w0=d_w0_,
                         )
                         W_[k, j] = 0
                     excluded_set[k, j] = 1
@@ -2952,10 +2936,7 @@ def enet_coordinate_descent_multinomial(
             for k in range(n_classes):  # Loop over classes
                 at_least_one_feature_updated = False
                 # t_k[:] = 0
-                memset(&t_k_[0], 0, n_samples * sizeof(float64_t))
-                if fit_intercept:
-                    # tt[:, :] = 0
-                    memset(&tt_[0, 0], 0, n_samples * n_classes * sizeof(float64_t))
+                memset(&t_k_[0], 0, n_samples * sizeof(floating))
 
                 for j in range(n_active[k]):  # Loop over coordinates
                     if do_screening:
@@ -2981,10 +2962,14 @@ def enet_coordinate_descent_multinomial(
                             i = X_indices[i_ind]
                             tmp += LD_R_[i, k] * X_data[i_ind]
                     tmp += w_kj * norm2_cols_X_[k, j]
-                    # Note: With fit_intercept=True, np.sum(LD_R, axis=0) == 0. So the
-                    # additional term
+                    # Note: With fit_intercept=True, np.sum(LD_R, axis=0) == 0 (once
+                    # the postponed d_w0 is applied). So the additional term
                     #   tmp -= H00_pinv_H0[:, n_classes * j + k].T @ np.sum(LD_R, axis=0)
                     # is zero.
+                    if fit_intercept:
+                        # Account for the postponed update of LD_R[:, k] by d_w0.
+                        jn = n_classes * j
+                        tmp -= _dot(n_classes - 1, &d_w0_[0], 1, &H0_[0, jn + k], 1)
 
                     W_[k, j] = (
                         fsign(tmp) * fmax(fabs(tmp) - alpha, 0)
@@ -3001,119 +2986,40 @@ def enet_coordinate_descent_multinomial(
                         # coordinate iteration j, but we postpone LD_R[:, l] with l != k
                         # to after the end of the j-loop (features), at the end of the
                         # k-loop (classes). This is one main reason for the loop order.
-                        if not fit_intercept:
-                            # Update rotated residual LD_R instead of R
-                            # L sqrt(D) R -= (w[kj] - w_kj) * LDL[:, k] * X[:, j]
-                            # numpy:
-                            #   x_k[:] = (w_kj - W[k, j]) * X[:, j] * sw_proba[:, k]
-                            #   LD_R[:, k] += (1 - proba[:, k]) * x_k  # diagonal LDL
-                            #   for l in range(n_classes):
-                            #       if l != k:
-                            #           LD_R[:, l] -= proba[:, l] * x_k
-                            # numpy faster version:
-                            #   LD_R[:, k] += x_k
-                            #   LD_R -= proba * x_k[:, None]
-                            if not X_is_sparse:
-                                for i in range(n_samples):
-                                    tmp = (w_kj - W_[k, j]) * X_[i, j] * sw_proba_[i, k]
-                                    t_k_[i] += tmp  # accumulation for postponed update
-                                    LD_R_[i, k] += (1 - proba_[i, k]) * tmp
-                            else:
-                                for i_ind in range(startptr, endptr):
-                                    i = X_indices[i_ind]
-                                    tmp = (w_kj - W_[k, j]) * X_data[i_ind] * sw_proba_[i, k]
-                                    t_k_[i] += tmp
-                                    LD_R_[i, k] += (1 - proba_[i, k]) * tmp
-                            # Postpone updates of LD_R for classes != k,
-                            # given x_k as in numpy code above (we instead used tmp).
-                            # for l in range(n_classes):
-                            #     if l != k:
-                            #         for i in range(n_samples):
-                            #             LD_R_[i, l] -= proba_[i, l] * x_k_[i]
-                        else:
-                            # Update rotated residual LD_R instead of R
-                            jn = n_classes * j
-                            # numpy:
-                            #   xx[:, :-1] = -H00_pinv_H0[:, jn + k][None, :]
-                            #   xx[:, -1] = 0
-                            #   xx[:, k] += X[:, j]
-                            #   xx *= (w_kj - W[k, j]) * sw_proba
-                            # L sqrt(D) R += LDL xx
-                            # numpy:
-                            #   for l in range(n_classes):
-                            #       LD_R[:, l] += (1 - proba[:, l]) * xx[:, l]
-                            #       for m in range(l + 1, n_classes):
-                            #           LD_R[:, l] -= proba[:, l] * xx[:, m]
-                            #           LD_R[:, m] -= proba[:, m] * xx[:, l]
-                            # numpy faster version:
-                            #   LD_R -= proba * np.sum(xx, axis=1)[:, None]
-                            #   LD_R += xx
-                            # But instead of materializing the dense (n_samples,
-                            # n_classes) array xx for every single coordinate update j
-                            # (which needs an O(n_samples * n_classes) memset and
-                            # fill each time), we exploit that H00_pinv_H0[:, jn + k]
-                            # does not depend on the sample i. This decomposes xx's
-                            # column sum, x_k = np.sum(xx, axis=1), into
-                            #   x_k = d_w_j * (X[:, j] * sw_proba[:, k] - cross)
-                            #   cross = sw_proba[:, :-1] @ H00_pinv_H0[:, jn + k]
-                            # On top, cross can be computed with a single BLAS
-                            # matrix-vector product.
-                            # Only the accumulator tt (needed for the update of
-                            # LD_R[:, l], classes l != k, and postponed to after the
-                            # whole coordinate loop) still needs an O(n_samples) update
-                            # per class l, done via BLAS axpy instead of a hand written
-                            # for loop.
-                            # Note that tt[:, k] is never read in the postponed update
-                            # of LD_R[:, l] which always excludes l == k. We therefore
-                            # reused it below as scratch space.
-                            d_w_j = w_kj - W_[k, j]
-
-                            # tt[:, k] = d_w_j * X[:, j] * sw_proba[:, k]  (scratch)
-                            if not X_is_sparse:
-                                for i in range(n_samples):
-                                    tt_[i, k] = d_w_j * X_[i, j] * sw_proba_[i, k]
-                            else:
-                                memset(&tt_[0, k], 0, n_samples * sizeof(float64_t))
-                                for i_ind in range(startptr, endptr):
-                                    i = X_indices[i_ind]
-                                    tt_[i, k] = d_w_j * X_data[i_ind] * sw_proba_[i, k]
-                            if k < n_classes - 1:
-                                tmp = -d_w_j * H00_pinv_H0_[k, jn + k]
-                                # tt[:, k] += tmp * sw_proba[:, k]
-                                _axpy(n_samples, tmp, &sw_proba_[0, k], 1, &tt_[0, k], 1)
-
-                            # cross = sw_proba[:, :-1] @ H00_pinv_H0[:, jn + k]
-                            # we use x_k as buffer to compute cross
-                            _gemv(
-                                ColMajor, NoTrans, n_samples, n_classes - 1,
-                                1.0, &sw_proba_[0, 0], n_samples,
-                                &H00_pinv_H0_[0, jn + k], 1,
-                                0.0, &x_k_[0], 1,
-                            )
-                            # x_k = d_w_j * (X[:, j] * sw_proba[:, k] - cross)
-                            if not X_is_sparse:
-                                for i in range(n_samples):
-                                    x_k_[i] = d_w_j * (X_[i, j] * sw_proba_[i, k] - x_k_[i])
-                            else:
-                                for i in range(n_samples):
-                                    x_k_[i] = -d_w_j * x_k_[i]
-                                for i_ind in range(startptr, endptr):
-                                    i = X_indices[i_ind]
-                                    x_k_[i] += d_w_j * X_data[i_ind] * sw_proba_[i, k]
-
-                            # Accumulate tt[:, l] for classes l != k (used after the
-                            # whole coordinate loop, in the postponed update).
-                            for l in range(n_classes - 1):
-                                if l == k:
-                                    continue
-                                tmp = -d_w_j * H00_pinv_H0_[l, jn + k]
-                                # tt[:, l] += tmp * sw_proba[:, l]
-                                _axpy(n_samples, tmp, &sw_proba_[0, l], 1, &tt_[0, l], 1)
-
+                        # Update rotated residual LD_R instead of R
+                        # L sqrt(D) R -= (w[kj] - w_kj) * LDL[:, k] * X[:, j]
+                        # numpy:
+                        #   x_k[:] = (w_kj - W[k, j]) * X[:, j] * sw_proba[:, k]
+                        #   LD_R[:, k] += (1 - proba[:, k]) * x_k  # diagonal LDL
+                        #   for l in range(n_classes):
+                        #       if l != k:
+                        #           LD_R[:, l] -= proba[:, l] * x_k
+                        # numpy faster version:
+                        #   LD_R[:, k] += x_k
+                        #   LD_R -= proba * x_k[:, None]
+                        if not X_is_sparse:
                             for i in range(n_samples):
-                                LD_R_[i, k] += tt_[i, k] - proba_[i, k] * x_k_[i]
-                                t_k_[i] += x_k_[i]
-                            # Postpone updates of LD_R for classes != k.
+                                tmp = (w_kj - W_[k, j]) * X_[i, j] * sw_proba_[i, k]
+                                t_k_[i] += tmp  # accumulation for postponed update
+                                LD_R_[i, k] += (1 - proba_[i, k]) * tmp
+                        else:
+                            for i_ind in range(startptr, endptr):
+                                i = X_indices[i_ind]
+                                tmp = (w_kj - W_[k, j]) * X_data[i_ind] * sw_proba_[i, k]
+                                t_k_[i] += tmp
+                                LD_R_[i, k] += (1 - proba_[i, k]) * tmp
+                        # Postpone updates of LD_R for classes != k,
+                        # given x_k as in numpy code above (we instead used tmp).
+                        # for l in range(n_classes):
+                        #     if l != k:
+                        #         for i in range(n_samples):
+                        #             LD_R_[i, l] -= proba_[i, l] * x_k_[i]
+                        if fit_intercept:
+                            # d_w0 -= (W[k, j] - w_kj) * H00_pinv_H0[:, jn + k]
+                            _axpy(
+                                n_classes - 1, w_kj - W_[k, j],
+                                &H00_pinv_H0_[0, jn + k], 1, &d_w0_[0], 1,
+                            )
 
                     # update the maximum absolute coefficient update
                     d_w_j = fabs(W_[k, j] - w_kj)
@@ -3122,28 +3028,33 @@ def enet_coordinate_descent_multinomial(
 
                 # Postponed updates of LD_R for classes != k .
                 if at_least_one_feature_updated:
-                    if not fit_intercept:
-                        # We accumulated t_k_ = (X @ (w_k - W[k, :])) * sw_proba[:, k]
-                        for l in range(n_classes):
-                            if l == k:
-                                continue
-                            for i in range(n_samples):
-                                LD_R_[i, l] -= proba_[i, l] * t_k_[i]
-                    else:
-                        for l in range(n_classes):
-                            if l == k:
-                                continue
-                            for i in range(n_samples):
-                                LD_R_[i, l] += tt_[i, l] - proba_[i, l] * t_k_[i]
+                    # We accumulated t_k_ = (X @ (w_k - W[k, :])) * sw_proba[:, k]
+                    for l in range(n_classes):
+                        if l == k:
+                            continue
+                        for i in range(n_samples):
+                            LD_R_[i, l] -= proba_[i, l] * t_k_[i]
 
                 # time_r += time(NULL) - tic
 
             if w_max == 0.0 or d_w_max / w_max <= d_w_tol or n_iter == max_iter - 1:
                 # The biggest coordinate update of this iteration was smaller than the
                 # tolerance: check the duality gap as ultimate stopping criterion.
+                if fit_intercept:
+                    # Apply the postponed intercept updates:
+                    # LD_R -= LDL @ d_w0 = sw_proba * (d_w0 - proba @ d_w0)
+                    # x_k = proba[:, :-1] @ d_w0[:-1]
+                    _gemv(
+                        ColMajor, NoTrans, n_samples, n_classes - 1,
+                        1.0, &proba_[0, 0], n_samples, &d_w0_[0], 1, 0.0, &x_k_[0], 1,
+                    )
+                    for k in range(n_classes):
+                        for i in range(n_samples):
+                            LD_R_[i, k] -= sw_proba_[i, k] * (d_w0_[k] - x_k_[i])
+                    memset(&d_w0_[0], 0, n_classes * sizeof(floating))
                 for k in range(n_classes):
                     for i in range(n_samples):
-                        R_[i, k] = LD_R_[i, k] / sqrt_sw_[i]
+                        R_[i, k] = LD_R_[i, k] * inv_sqrt_sw_[i]
                 # LDL.inverse_L_sqrt_D_matmul(R)
                 inverse_L_sqrt_D_matmul(p=proba_, q_inv=q_inv_, sqrt_d=sqrt_d_, x=R_, buffer=x_k_)
                 gap, dual_norm_XtA = gap_enet_multinomial(
@@ -3158,8 +3069,6 @@ def enet_coordinate_descent_multinomial(
                     y=b_,
                     R=R_,
                     LD_R=LD_R_,
-                    H00_pinv_H0=H00_pinv_H0_,
-                    fit_intercept=fit_intercept,
                     XtA=XtA_,
                     gap_smaller_eps=True,
                 )
@@ -3198,7 +3107,7 @@ def enet_coordinate_descent_multinomial(
                                         X_indices=X_indices, X_indptr=X_indptr,
                                         sw_proba=sw_proba_,
                                         proba=proba_, H00_pinv_H0=H00_pinv_H0_,
-                                        fit_intercept=fit_intercept, LD_R=LD_R_, x_k=x_k_, xx=xx_,
+                                        fit_intercept=fit_intercept, LD_R=LD_R_, x_k=x_k_, d_w0=d_w0_,
                                     )
                                 W_[k, j] = 0
                                 excluded_set[k, j] = 1
@@ -3215,8 +3124,8 @@ def enet_coordinate_descent_multinomial(
                 warnings.warn(message, ConvergenceWarning)
 
     if fit_intercept:
-        # W0[:-1] = H00_pinv @ (q0 - H0 @ W.ravel(order="F"))
-        W0[:n_classes - 1] = H00_pinv @ (q0 - H0 @ W.ravel(order="F"))
+        # W0[:-1] = H00_pinv @ (q0 - H0 @ W_coef.ravel(order="F"))
+        W0[:n_classes - 1] = H00_pinv @ (q0 - H0 @ W_coef.ravel(order="F"))
         # W0[-1] = 0  # was already set at the beginning.
 
-    return np.asarray(W_original), gap, tol, n_iter + 1
+    return W_original, gap, tol, n_iter + 1
