@@ -71,6 +71,7 @@ CRITERIA_REG = {
     "squared_error": _criterion.MSE,
     "absolute_error": _criterion.MAE,
     "poisson": _criterion.Poisson,
+    "quantile": _criterion.Pinball,
 }
 
 DENSE_SPLITTERS = {"best": _splitter.BestSplitter, "random": _splitter.RandomSplitter}
@@ -330,7 +331,10 @@ class BaseDecisionTree(
                     self.n_outputs_, self.n_classes_
                 )
             else:
-                criterion = CRITERIA_REG[self.criterion](self.n_outputs_, n_samples)
+                args = (self.n_outputs_, n_samples)
+                if self.criterion == "quantile":
+                    args = (*args, self.quantile)
+                criterion = CRITERIA_REG[self.criterion](*args)
         else:
             # Make a deepcopy in case the criterion has mutable attributes that
             # might be shared and modified concurrently during parallel fitting
@@ -416,10 +420,10 @@ class BaseDecisionTree(
                     f"Found {self.n_classes_.max()} classes."
                 )
 
-            if self.criterion == "absolute_error":
+            if self.criterion in ("absolute_error", "quantile"):
                 raise ValueError(
                     "Categorical features with splitter='best' are not supported "
-                    "with criterion='absolute_error'."
+                    f"with criterion={self.criterion!r}."
                 )
 
         SPLITTERS = SPARSE_SPLITTERS if issparse(X) else DENSE_SPLITTERS
@@ -1107,17 +1111,22 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
 
     Parameters
     ----------
-    criterion : {"squared_error", "absolute_error", "poisson"}, default="squared_error"
+    criterion : {"squared_error", "absolute_error", "quantile", "poisson"}, \
+            default="squared_error"
         The function to measure the quality of a split. Supported criteria
         are "squared_error" for the mean squared error, which is equal to
         variance reduction as feature selection criterion and minimizes the L2
         loss using the mean of each terminal node, "absolute_error" for the mean
         absolute error, which minimizes the L1 loss using the median of each terminal
-        node, and "poisson" which uses reduction in Poisson deviance to find splits,
-        also using the mean of each terminal node.
+        node, "quantile" which minimizes the pinball loss using the quantile of each
+        terminal node (controlled by ``quantile``), and "poisson" which uses reduction
+        in Poisson deviance to find splits, also using the mean of each terminal node.
 
         .. versionchanged:: 1.9
             Criterion `"friedman_mse"` was deprecated.
+
+        .. versionadded:: 1.11
+           Quantile/Pinball loss criterion
 
     splitter : {"best", "random"}, default="best"
         The strategy used to choose the split at each node. Supported
@@ -1227,6 +1236,27 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
 
         .. versionadded:: 1.4
 
+    quantile : float, default=0.5
+        The quantile to predict when ``criterion="quantile"``. It must be strictly
+        between 0 and 1.
+
+        As a rule of thumb, use ``min_samples_leaf >= 1 / min(quantile, 1 -
+        quantile)`` otherwise quantile estimates are likely to be biased.
+
+        Beyond that, calibration of the predicted quantile is sensitive to the
+        tree-growth parameters (``max_depth``, ``min_samples_leaf``, etc.),
+        especially for quantiles far from 0.5; see
+        :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_with_trees.py`
+        for a discussion and tune these by cross-validation on the pinball
+        loss for the target quantile level.
+
+        ``quantile=0.5`` gives the same splits and predictions as
+        ``criterion="absolute_error"``, but impurities half as large (the
+        pinball loss at 0.5 is half the absolute error). Halve
+        ``min_impurity_decrease`` and ``ccp_alpha`` to get the same trees.
+
+        .. versionadded:: 1.11
+
     categorical_features : array-like of {bool, int, str} of shape (n_features,) or \
         (n_categorical_features,), or "from_dtype", default=None
         Indicates which features are treated as categorical.
@@ -1249,7 +1279,7 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
 
         With the default ``splitter='best'``, categorical features are only
         supported for single-output regression, and not with
-        `criterion="absolute_error"`.
+        `criterion="absolute_error"` or `criterion="quantile"`.
 
         .. versionadded:: 1.10
 
@@ -1338,9 +1368,10 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
     _parameter_constraints: dict = {
         **BaseDecisionTree._parameter_constraints,
         "criterion": [
-            StrOptions({"squared_error", "absolute_error", "poisson"}),
+            StrOptions({"squared_error", "absolute_error", "poisson", "quantile"}),
             Hidden(Criterion),
         ],
+        "quantile": [Interval(RealNotInt, 0.0, 1.0, closed="neither")],
     }
 
     def __init__(
@@ -1358,6 +1389,7 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
         min_impurity_decrease=0.0,
         ccp_alpha=0.0,
         monotonic_cst=None,
+        quantile=0.5,
         categorical_features=None,
     ):
         if isinstance(criterion, str) and criterion == "friedman_mse":
@@ -1385,6 +1417,7 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
             monotonic_cst=monotonic_cst,
             categorical_features=categorical_features,
         )
+        self.quantile = quantile
 
     @_fit_context(prefer_skip_nested_validation=True)
     def fit(self, X, y, sample_weight=None, check_input=True):
@@ -1772,17 +1805,22 @@ class ExtraTreeRegressor(DecisionTreeRegressor):
 
     Parameters
     ----------
-    criterion : {"squared_error", "absolute_error", "poisson"}, default="squared_error"
+    criterion : {"squared_error", "absolute_error", "quantile", "poisson"}, \
+            default="squared_error"
         The function to measure the quality of a split. Supported criteria
         are "squared_error" for the mean squared error, which is equal to
         variance reduction as feature selection criterion and minimizes the L2
         loss using the mean of each terminal node, "absolute_error" for the mean
         absolute error, which minimizes the L1 loss using the median of each terminal
-        node, and "poisson" which uses reduction in Poisson deviance to find splits,
-        also using the mean of each terminal node.
+        node, "quantile" which minimizes the pinball loss using the quantile of each
+        terminal node (controlled by ``quantile``), and "poisson" which uses reduction
+        in Poisson deviance to find splits, also using the mean of each terminal node.
 
         .. versionchanged:: 1.9
             Criterion `"friedman_mse"` was deprecated.
+
+        .. versionadded:: 1.11
+           Quantile/Pinball loss criterion.
 
     splitter : {"random", "best"}, default="random"
         The strategy used to choose the split at each node. Supported
@@ -1883,6 +1921,27 @@ class ExtraTreeRegressor(DecisionTreeRegressor):
         Read more in the :ref:`User Guide <monotonic_cst_gbdt>`.
 
         .. versionadded:: 1.4
+
+    quantile : float, default=0.5
+        The quantile to predict when ``criterion="quantile"``. It must be strictly
+        between 0 and 1.
+
+        As a rule of thumb, use ``min_samples_leaf >= 1 / min(quantile, 1 -
+        quantile)`` otherwise quantile estimates are likely to be biased.
+
+        Beyond that, calibration of the predicted quantile is sensitive to the
+        tree-growth parameters (``max_depth``, ``min_samples_leaf``, etc.),
+        especially for quantiles far from 0.5; see
+        :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_with_trees.py`
+        for a discussion and tune these by cross-validation on the pinball
+        loss for the target quantile level.
+
+        ``quantile=0.5`` gives the same splits and predictions as
+        ``criterion="absolute_error"``, but impurities half as large (the
+        pinball loss at 0.5 is half the absolute error). Halve
+        ``min_impurity_decrease`` and ``ccp_alpha`` to get the same trees.
+
+        .. versionadded:: 1.11
 
     categorical_features : array-like of {bool, int, str} of shape (n_features,) or \
         (n_categorical_features,), or "from_dtype", default=None
@@ -1995,6 +2054,7 @@ class ExtraTreeRegressor(DecisionTreeRegressor):
         max_leaf_nodes=None,
         ccp_alpha=0.0,
         monotonic_cst=None,
+        quantile=0.5,
         categorical_features=None,
     ):
         super().__init__(
@@ -2010,5 +2070,6 @@ class ExtraTreeRegressor(DecisionTreeRegressor):
             random_state=random_state,
             ccp_alpha=ccp_alpha,
             monotonic_cst=monotonic_cst,
+            quantile=quantile,
             categorical_features=categorical_features,
         )
