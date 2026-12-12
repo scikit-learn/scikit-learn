@@ -35,7 +35,7 @@ from sklearn.utils._testing import (
     assert_array_equal,
     ignore_warnings,
 )
-from sklearn.utils.fixes import CSR_CONTAINERS
+from sklearn.utils.fixes import COO_CONTAINERS, CSR_CONTAINERS
 
 ##############################################################################
 # Test the score functions
@@ -61,7 +61,7 @@ def test_f_oneway_vs_scipy_stats():
     assert np.allclose(pv, pv2)
 
 
-@pytest.mark.parametrize("container", [np.asarray, *CSR_CONTAINERS])
+@pytest.mark.parametrize("container", [np.asarray, *CSR_CONTAINERS, *COO_CONTAINERS])
 def test_f_oneway_broadcast_groups(container):
     # Compare each column with the same 1D sample, in either group order.
     X = np.array([[1, 4], [2, 6], [3, 8]])
