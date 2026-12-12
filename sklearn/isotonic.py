@@ -11,11 +11,9 @@ import numpy as np
 from scipy import interpolate, optimize
 from scipy.stats import spearmanr
 
-from sklearn._isotonic import _inplace_contiguous_isotonic_regression
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, _fit_context
 from sklearn.utils import check_array, check_consistent_length, metadata_routing
 from sklearn.utils._param_validation import Interval, StrOptions, validate_params
-from sklearn.utils.fixes import parse_version, sp_base_version
 from sklearn.utils.validation import _check_sample_weight, check_is_fitted
 
 __all__ = ["IsotonicRegression", "check_increasing", "isotonic_regression"]
@@ -190,20 +188,10 @@ def isotonic_regression(
            7.33, 7.33, 7.33, 7.33, 7.33])
     """
     y = check_array(y, ensure_2d=False, input_name="y", dtype=[np.float64, np.float32])
-    if sp_base_version >= parse_version("1.12.0"):
-        res = optimize.isotonic_regression(
-            y=y, weights=sample_weight, increasing=increasing
-        )
-        y = np.asarray(res.x, dtype=y.dtype)
-    else:
-        # TODO: remove this branch when Scipy 1.12 is the minimum supported version
-        # Also remove _inplace_contiguous_isotonic_regression.
-        order = np.s_[:] if increasing else np.s_[::-1]
-        y = np.array(y[order], dtype=y.dtype)
-        sample_weight = _check_sample_weight(sample_weight, y, dtype=y.dtype, copy=True)
-        sample_weight = np.ascontiguousarray(sample_weight[order])
-        _inplace_contiguous_isotonic_regression(y, sample_weight)
-        y = y[order]
+    res = optimize.isotonic_regression(
+        y=y, weights=sample_weight, increasing=increasing
+    )
+    y = np.asarray(res.x, dtype=y.dtype)
 
     if y_min is not None or y_max is not None:
         # Older versions of np.clip don't accept None as a bound, so use np.inf
@@ -460,9 +448,6 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
             T = np.clip(T, self.X_min_, self.X_max_)
 
         res = self.f_(T)
-
-        # on scipy 0.17, interp1d up-casts to float64, so we cast back
-        res = res.astype(T.dtype)
 
         return res
 
