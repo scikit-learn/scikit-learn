@@ -27,6 +27,24 @@ points of their training and prediction methods.
 
 We describe these 3 types of parallelism in the following subsections in more detail.
 
+.. _thread_safety:
+
+Thread safety
+.............
+
+scikit-learn does not document a general thread-safety guarantee for all
+estimators. The prediction and transformation methods of a fitted estimator,
+such as ``predict``, ``predict_proba``, ``decision_function`` and
+``transform``, are generally expected not to modify the fitted estimator.
+When calling them concurrently on the same instance, treat the estimator as
+read-only for the duration of those calls.
+
+Methods that change an estimator or its output configuration, including
+``fit``, ``partial_fit``, ``set_params`` and ``set_output``, are not
+thread-safe. Do not call them concurrently with prediction or with each other
+on the same estimator instance. If you need to refit or change parameters,
+use a separate estimator instance or synchronize access to the estimator.
+
 Higher-level parallelism with joblib
 ....................................
 
