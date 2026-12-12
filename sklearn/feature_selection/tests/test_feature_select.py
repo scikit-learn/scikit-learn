@@ -41,6 +41,15 @@ from sklearn.utils.fixes import CSR_CONTAINERS
 # Test the score functions
 
 
+@pytest.mark.parametrize("container", [np.asarray, *CSR_CONTAINERS])
+def test_f_classif_large_offset(container):
+    X = np.array([4, 6, 8, 7, 3, 0, 7, 5])[:, None] + 1e8
+    y = np.repeat([0, 1], 4)
+    expected = stats.f_oneway(X[:4], X[4:])
+    assert_allclose(f_classif(container(X), y), expected)
+    assert not SelectFpr(alpha=0.05).fit(container(X), y).get_support()[0]
+
+
 def test_f_oneway_vs_scipy_stats():
     # Test that our f_oneway gives the same result as scipy.stats
     rng = np.random.RandomState(0)
