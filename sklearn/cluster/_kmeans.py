@@ -533,7 +533,7 @@ def k_means(
         Verbosity mode.
 
     tol : float, default=1e-4
-        Relative tolerance with regards to Frobenius norm of the difference
+        Tolerance with regards to Frobenius norm of the difference
         in the cluster centers of two consecutive iterations to declare
         convergence.
 
@@ -646,7 +646,7 @@ def _kmeans_single_elkan(
         Verbosity mode.
 
     tol : float, default=1e-4
-        Relative tolerance with regards to Frobenius norm of the difference
+        Tolerance with regards to Frobenius norm of the difference
         in the cluster centers of two consecutive iterations to declare
         convergence.
         It's not advised to set `tol=0` since convergence might never be
@@ -814,7 +814,7 @@ def _kmeans_single_lloyd(
         Verbosity mode
 
     tol : float, default=1e-4
-        Relative tolerance with regards to Frobenius norm of the difference
+        Tolerance with regards to Frobenius norm of the difference
         in the cluster centers of two consecutive iterations to declare
         convergence.
         It's not advised to set `tol=0` since convergence might never be
@@ -1410,7 +1410,7 @@ class KMeans(_BaseKMeans):
         single run.
 
     tol : float, default=1e-4
-        Relative tolerance with regards to Frobenius norm of the difference
+        Tolerance with regards to Frobenius norm of the difference
         in the cluster centers of two consecutive iterations to declare
         convergence.
 
