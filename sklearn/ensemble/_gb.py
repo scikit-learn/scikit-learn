@@ -51,7 +51,12 @@ from sklearn.preprocessing import LabelEncoder
 from sklearn.tree import DecisionTreeRegressor
 from sklearn.tree._preprocessing import _TreeInputValidationMixin
 from sklearn.tree._tree import TREE_LEAF
-from sklearn.utils import check_array, check_random_state, column_or_1d
+from sklearn.utils import (
+    check_array,
+    check_random_state,
+    column_or_1d,
+    compute_sample_weight,
+)
 from sklearn.utils._param_validation import HasMethods, Hidden, Interval, StrOptions
 from sklearn.utils.stats import _weighted_percentile
 from sklearn.utils.validation import check_is_fitted
@@ -646,7 +651,6 @@ class BaseGradientBoosting(_TreeInputValidationMixin, BaseEnsemble, metaclass=AB
             )
 
         # Validate X and encode its categorical features once for all trees.
-        sample_weight_is_none = sample_weight is None
         X, y, sample_weight, fit_kwargs = self._validate_and_preprocess_input(
             X, y, sample_weight, reset=True, check_input=True
         )
@@ -657,11 +661,17 @@ class BaseGradientBoosting(_TreeInputValidationMixin, BaseEnsemble, metaclass=AB
                 "learned by trees from earlier iterations."
             )
 
+        if is_classifier(self) and self.class_weight is not None:
+            expanded_class_weight = compute_sample_weight(self.class_weight, y)
+            if sample_weight is None:
+                sample_weight = expanded_class_weight
+            else:
+                sample_weight = sample_weight * expanded_class_weight
+
+        y = self._encode_y(y=y, sample_weight=sample_weight)
+        sample_weight_is_none = sample_weight is None
         if sample_weight_is_none:
-            y = self._encode_y(y=y, sample_weight=None)
             sample_weight = np.ones(X.shape[0], dtype=np.float64)
-        else:
-            y = self._encode_y(y=y, sample_weight=sample_weight)
         y = column_or_1d(y, warn=True)  # TODO: Is this still required?
 
         self._set_max_features()
@@ -1332,6 +1342,16 @@ class GradientBoostingClassifier(ClassifierMixin, BaseGradientBoosting):
 
         .. versionadded:: 1.11
 
+    class_weight : dict or "balanced", default=None
+        Weights associated with classes in the form `{class_label: weight}`.
+        By default, all classes have weight one. The "balanced" mode sets
+        weights inversely proportional to class frequencies in `y` as
+        `n_samples / (n_classes * np.bincount(y))`.
+        These weights are multiplied by `sample_weight` if provided to
+        :meth:`fit`.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     n_estimators_ : int
@@ -1466,6 +1486,7 @@ class GradientBoostingClassifier(ClassifierMixin, BaseGradientBoosting):
 
     _parameter_constraints: dict = {
         **BaseGradientBoosting._parameter_constraints,
+        "class_weight": [dict, StrOptions({"balanced"}), None],
         "loss": [StrOptions({"log_loss", "exponential"})],
         "init": [StrOptions({"zero"}), None, HasMethods(["fit", "predict_proba"])],
     }
@@ -1494,6 +1515,7 @@ class GradientBoostingClassifier(ClassifierMixin, BaseGradientBoosting):
         tol=1e-4,
         ccp_alpha=0.0,
         categorical_features=None,  # TODO(1.13): change default to "from_dtype"
+        class_weight=None,
     ):
         super().__init__(
             loss=loss,
@@ -1518,6 +1540,7 @@ class GradientBoostingClassifier(ClassifierMixin, BaseGradientBoosting):
             ccp_alpha=ccp_alpha,
             categorical_features=categorical_features,
         )
+        self.class_weight = class_weight
 
     def _encode_y(self, y, sample_weight):
         # encode classes into 0 ... n_classes - 1 and sets attributes classes_
