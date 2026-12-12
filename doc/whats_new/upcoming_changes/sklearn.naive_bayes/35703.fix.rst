@@ -1,0 +1,3 @@
+- :class:`naive_bayes.GaussianNB` now updates class means and variances
+  when the sum of sample weights for a class is positive but very small.
+  By :user:`Ranga-Prasath-22 <Ranga-Prasath-22>`.
