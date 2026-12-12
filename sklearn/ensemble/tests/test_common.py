@@ -9,6 +9,8 @@ from sklearn.datasets import (
     make_regression,
 )
 from sklearn.ensemble import (
+    AdaBoostClassifier,
+    GradientBoostingClassifier,
     RandomForestClassifier,
     RandomForestRegressor,
     StackingClassifier,
@@ -20,6 +22,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.svm import SVC, SVR, LinearSVC
+from sklearn.utils import compute_sample_weight
 
 X, y = load_iris(return_X_y=True)
 
@@ -261,3 +264,22 @@ def test_heterogeneous_ensemble_support_missing_values(Ensemble, Estimator, X, y
     pipe = make_pipeline(SimpleImputer(), Estimator())
     ensemble = Ensemble(estimators=[("pipe1", pipe), ("pipe2", pipe)])
     ensemble.fit(X, y).score(X, y)
+
+
+@pytest.mark.parametrize("Classifier", [AdaBoostClassifier, GradientBoostingClassifier])
+@pytest.mark.parametrize("class_weight", ["balanced", {"a": 2, "b": 1, "c": 3}])
+@pytest.mark.parametrize("with_sample_weight", [False, True])
+def test_boosting_class_weight(Classifier, class_weight, with_sample_weight):
+    """Class weights should be equivalent to explicit sample weights."""
+    # Drop some samples of the first Iris class to make the data imbalanced.
+    X_train, y_train = X[20:], np.array(["a", "b", "c"])[y[20:]]
+    sample_weight = np.linspace(1, 2, len(y_train)) if with_sample_weight else None
+    expected_weight = compute_sample_weight(class_weight, y_train)
+    if with_sample_weight:
+        expected_weight *= sample_weight
+
+    clf = Classifier(n_estimators=5, random_state=0)
+    expected = clone(clf).fit(X_train, y_train, sample_weight=expected_weight)
+    clf.set_params(class_weight=class_weight)
+    clf.fit(X_train, y_train, sample_weight=sample_weight)
+    np.testing.assert_allclose(clf.predict_proba(X), expected.predict_proba(X))

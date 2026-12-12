@@ -35,7 +35,7 @@ from sklearn.base import (
 from sklearn.ensemble._base import BaseEnsemble
 from sklearn.metrics import accuracy_score, r2_score
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
-from sklearn.utils import check_random_state, safe_indexing
+from sklearn.utils import check_random_state, compute_sample_weight, safe_indexing
 from sklearn.utils._param_validation import HasMethods, Interval, StrOptions
 from sklearn.utils.extmath import softmax
 from sklearn.utils.metadata_routing import (
@@ -118,8 +118,8 @@ class BaseWeightBoosting(BaseEnsemble, metaclass=ABCMeta):
             The target values.
 
         sample_weight : array-like of shape (n_samples,), default=None
-            Sample weights. If None, the sample weights are initialized to
-            1 / n_samples.
+            Sample weights. If None, all samples have equal weight before
+            applying any class weights.
 
         Returns
         -------
@@ -141,6 +141,9 @@ class BaseWeightBoosting(BaseEnsemble, metaclass=ABCMeta):
         sample_weight = _check_sample_weight(
             sample_weight, X, dtype=np.float64, copy=True, ensure_non_negative=True
         )
+        if is_classifier(self) and self.class_weight is not None:
+            sample_weight *= compute_sample_weight(self.class_weight, y)
+            _check_sample_weight(sample_weight, X, ensure_non_negative=True)
         sample_weight /= sample_weight.sum()
 
         # Check parameters
@@ -363,6 +366,16 @@ class AdaBoostClassifier(
         Pass an int for reproducible output across multiple function calls.
         See :term:`Glossary <random_state>`.
 
+    class_weight : dict or "balanced", default=None
+        Weights associated with classes in the form `{class_label: weight}`.
+        By default, all classes have weight one. The "balanced" mode sets
+        weights inversely proportional to class frequencies in `y` as
+        `n_samples / (n_classes * np.bincount(y))`.
+        These weights are multiplied by `sample_weight` if provided to
+        :meth:`fit`.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     estimator_ : estimator
@@ -455,6 +468,11 @@ class AdaBoostClassifier(
     refer to :ref:`sphx_glr_auto_examples_ensemble_plot_adaboost_twoclass.py`.
     """
 
+    _parameter_constraints: dict = {
+        **BaseWeightBoosting._parameter_constraints,
+        "class_weight": [dict, StrOptions({"balanced"}), None],
+    }
+
     def __init__(
         self,
         estimator=None,
@@ -462,6 +480,7 @@ class AdaBoostClassifier(
         n_estimators=50,
         learning_rate=1.0,
         random_state=None,
+        class_weight=None,
     ):
         super().__init__(
             estimator=estimator,
@@ -469,6 +488,7 @@ class AdaBoostClassifier(
             learning_rate=learning_rate,
             random_state=random_state,
         )
+        self.class_weight = class_weight
 
     def _validate_estimator(self):
         """Check the estimator and set the estimator_ attribute."""
