@@ -125,6 +125,16 @@ def test_gnb_sample_weight(global_random_seed):
     clf = GaussianNB().fit(X, y, sample_weight=sample_weight)
 
 
+def test_gnb_small_positive_sample_weight():
+    X = np.array([[0.0], [1.0], [10.0], [11.0]])
+    y = np.array([0, 0, 1, 1])
+    expected = GaussianNB().fit(X, y)
+    clf = GaussianNB().fit(X, y, sample_weight=np.full(len(y), 1e-10))
+    assert_allclose(clf.theta_, expected.theta_)
+    assert_allclose(clf.var_, expected.var_)
+    assert_allclose(clf.predict_proba(X), expected.predict_proba(X))
+
+
 def test_gnb_neg_priors():
     """Test whether an error is raised in case of negative priors"""
     clf = GaussianNB(priors=np.array([-1.0, 2.0]))
