@@ -170,6 +170,79 @@ def test_design_matrix_matches_sparse(
     np.testing.assert_array_equal(sandwich_dot(X_design, W), H)
 
 
+def _assert_all_products_match(X):
+    """Assert that all products of X equal the ones of the materialized matrix."""
+    n_samples, n_columns = X.shape
+    X_dense = X.tosparse().toarray()
+    rng = np.random.default_rng(42)
+    w = rng.standard_normal(n_columns)
+    v = rng.standard_normal(n_samples)
+    W = rng.uniform(size=n_samples)
+    M = rng.standard_normal((n_columns, 2))
+    V = rng.standard_normal((n_samples, 2))
+    for sparse_products in [False, True]:
+        if sparse_products:
+            X.use_sparse_products()
+        assert_allclose(X @ w, X_dense @ w, atol=1e-12)
+        assert_allclose(X.T @ v, X_dense.T @ v, atol=1e-12)
+        assert_allclose(X @ M, X_dense @ M, atol=1e-12)
+        assert_allclose(X.T @ V, X_dense.T @ V, atol=1e-12)
+        assert_allclose(X.sandwich(W), X_dense.T @ (W[:, None] * X_dense), atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "codes, n_levels",
+    [
+        ([[2, 0]], [3, 2]),  # a single row
+        (np.arange(8).reshape(4, 2) * 5, [50, 50]),  # more levels than rows
+        (np.zeros((6, 2)), [3, 2]),  # no row has a level
+        ([[0, 1], [0, 2], [0, 0]], [0, 2]),  # a feature without any level
+        (np.zeros((6, 1)), [0]),  # no columns at all
+    ],
+    ids=["one-row", "more-levels-than-rows", "all-code-0", "zero-levels", "no-columns"],
+)
+@pytest.mark.parametrize("n_numeric", [0, 2])
+def test_design_matrix_categorical_edge_cases(codes, n_levels, n_numeric):
+    """Test shapes of categorical blocks that are easy to get wrong."""
+    codes = np.asarray(codes, dtype=np.int64)
+    blocks = [_CategoricalBlock(codes, n_levels)]
+    if n_numeric > 0:
+        rng = np.random.default_rng(0)
+        blocks.append(_DenseBlock(rng.standard_normal((codes.shape[0], n_numeric))))
+    X = _DesignMatrix(blocks, np.float64)
+    assert X.shape == (codes.shape[0], sum(n_levels) + n_numeric)
+    _assert_all_products_match(X)
+
+
+@pytest.mark.parametrize(
+    "variant", ["read-only", "F-contiguous", "strided", "csc", "int64-indices"]
+)
+def test_design_matrix_memory_layouts(variant):
+    """Test that the products do not depend on the memory layout of the data."""
+    rng = np.random.default_rng(0)
+    n_samples = 20
+    X_num = rng.standard_normal((n_samples, 6))
+    if variant == "read-only":
+        X_num = X_num[:, :3].copy()
+        X_num.setflags(write=False)
+        block = _DenseBlock(X_num)
+    elif variant == "F-contiguous":
+        block = _DenseBlock(np.asfortranarray(X_num[:, :3]))
+    elif variant == "strided":
+        block = _DenseBlock(X_num[:, ::2])
+    elif variant == "csc":
+        block = _SparseBlock(sp.csc_array(X_num[:, :3]))
+    else:
+        X_csr = sp.csr_array(X_num[:, :3])
+        X_csr.indices = X_csr.indices.astype(np.int64)
+        X_csr.indptr = X_csr.indptr.astype(np.int64)
+        block = _SparseBlock(X_csr)
+    codes = rng.integers(0, 4, (n_samples, 2))
+    codes.setflags(write=False)
+    X = _DesignMatrix([_CategoricalBlock(codes, [3, 3]), block], np.float64)
+    _assert_all_products_match(X)
+
+
 @pytest.mark.parametrize("kind", ["categorical", "dense", "sparse"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_block_methods_write_into_out(kind, dtype):
