@@ -6,7 +6,9 @@ import pytest
 import scipy.sparse as sp
 
 from sklearn import config_context
+from sklearn.callback import ScoringMonitor
 from sklearn.compose import make_column_transformer
+from sklearn.feature_selection import RFE, SelectFromModel
 from sklearn.linear_model import (
     GammaRegressor,
     LogisticRegression,
@@ -15,10 +17,12 @@ from sklearn.linear_model import (
     TweedieRegressor,
 )
 from sklearn.linear_model._design_matrix import _CategoricalBlock, _DesignMatrix
+from sklearn.metrics import log_loss
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder
 from sklearn.utils._testing import (
     assert_allclose,
+    skip_callback_test_if_wasm,
     skip_if_array_api_compat_not_configured,
 )
 from sklearn.utils.fixes import parse_version, sp_version
@@ -435,6 +439,88 @@ def test_categorical_features_errors(categorical_data):
         PoissonRegressor(categorical_features=[0]).fit(X, y).predict(X[:, :3])
 
 
+@pytest.mark.parametrize("Estimator", [PoissonRegressor, LogisticRegression])
+def test_categorical_features_warm_start_other_levels(categorical_data, Estimator):
+    """Test that a warm start with other levels raises, even if their number is equal.
+
+    The coefficients of the previous fit would silently be used for other levels.
+    """
+    X, y = categorical_data
+    y = y > 1
+    est = Estimator(categorical_features=[0, 2], warm_start=True).fit(X, y)
+    X_other = X.copy()
+    X_other[:, 0] += 10
+    msg = "X must have the same features and the same levels of the categorical"
+    with pytest.raises(ValueError, match=msg):
+        est.fit(X_other, y)
+    # Without warm start, other levels are fine.
+    est.set_params(warm_start=False).fit(X_other, y)
+    # With warm start, the same levels in other rows are fine.
+    est.set_params(warm_start=True).fit(X_other[::-1], y[::-1])
+
+
+@pytest.mark.parametrize("Estimator", [PoissonRegressor, LogisticRegression])
+@pytest.mark.parametrize(
+    "selector",
+    [lambda est: SelectFromModel(est), lambda est: RFE(est, n_features_to_select=2)],
+)
+def test_categorical_features_feature_selection_error(
+    categorical_data, Estimator, selector
+):
+    """Test the error of feature selectors that need one importance per feature.
+
+    `coef_` has one element per level of a categorical feature.
+    """
+    X, y = categorical_data
+    y = y > 1
+    msg = "has one feature importance per level of a categorical feature, 9 in total"
+    with pytest.raises(ValueError, match=msg):
+        selector(Estimator(categorical_features=[0, 2])).fit(X, y).transform(X)
+    # Without categorical features, nothing changes.
+    assert selector(Estimator()).fit(X, y).transform(X).shape[0] == X.shape[0]
+
+
+@pytest.mark.parametrize("Estimator", [PoissonRegressor, LogisticRegression])
+def test_categorical_features_polars(Estimator):
+    """Test polars dataframes with `categorical_features="from_dtype"`."""
+    pl = pytest.importorskip("polars")
+    rng = np.random.default_rng(0)
+    n_samples = 60
+    df = pl.DataFrame(
+        {
+            "num": rng.standard_normal(n_samples),
+            "cat": pl.Series(
+                rng.choice(["b", "a", "c"], n_samples), dtype=pl.Categorical
+            ),
+            "enum": pl.Series(
+                rng.choice(["y", "x"], n_samples), dtype=pl.Enum(["y", "x"])
+            ),
+        }
+    )
+    y = rng.integers(0, 2, n_samples)
+    est = Estimator(categorical_features="from_dtype").fit(df, y)
+    np.testing.assert_array_equal(est.is_categorical_, [False, True, True])
+    # The levels are sorted, the order of the categories of the dtype is ignored.
+    assert list(est.coef_names_) == [
+        "num",
+        "cat_a",
+        "cat_b",
+        "cat_c",
+        "enum_x",
+        "enum_y",
+    ]
+
+    X = np.column_stack(
+        [
+            df["num"].to_numpy(),
+            *(df[c].cast(pl.String).to_numpy() for c in ("cat", "enum")),
+        ]
+    ).astype(object)
+    ref = Estimator(categorical_features=[1, 2]).fit(X, y)
+    assert_allclose(est.coef_, ref.coef_)
+    assert_allclose(est.predict(df), ref.predict(X))
+
+
 # LogisticRegression
 # ------------------
 # Order of the coefficients of the pipeline "one-hot encode features 0 and 2, pass
@@ -654,3 +740,25 @@ def test_logistic_cv_has_no_categorical_features(classification_data):
     clf = LogisticRegressionCV(alphas=3, cv=3, scoring="neg_log_loss").fit(X, y)
     assert not hasattr(clf, "is_categorical_")
     assert clf.predict(X).shape == y.shape
+
+
+@skip_callback_test_if_wasm
+@pytest.mark.parametrize("alpha", [1.0, 0.0])
+def test_logistic_categorical_features_callbacks(classification_data, alpha):
+    """Test that callbacks get the data and coefficients of the public API.
+
+    The solver works on an internal design matrix with its own layout of the
+    coefficients. ScoringMonitor calls predict_proba of an estimator with the
+    coefficients of each iteration on the data it receives.
+    """
+    X, y = classification_data
+    monitor = ScoringMonitor(scoring_train="neg_log_loss")
+    clf = LogisticRegression(alpha=alpha, solver="lbfgs", categorical_features=[0, 2])
+    clf.set_callbacks(monitor).fit(X, y)
+    scores = [row["neg_log_loss"] for row in monitor.get_logs().train_scores]
+    assert len(scores) >= clf.n_iter_[0]
+    assert np.all(np.isfinite(scores))
+    # The fit task and the last iteration both score the fitted model.
+    expected = -log_loss(y, clf.predict_proba(X))
+    assert scores[0] == pytest.approx(expected)
+    assert scores[-1] == pytest.approx(expected)

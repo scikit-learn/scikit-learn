@@ -652,6 +652,15 @@ class _CategoricalFeaturesMixin:
             The input X. Only if `categorical_features` is not None, it is validated
             to be 2-dimensional.
         """
+        # A warm start needs to know to which features and levels the coefficients of
+        # the previous call to fit belong.
+        self._previous_coef_names = None
+        if (
+            getattr(self, "warm_start", False)
+            and getattr(self, "is_categorical_", None) is not None
+            and hasattr(self, "coef_")
+        ):
+            self._previous_coef_names = self.coef_names_
         self.is_categorical_ = None
         if self.categorical_features is not None:
             X = _check_2d_X(X)
@@ -780,14 +789,29 @@ class _CategoricalFeaturesMixin:
             blocks.append(Block(X_num))
         return _DesignMatrix(blocks, dtype=X_num.dtype)
 
-    def _coef_of_design_matrix(self, coef):
+    def _coef_of_design_matrix(self, coef, warm_start=False):
         """Return the coefficients of the columns of the design matrix.
 
         Parameters
         ----------
         coef : ndarray of shape (n_coef,) or (n_outputs, n_coef)
             Coefficients in the layout of `coef_`.
+
+        warm_start : bool, default=False
+            Whether coef is the `coef_` of the previous call to fit. It is then
+            checked that it belongs to the same features and levels as the current
+            design matrix.
         """
+        if (
+            warm_start
+            and self._previous_coef_names is not None
+            and not np.array_equal(self._previous_coef_names, self.coef_names_)
+        ):
+            raise ValueError(
+                "With warm_start=True and categorical_features, X must have the "
+                "same features and the same levels of the categorical features as "
+                "in the previous call to fit."
+            )
         return coef[..., self._coef_index]
 
     def _coef_from_design_matrix(self, coef):

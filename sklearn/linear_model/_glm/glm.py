@@ -455,7 +455,7 @@ class _GeneralizedLinearRegressor(
                     f"{n_coef} instead of {coef.shape[0]} coefficients."
                 )
             if is_categorical is not None:
-                coef = self._coef_of_design_matrix(coef)
+                coef = self._coef_of_design_matrix(coef, warm_start=True)
             if self.fit_intercept:
                 # LinearModelLoss needs intercept at the end of coefficient array.
                 intercept = move_to(self.intercept_, xp=xp_coef, device=device_coef)

@@ -190,6 +190,7 @@ class _LbfgsCallbackBridge:
         is_binary,
         fit_intercept,
         coefs_order,
+        dtype,
         xp,
         device,
         callback_params,
@@ -205,33 +206,38 @@ class _LbfgsCallbackBridge:
             is_binary=is_binary,
             fit_intercept=fit_intercept,
             coefs_order=coefs_order,
-            dtype=X.dtype,
+            dtype=dtype,
             xp=xp,
             device=device,
         )
         # Start the first iteration's subcontext, using the initial weights.
         self._iter_ctx = self._start_iter(w0)
 
-    def _start_iter(self, w):
+    def _reconstruction_attributes(self, w):
         coef, intercept = _compute_coef_intercept(w, **self._coef_kwargs)
+        if getattr(self._estimator, "is_categorical_", None) is not None:
+            # w belongs to the columns of the internal design matrix.
+            coef = self._estimator._coef_from_design_matrix(coef)
+        return {"coef_": coef, "intercept_": intercept}
+
+    def _start_iter(self, w):
         ctx = self._callback_ctx.subcontext(task_name="lbfgs-iter")
         ctx.call_on_fit_task_begin(
             estimator=self._estimator,
             X=self._X,
             y=self._y,
-            reconstruction_attributes={"coef_": coef, "intercept_": intercept},
+            reconstruction_attributes=self._reconstruction_attributes(w),
             metadata=self._callback_params.on_fit_task_begin,
         )
         return ctx
 
     def __call__(self, xk):
-        coef, intercept = _compute_coef_intercept(xk, **self._coef_kwargs)
         # End hook for the iteration that scipy just finished.
         if self._iter_ctx.call_on_fit_task_end(
             estimator=self._estimator,
             X=self._X,
             y=self._y,
-            reconstruction_attributes={"coef_": coef, "intercept_": intercept},
+            reconstruction_attributes=self._reconstruction_attributes(xk),
             metadata=self._callback_params.on_fit_task_end,
         ):
             self.stopped_by_callback = True
@@ -305,6 +311,7 @@ def _logistic_regression_path(
     callback_ctx=None,
     callback_params=None,
     estimator=None,
+    X_callbacks=None,
 ):
     """Compute a Logistic Regression model for a list of regularization
     parameters.
@@ -416,6 +423,11 @@ def _logistic_regression_path(
     estimator : estimator instance or None, default=None
         The estimator instance in which fit this function is called, forwarded to the
         callbacks if callback_ctx is not None.
+
+    X_callbacks : array-like of shape (n_samples, n_features) or None, default=None
+        The data forwarded to the callbacks instead of X. This is needed if X is an
+        internal representation of the data, e.g. a `_DesignMatrix`, that the methods
+        of the estimator do not accept.
 
     Returns
     -------
@@ -649,7 +661,7 @@ def _logistic_regression_path(
                 lbfgs_bridge = _LbfgsCallbackBridge(
                     callback_ctx,
                     estimator,
-                    X,
+                    X if X_callbacks is None else X_callbacks,
                     y,
                     w0,
                     callback_params=callback_params,
@@ -657,6 +669,7 @@ def _logistic_regression_path(
                     is_binary=is_binary,
                     fit_intercept=fit_intercept,
                     coefs_order=coefs_order,
+                    dtype=X.dtype,
                     xp=xp,
                     device=device,
                 )
@@ -1646,6 +1659,9 @@ class LogisticRegression(
 
         xp, _, device = get_namespace_and_device(X)
         X = self._check_categorical_features(X)
+        # Callbacks get the data as the methods of this estimator accept it, not the
+        # internal design matrix.
+        X_callbacks = X if self.is_categorical_ is not None else None
         if self.is_categorical_ is not None:
             # X is encoded before the choice of the solver, because this choice
             # depends on the number of columns of the design matrix. Without penalty,
@@ -1760,7 +1776,7 @@ class LogisticRegression(
             )
         callback_ctx.call_on_fit_task_begin(
             estimator=self,
-            X=X,
+            X=X if X_callbacks is None else X_callbacks,
             y=y,
             metadata=routed_params.callback.on_fit_task_begin,
         )
@@ -1794,7 +1810,9 @@ class LogisticRegression(
                         f"{self._n_coef} instead of {warm_start_coef.shape[1]} "
                         "coefficients."
                     )
-                warm_start_coef = self._coef_of_design_matrix(warm_start_coef)
+                warm_start_coef = self._coef_of_design_matrix(
+                    warm_start_coef, warm_start=True
+                )
             if self.fit_intercept:
                 intercept_np = move_to(self.intercept_, xp=np, device="cpu")
                 warm_start_coef = np.concatenate(
@@ -1827,6 +1845,7 @@ class LogisticRegression(
             callback_ctx=callback_ctx,
             callback_params=routed_params.callback,
             estimator=self,
+            X_callbacks=X_callbacks,
         )
 
         self.n_iter_ = xp.asarray(n_iter, dtype=xp.int32)
@@ -1853,7 +1872,7 @@ class LogisticRegression(
 
         callback_ctx.call_on_fit_task_end(
             estimator=self,
-            X=X,
+            X=X if X_callbacks is None else X_callbacks,
             y=y,
             reconstruction_attributes={},
             metadata=routed_params.callback.on_fit_task_end,
