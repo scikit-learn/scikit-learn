@@ -37,6 +37,11 @@ cdef enum:
     RAND_R_MAX = 2147483647
     # With gap safe screening, coordinate descent computes the duality gap and screens
     # at the latest every GAP_CHECK_FREQ-th iteration (epoch).
+    # Note that these periodic computations never stop the solver, they only screen.
+    # This is a trade-off: Lasso could return a few iterations earlier if it also
+    # checked for convergence. For the Newton-CD solvers, the inner convergence
+    # criterion (currently the gap) is not the outer one that counts ultimately, and
+    # returning early can stall the outer iterations.
     GAP_CHECK_FREQ = 10
 
 
@@ -3114,7 +3119,7 @@ def enet_coordinate_descent_multinomial(
                     XtA=XtA_,
                     gap_smaller_eps=True,
                 )
-                if verbose:
+                if verbose and may_stop:
                     with gil:
                         print(
                             f"  inner coordinate descent solver at iter {n_iter} "
