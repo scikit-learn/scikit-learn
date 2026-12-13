@@ -1235,10 +1235,10 @@ Logistic regression
 and not for regression, at least in terms of scikit-learn/machine-learning
 nomenclature. It is also known as logit regression, maximum-entropy classification
 (MaxEnt) or log-linear classifier. The model predicts the probability of each class by
-passing the linear predictor :math:`Xw` through the `logistic function
+passing the linear predictor, :math:`Xw`, through the `logistic function
 <https://en.wikipedia.org/wiki/Logistic_function>`_, which takes the role of the
-inverse link or response function :math:`h`. It can handle binary as well as
-multiclass (multinomial) targets::
+inverse link or response function :math:`h`. It can handle :term:`binary` as well as
+:term:`multiclass` (multinomial) targets::
 
     >>> from sklearn.linear_model import LogisticRegression
     >>> X = [[0.], [1.], [2.], [3.]]
@@ -1251,12 +1251,12 @@ multiclass (multinomial) targets::
 
 The coefficients are estimated by minimizing the :ref:`log loss <log_loss>` with an
 optional :math:`\ell_1`, :math:`\ell_2` or Elastic-Net penalty. The strength of the
-penalty is set by ``alpha`` and the mixing of :math:`\ell_1` and :math:`\ell_2` by
-``l1_ratio``.
+penalty is set by ``alpha`` and the mixing of :math:`\ell_1` and :math:`\ell_2` via
+the ``l1_ratio``.
 
 .. note:: **Regularization**
 
-  Regularization is applied by default, ``alpha=1``, which is common in machine
+  Regularization is applied by default, via ``alpha=1``, which is common in machine
   learning but not in statistics. Another advantage of regularization is that it
   improves numerical stability. No regularization amounts to setting ``alpha=0``.
 
@@ -1339,7 +1339,8 @@ probabilities than fitting one binary model per class
   of coefficients :math:`W` of shape ``(n_classes, n_features)`` where each row vector
   :math:`W_k` corresponds to class :math:`k`, and :math:`X_i W_k` includes the
   intercept of class :math:`k`. The class probabilities :math:`P(y_i=k|X_i)` are
-  predicted by :meth:`~sklearn.linear_model.LogisticRegression.predict_proba` as:
+  predicted by :meth:`~sklearn.linear_model.LogisticRegression.predict_proba`
+  using the softmax function:
 
   .. math:: \hat{p}_k(X_i) = \frac{\exp(X_i W_k)}{\sum_{l=1}^{K} \exp(X_i W_l)}.
 
@@ -1363,7 +1364,7 @@ probabilities than fitting one binary model per class
   all classes symmetrically, which is important in particular when a penalty is used,
   see Simon et al. (2013) below. The downside is that the unpenalized parameters are
   not unique: adding the same constant to the intercepts of all classes or, without
-  penalty (``alpha=0``), to the coefficients of a feature for all classes does not
+  penalty (``alpha=0``), to the coefficients of a feature for all classes, does not
   change the predicted probabilities. Starting from zero, which is the default
   initialization, all solvers arrive at the symmetric solution, in which the
   intercepts as well as the coefficients of each feature sum to zero over the classes.
@@ -1387,8 +1388,8 @@ Setting the regularization parameter
 :class:`LogisticRegressionCV` implements logistic regression with built-in
 cross-validation to find the optimal ``alpha`` and ``l1_ratio`` among the candidates
 ``alphas`` and ``l1_ratios`` according to ``scoring``. It is more efficient than a
-generic grid search because, for each ``l1_ratio``, the solvers are warm-started
-(see :term:`Glossary <warm_start>`) along the path of ``alphas``. If you set ``alphas``
+generic grid search because, for each ``l1_ratio``, the solvers are
+:term:`warm-started <warm_start>` along the path of ``alphas``. If you set ``alphas``
 manually, pass them in decreasing order: the most strongly penalized model, which is
 the easiest to fit, is then trained first.
 
@@ -1447,11 +1448,11 @@ Guidance on which solver to choose:
   With an :math:`\ell_1` or Elastic-Net penalty, the same holds for
   ``"newton-cd-gram"``. As both explicitly compute the Hessian matrix, their memory
   usage is quadratic in ``n_features * n_classes``. In addition, the time for the
-  Cholesky decomposition of ``"newton-cholesky"`` is cubic in it.
+  Cholesky decomposition of ``"newton-cholesky"`` is cubic in ``n_features * n_classes``.
 - ``"newton-cd"`` and ``"newton-cg"`` take Newton steps without ever constructing the
   Hessian matrix. This makes them good choices if ``n_features * n_classes`` is
-  large, for instance ``n_features > n_samples``, the former for penalties with
-  ``l1_ratio > 0`` and the latter for ``l1_ratio = 0``.
+  large, for instance ``n_features > n_samples``, ``"newton-cd"`` for penalties with
+  ``l1_ratio > 0`` and ``"newton-cg"`` for ``l1_ratio = 0``.
 - ``"sag"`` and ``"saga"`` can be faster on large datasets, where both ``n_samples``
   and ``n_features`` are large, in particular for low precision (large ``tol``).
   Their fast convergence is only guaranteed for features with approximately the same
