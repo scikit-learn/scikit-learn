@@ -383,6 +383,47 @@ def test_lasso_dual_gap():
     assert_allclose(clf.dual_gap_, primal - dual)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("solver", ["dense", "sparse", "gram"])
+def test_enet_ridge_dual_gap_non_negative(solver):
+    """Test that the dual gap of ridge regression, i.e. alpha=0, is not negative.
+
+    Coordinate descent starts at the solution, where the dual gap is zero up to
+    rounding errors.
+    Non-regression test: the gap used to be computed as primal - dual, which gave
+    negative values for almost half of the seeds.
+    """
+    n_samples, n_features = 30, 50
+    beta = 1.0
+    for seed in range(10):
+        rng = np.random.RandomState(seed)
+        X = rng.standard_normal((n_samples, n_features))
+        X *= rng.uniform(0.1, 100, size=n_features)
+        X = np.asfortranarray(X)
+        y = X @ rng.standard_normal(n_features) + 1000 + rng.standard_normal(n_samples)
+        w = np.linalg.solve(X.T @ X + beta * np.eye(n_features), X.T @ y)
+        params = dict(alpha=0.0, beta=beta, max_iter=100, tol=1e-20, rng=rng)
+        if solver == "dense":
+            _, gap, _, _ = cd_fast.enet_coordinate_descent(w=w, X=X, y=y, **params)
+        elif solver == "sparse":
+            X_csc = sparse.csc_array(X)
+            _, gap, _, _ = cd_fast.enet_coordinate_descent_sparse(
+                w=w,
+                X_data=X_csc.data,
+                X_indices=X_csc.indices,
+                X_indptr=X_csc.indptr,
+                y=y,
+                sample_weight=None,
+                X_mean=np.zeros(n_features),
+                **params,
+            )
+        else:
+            _, gap, _, _ = cd_fast.enet_coordinate_descent_gram(
+                w=w, Q=np.ascontiguousarray(X.T @ X), q=X.T @ y, y=y, **params
+            )
+        assert gap >= 0
+
+
 def build_dataset(n_samples=50, n_features=200, n_informative_features=10, n_targets=1):
     """
     build an ill-posed linear regression problem with many noisy features and
