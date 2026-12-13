@@ -905,6 +905,37 @@ def test_parallel_pairwise_distances_y_norm_squared():
     assert_allclose(D_parallel, D_single)
 
 
+@pytest.mark.parametrize("sparse_format", ("coo", "dia", "bsr"))
+@pytest.mark.parametrize(
+    "func, metric",
+    [
+        (pairwise_distances, "euclidean"),
+        (pairwise_distances, "manhattan"),
+        (pairwise_kernels, "rbf"),
+    ],
+)
+def test_parallel_pairwise_non_sliceable_sparse(sparse_format, func, metric):
+    """Check that non-sliceable sparse matrices work with n_jobs > 1.
+
+    Non-regression test for issue #35659.
+    """
+    from scipy import sparse
+
+    rng = np.random.RandomState(0)
+    matrix_cls = getattr(sparse, f"{sparse_format}_matrix")
+    X = matrix_cls(rng.rand(10, 4))
+    Y = matrix_cls(rng.rand(8, 4))
+
+    assert_allclose(
+        func(X, metric=metric, n_jobs=2),
+        func(X, metric=metric, n_jobs=1),
+    )
+    assert_allclose(
+        func(X, Y, metric=metric, n_jobs=2),
+        func(X, Y, metric=metric, n_jobs=1),
+    )
+
+
 @pytest.mark.filterwarnings("ignore:Could not adhere to working_memory config")
 def test_pairwise_distances_chunked(global_dtype):
     # Test the pairwise_distance helper function.

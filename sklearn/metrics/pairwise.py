@@ -1948,6 +1948,15 @@ def _parallel_pairwise(X, Y, func, n_jobs, **kwds):
     if effective_n_jobs(n_jobs) == 1:
         return func(X, Y, **kwds)
 
+    # Convert non-sliceable sparse containers (e.g. coo_matrix, dia_matrix,
+    # bsr_matrix) to CSR before slicing Y across worker threads. Keep X in sync
+    # when X is Y so the diagonal-zeroing check below still matches.
+    if issparse(Y) and Y.format in ("coo", "dia", "bsr"):
+        if X is Y:
+            X = Y = Y.tocsr()
+        else:
+            Y = Y.tocsr()
+
     # enforce a threading backend to prevent data communication overhead
     fd = delayed(_transposed_dist_wrapper)
     # Transpose `ret` such that a given thread writes its output to a contiguous chunk.
