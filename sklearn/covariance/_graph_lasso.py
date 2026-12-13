@@ -145,17 +145,18 @@ def _graphical_lasso(
                         # sub_covariance is taken from the precision matrix P by
                         # block inversion: P11 - p12 p12' / p22. This is only
                         # exact if P is the inverse of covariance_.
-                        row_full[indices != idx] = row
-                        row_full[idx] = 0
-                        P_row = precision_ @ row_full
-                        y_norm2 = (
-                            row_full @ P_row - P_row[idx] ** 2 / precision_[idx, idx]
-                        )
-                        if y_norm2 > 0 and precision_[idx, idx] > 0:
+                        p22 = precision_[idx, idx]
+                        y_norm2 = 0.0
+                        if p22 > 0:
+                            row_full[indices != idx] = row
+                            row_full[idx] = 0
+                            P_row = precision_ @ row_full
+                            y_norm2 = row_full @ P_row - P_row[idx] ** 2 / p22
+                        if y_norm2 > 0:
                             # A lasso solution with dual gap G is, in terms of the
-                            # log-likelihood, off by about 2 * P[idx, idx] * G.
-                            # Summed over all columns, this should not exceed tol.
-                            cd_tol = tol / (2 * n_features * precision_[idx, idx])
+                            # log-likelihood, off by about 2 * p22 * G. Summed
+                            # over all columns, this should not exceed tol.
+                            cd_tol = tol / (2 * n_features * p22)
                             # CD stops if its dual gap is smaller than
                             # tol * y_norm2.
                             cd_tol = min(enet_tol, cd_tol / y_norm2)
