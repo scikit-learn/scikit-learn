@@ -1,0 +1,5 @@
+- :func:`datasets.fetch_openml` now validates sparse ARFF data against the
+  declared number of instances from OpenML metadata. Sparse files with more
+  rows than declared raise a `ValueError` instead of allocating arrays sized
+  by the row count in the file, and trailing empty rows are preserved.
+  By :user:`deliquidate <deliquidate>`.

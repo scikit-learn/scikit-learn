@@ -1139,14 +1139,12 @@ def fetch_openml(
     data_columns = _valid_data_column_names(features_list, target_columns)
 
     shape: Optional[Tuple[int, int]]
-    # determine arff encoding to return
-    if not return_sparse:
-        # The shape must include the ignored features to keep the right indexes
-        # during the arff data conversion.
-        data_qualities = _get_data_qualities(data_id, data_home)
-        shape = _get_num_samples(data_qualities), len(features_list)
-    else:
-        shape = None
+    # The shape must include the ignored features to keep the right indexes
+    # during the arff data conversion. For sparse datasets, the declared
+    # number of instances is also used to validate the row count found in
+    # the ARFF file instead of trusting it for allocations.
+    data_qualities = _get_data_qualities(data_id, data_home)
+    shape = _get_num_samples(data_qualities), len(features_list)
 
     # obtain the data
     url = data_description["url"]

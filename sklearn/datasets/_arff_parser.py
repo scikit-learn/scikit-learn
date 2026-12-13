@@ -56,17 +56,21 @@ def _split_sparse_columns(
 
 
 def _sparse_data_to_array(
-    arff_data: ArffSparseDataType, include_columns: List
+    arff_data: ArffSparseDataType, include_columns: List, num_obs=None
 ) -> np.ndarray:
     # turns the sparse data back into an array (can't use toarray() function,
     # as this does only work on numeric data)
-    num_obs = max(arff_data[1]) + 1
+    if num_obs is None:
+        num_obs = max(arff_data[1], default=-1) + 1
     y_shape = (num_obs, len(include_columns))
     reindexed_columns = {
         column_idx: array_idx for array_idx, column_idx in enumerate(include_columns)
     }
     # TODO: improve for efficiency
-    y = np.empty(y_shape, dtype=np.float64)
+    # Unspecified entries in sparse ARFF data are zero; use zeros rather
+    # than empty so that rows without a stored target are not left as
+    # uninitialised memory.
+    y = np.zeros(y_shape, dtype=np.float64)
     for val, row_idx, col_idx in zip(arff_data[0], arff_data[1], arff_data[2]):
         if col_idx in include_columns:
             y[row_idx, reindexed_columns[col_idx]] = val
@@ -261,7 +265,23 @@ def _liac_arff_parser(
             y = data[:, target_indices_to_select]
         elif isinstance(arff_data, tuple):
             arff_data_X = _split_sparse_columns(arff_data, feature_indices_to_select)
-            num_obs = max(arff_data[1]) + 1
+            max_row_idx = max(arff_data[1], default=-1)
+            if shape is not None and shape[0] >= 0:
+                # The number of rows is declared by OpenML metadata. Reject
+                # sparse data with more rows than declared instead of
+                # allocating dense/sparse structures sized by the row count
+                # found in the file (e.g. a gzip-amplified run of empty
+                # sparse rows), and keep trailing empty rows that the
+                # declared shape says exist.
+                if max_row_idx >= shape[0]:
+                    raise ValueError(
+                        f"Sparse ARFF data contains a row index "
+                        f"({max_row_idx}) that is out of bounds for the "
+                        f"declared number of instances ({shape[0]})."
+                    )
+                num_obs = shape[0]
+            else:
+                num_obs = max_row_idx + 1
             X_shape = (num_obs, len(feature_indices_to_select))
             X = sp.sparse.coo_array(
                 (arff_data_X[0], (arff_data_X[1], arff_data_X[2])),
@@ -269,7 +289,9 @@ def _liac_arff_parser(
                 dtype=np.float64,
             )
             X = _align_api_if_sparse(X.tocsr())
-            y = _sparse_data_to_array(arff_data, target_indices_to_select)
+            y = _sparse_data_to_array(
+                arff_data, target_indices_to_select, num_obs=num_obs
+            )
         else:
             # This should never happen
             raise ValueError(

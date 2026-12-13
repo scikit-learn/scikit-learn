@@ -324,3 +324,68 @@ def test_pandas_arff_parser_strip_no_quotes(parser_func):
 
     assert frame.columns.tolist() == feature_names + target_names
     pd.testing.assert_series_equal(frame.iloc[0], pd.Series(expected_values, name=0))
+
+
+def _sparse_arff_file(data_lines):
+    return BytesIO(
+        (
+            "@relation toy\n"
+            "@attribute f numeric\n"
+            "@attribute class numeric\n"
+            "@data\n" + "\n".join(data_lines) + "\n"
+        ).encode("utf-8")
+    )
+
+
+_SPARSE_COLUMNS_INFO = {
+    "f": {"data_type": "numeric", "name": "f", "index": "0"},
+    "class": {"data_type": "numeric", "name": "class", "index": "1"},
+}
+
+
+def _load_sparse(data_lines, shape):
+    return _liac_arff_parser(
+        _sparse_arff_file(data_lines),
+        output_arrays_type="sparse",
+        openml_columns_info=_SPARSE_COLUMNS_INFO,
+        feature_names_to_select=["f"],
+        target_names_to_select=["class"],
+        shape=shape,
+    )
+
+
+def test_sparse_arff_more_rows_than_declared_raises():
+    """Sparse rows beyond the declared number of instances are rejected
+    instead of sizing allocations by the row count in the file."""
+    err_msg = "out of bounds for the declared number of instances"
+    with pytest.raises(ValueError, match=err_msg):
+        _load_sparse(["{0 1, 1 0}", "{}", "{}", "{0 2, 1 1}"], shape=(3, 2))
+
+
+def test_sparse_arff_declared_shape_keeps_trailing_empty_rows():
+    """Trailing empty sparse rows declared by OpenML are preserved."""
+    X, y, _, _ = _load_sparse(["{0 1, 1 1}", "{}", "{}"], shape=(3, 2))
+    assert X.shape == (3, 1)
+    assert y.shape == (3,)
+    assert y.tolist() == [1.0, 0.0, 0.0]
+
+
+def test_sparse_arff_exact_declared_shape():
+    X, y, _, _ = _load_sparse(["{0 1, 1 0}", "{0 2, 1 1}"], shape=(2, 2))
+    assert X.shape == (2, 1)
+    assert y.tolist() == [0.0, 1.0]
+
+
+@pytest.mark.parametrize("shape", [None, (-1, 2)])
+def test_sparse_arff_unknown_shape_legacy_behaviour(shape):
+    """Without a declared row count, the row count comes from the data."""
+    X, y, _, _ = _load_sparse(["{0 1, 1 1}", "{}", "{}"], shape=shape)
+    assert X.shape == (1, 1)
+    assert y.tolist() == [1.0]
+
+
+def test_sparse_arff_all_empty_rows_with_declared_shape():
+    X, y, _, _ = _load_sparse(["{}", "{}", "{}"], shape=(3, 2))
+    assert X.shape == (3, 1)
+    assert X.nnz == 0
+    assert y.tolist() == [0.0, 0.0, 0.0]
