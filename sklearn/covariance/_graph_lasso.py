@@ -141,7 +141,7 @@ def _graphical_lasso(
                             beta=0,
                             Q=sub_covariance,
                             q=row,
-                            y=row,
+                            y_norm2=row @ row,
                             # TODO: It is not ideal that the max_iter of the outer
                             # solver (graphical lasso) is coupled with the max_iter of
                             # the inner solver (CD). Ideally, CD has its own parameter

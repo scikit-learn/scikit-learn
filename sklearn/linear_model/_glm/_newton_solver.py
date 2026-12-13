@@ -1114,10 +1114,11 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
             Q_centered -= Q0t_Q00_inv @ Q0
             q_centered = q - Q0t_Q00_inv @ q0
 
-        # Which "y" to pass to enet_coordinate_descent_gram? It only effects the
-        # stopping tolerance and the dual gap computation but not the coefficient
-        # updates. A simple np.ones(n_samples) works. But we want to take advantage of
-        # gap safe screening rules. Therefore, a correct dual gap is important.
+        # Which "y_norm2 = y @ y" to pass to enet_coordinate_descent_gram? It only
+        # effects the stopping tolerance and the dual gap computation but not the
+        # coefficient updates. A simple y = np.ones(n_samples) works. But we want to
+        # take advantage of gap safe screening rules. Therefore, a correct dual gap is
+        # important.
         # For 1-d targets we need to write the objective as weighted least squares
         #   1/2 c' H c - q' c = 1/2 ||diag(sqrt(h))(y -  X c)||_2^2 + const
         # This gives
@@ -1125,9 +1126,9 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
         #   y = -g / h + X coef
         if self.linear_loss.base_loss.is_multiclass:
             # TODO(newton-cd): This is still the simple solution.
-            # Consider to pass correct y_cd=b (see NewtonCDSolver), or ensure at least
-            # ||y||_2 = ||b||_2.
-            y_cd = np.ones(shape=n_samples, dtype=X.dtype)
+            # Consider to pass the correct y_norm2 = ||b||_2^2 (see NewtonCDSolver).
+            # This corresponds to y_cd = np.ones(n_samples).
+            y_norm2 = n_samples
         else:
             y_cd = self.raw_prediction.copy()
             mask = self.hess_pointwise != 0
@@ -1136,6 +1137,7 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
                 # As if applying _pre_fit(X, y_cd, ..).
                 y_cd -= np.average(y_cd, axis=0, weights=self.hess_pointwise)
             y_cd *= np.sqrt(self.hess_pointwise)
+            y_norm2 = y_cd @ y_cd
 
         with warnings.catch_warnings():
             # Ignore warnings that add little information for users.
@@ -1146,7 +1148,7 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
                 beta=self.l2_reg_strength,
                 Q=Q_centered,
                 q=q_centered,
-                y=y_cd,  # used in dual gap
+                y_norm2=y_norm2,  # used in dual gap
                 max_iter=1000,  # TODO(newton-cd): improve
                 tol=self.inner_tol,
                 rng=np.random.RandomState(0),
