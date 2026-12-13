@@ -218,6 +218,8 @@ class _GeneralizedLinearRegressor(
         See `coef_` for the order of the coefficients. Categorical features are not
         supported for array API inputs.
 
+        Read more in the :ref:`User Guide <glm_categorical_features>`.
+
         .. versionadded:: 1.10
 
     Attributes
@@ -874,6 +876,8 @@ class PoissonRegressor(_GeneralizedLinearRegressor):
         See `coef_` for the order of the coefficients. Categorical features are not
         supported for array API inputs.
 
+        Read more in the :ref:`User Guide <glm_categorical_features>`.
+
         .. versionadded:: 1.10
 
     Attributes
@@ -1134,6 +1138,8 @@ class GammaRegressor(_GeneralizedLinearRegressor):
         an error.
         See `coef_` for the order of the coefficients. Categorical features are not
         supported for array API inputs.
+
+        Read more in the :ref:`User Guide <glm_categorical_features>`.
 
         .. versionadded:: 1.10
 
@@ -1416,6 +1422,8 @@ class TweedieRegressor(_GeneralizedLinearRegressor):
         an error.
         See `coef_` for the order of the coefficients. Categorical features are not
         supported for array API inputs.
+
+        Read more in the :ref:`User Guide <glm_categorical_features>`.
 
         .. versionadded:: 1.10
 

@@ -1400,7 +1400,9 @@ class LogisticRegression(
         sparse matrix of all features. For this reason, `solver="newton-cd"` needs
         scipy >= 1.17 for categorical features in a multiclass setting
         (n_classes >= 3). Categorical features are not supported for array API
-        inputs.
+        inputs and not by :class:`LogisticRegressionCV`.
+
+        Read more in the :ref:`User Guide <glm_categorical_features>`.
 
         .. versionadded:: 1.10
 

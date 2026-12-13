@@ -8,5 +8,6 @@
   computation of the Hessian faster. The solvers `"lbfgs"` and `"newton-cg"` hold only
   the one-hot encoded categorical features as sparse matrix. The new attribute
   `coef_names_` contains the names of the coefficients and `is_categorical_` indicates
-  the categorical features.
+  the categorical features. Read more in the
+  :ref:`User Guide <glm_categorical_features>`.
   By :user:`Christian Lorentzen <lorentzenchr>`. :pr:`35722`.
