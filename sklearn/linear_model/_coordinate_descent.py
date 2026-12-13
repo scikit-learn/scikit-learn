@@ -1011,9 +1011,9 @@ class ElasticNet(RegressorMixin, MultiOutputLinearModel):
     coef_ : ndarray of shape (n_features,) or (n_targets, n_features)
         Parameter vector (w in the cost function formula).
 
-    sparse_coef_ : sparse matrix of shape (n_features,) or \
+    sparse_coef_ : sparse matrix of shape (1, n_features) or \
             (n_targets, n_features)
-        Sparse representation of the `coef_`.
+        Sparse representation of the fitted `coef_`.
 
     intercept_ : float or ndarray of shape (n_targets,)
         Independent term in decision function.
@@ -1430,8 +1430,8 @@ class Lasso(ElasticNet):
         Given parameter ``alpha``, the dual gaps at the end of the optimization,
         same shape as each observation of y.
 
-    sparse_coef_ : sparse matrix of shape (n_features, 1) or \
-            (n_targets, n_features)
+    sparse_coef_ : sparse matrix of shape (1, n_features) or \
+        (n_targets, n_features)
         Read-only property derived from ``coef_``.
 
     intercept_ : float or ndarray of shape (n_targets,)
