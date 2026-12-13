@@ -446,7 +446,7 @@ It stops if the duality gap is smaller than the provided tolerance `tol`.
 
   the stopping criterion is
 
-  .. math:: \text{tol} \frac{||y||_2^2}{n_{\text{samples}}} \leq G(w, cr)\,.
+  .. math:: G(w, cr) \leq \text{tol} \frac{||y||_2^2}{n_{\text{samples}}}\,.
 
 A clever method to speedup the coordinate descent algorithm is to screen features. The
 idea is to identify and exclude features with solution :math:`w_j = 0` as early as
