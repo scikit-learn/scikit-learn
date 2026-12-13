@@ -1,3 +1,4 @@
 - :class:`naive_bayes.GaussianNB` now updates class means and variances
   when the sum of sample weights for a class is positive but very small.
+  Negative sample weights now raise a ``ValueError``.
   By :user:`Ranga-Prasath-22 <Ranga-Prasath-22>`.

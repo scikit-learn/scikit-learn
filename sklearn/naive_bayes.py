@@ -259,7 +259,7 @@ class GaussianNB(_BaseNB):
             Target values.
 
         sample_weight : array-like of shape (n_samples,), default=None
-            Weights applied to individual samples (1. for unweighted).
+            Non-negative weights applied to individual samples (1. for unweighted).
 
         Returns
         -------
@@ -322,32 +322,36 @@ class GaussianNB(_BaseNB):
 
         # Compute (potentially weighted) mean and variance of new datapoints
         if sample_weight is not None:
-            n_new = float(xp.sum(sample_weight))
+            sw_sum = xp.sum(sample_weight)
+            n_new = float(sw_sum)
             if n_new == 0.0:
                 return mu, var
-            new_mu = _average(X, axis=0, weights=sample_weight, xp=xp)
-            new_var = _average((X - new_mu) ** 2, axis=0, weights=sample_weight, xp=xp)
+            # Normalize weights so extreme weight scales do not underflow or
+            # overflow when multiplied by X or squared deviations.
+            normalized_weights = sample_weight / sw_sum
+            new_mu = _average(X, axis=0, weights=normalized_weights, xp=xp)
+            new_var = _average(
+                (X - new_mu) ** 2, axis=0, weights=normalized_weights, xp=xp
+            )
         else:
             n_new = X.shape[0]
             new_var = xp.var(X, axis=0)
             new_mu = xp.mean(X, axis=0)
 
+        n_past = float(n_past)
         if n_past == 0:
             return new_mu, new_var
 
-        n_total = float(n_past + n_new)
+        n_total = n_past + n_new
 
-        # Combine mean of old and new data, taking into consideration
-        # (weighted) number of observations
-        total_mu = (n_new * new_mu + n_past * mu) / n_total
-
-        # Combine variance of old and new data, taking into consideration
-        # (weighted) number of observations. This is achieved by combining
-        # the sum-of-squared-differences (ssd)
-        old_ssd = n_past * var
-        new_ssd = n_new * new_var
-        total_ssd = old_ssd + new_ssd + (n_new * n_past / n_total) * (mu - new_mu) ** 2
-        total_var = total_ssd / n_total
+        # Combine mean and variance of old and new data using normalized weights
+        # so extreme weight scales do not underflow or overflow.
+        w_past = n_past / n_total
+        w_new = n_new / n_total
+        total_mu = w_past * mu + w_new * new_mu
+        total_var = (
+            w_past * var + w_new * new_var + (w_past * w_new) * (mu - new_mu) ** 2
+        )
 
         return total_mu, total_var
 
@@ -383,7 +387,7 @@ class GaussianNB(_BaseNB):
             in subsequent calls.
 
         sample_weight : array-like of shape (n_samples,), default=None
-            Weights applied to individual samples (1. for unweighted).
+            Non-negative weights applied to individual samples (1. for unweighted).
 
         Returns
         -------
@@ -431,7 +435,9 @@ class GaussianNB(_BaseNB):
         xp, _, device = get_namespace_and_device(X)
         float_dtype = _find_matching_floating_dtype(X, xp=xp)
         if sample_weight is not None:
-            sample_weight = _check_sample_weight(sample_weight, X, dtype=float_dtype)
+            sample_weight = _check_sample_weight(
+                sample_weight, X, dtype=float_dtype, ensure_non_negative=True
+            )
 
         xp_y, _ = get_namespace(y)
         # If the ratio of data variance between dimensions is too small, it
