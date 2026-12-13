@@ -186,7 +186,7 @@ def _graphical_lasso(
                             alpha_min=alpha / (n_features - 1),
                             copy_Gram=True,
                             eps=eps,
-                            method="lars",
+                            method="lasso",
                             return_path=False,
                         )
                 # Update the precision matrix

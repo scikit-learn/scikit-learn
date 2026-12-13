@@ -275,6 +275,25 @@ def test_graphical_lasso_cd_enet_tol_upper_bound(enet_tol, monkeypatch):
         assert np.max(cd_tols) == enet_tol
 
 
+def test_graphical_lasso_lars_solves_lasso(global_random_seed):
+    """Check that mode="lars" and mode="cd" agree for small alpha.
+
+    Non-regression test: mode="lars" used to solve the lasso problem of each column
+    by least angle regression without the lasso modification. This is not the lasso
+    solution if a coefficient changes its sign along the regularization path, which
+    is more likely for small alpha.
+    """
+    emp_cov, alpha = _make_emp_cov(
+        n_features=20, n_samples=100, alpha_ratio=0.005, random_state=global_random_seed
+    )
+    params = dict(alpha=alpha, tol=1e-8, max_iter=100)
+    cov_cd, prec_cd = graphical_lasso(emp_cov, mode="cd", **params)
+    cov_lars, prec_lars = graphical_lasso(emp_cov, mode="lars", **params)
+    rtol = 1e-6
+    assert_allclose(cov_lars, cov_cd, rtol=rtol, atol=rtol * np.abs(cov_cd).max())
+    assert_allclose(prec_lars, prec_cd, rtol=rtol, atol=rtol * np.abs(prec_cd).max())
+
+
 def test_graphical_lasso_cv(global_random_seed):
     # Sample data from a sparse multivariate normal
     dim = 5
