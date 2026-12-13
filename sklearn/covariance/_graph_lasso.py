@@ -173,8 +173,8 @@ def _graphical_lasso(
                             y_norm2=y_norm2,
                             # TODO: It is not ideal that the max_iter of the outer
                             # solver (graphical lasso) is coupled with the max_iter of
-                            # the inner solver (CD). Ideally, CD has its own parameter
-                            # enet_max_iter (like enet_tol). A minimum of 20 is rather
+                            # the inner solver (CD). Ideally, CD has its own maximum
+                            # number of iterations. A minimum of 20 is rather
                             # arbitrary, but not unreasonable.
                             max_iter=max(20, max_iter),
                             tol=cd_tol,

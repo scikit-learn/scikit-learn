@@ -1125,9 +1125,9 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
         #   y' diag(h) X c = q' c
         #   y = -g / h + X coef
         if self.linear_loss.base_loss.is_multiclass:
-            # TODO(newton-cd): This is still the simple solution.
-            # Consider to pass the correct y_norm2 = ||b||_2^2 (see NewtonCDSolver).
-            # This corresponds to y_cd = np.ones(n_samples).
+            # TODO(newton-cd): This is still the simple solution. It corresponds to
+            # y = np.ones(n_samples). Consider to pass the correct
+            # y_norm2 = ||b||_2^2 = np.sum(b**2) with b as in NewtonCDSolver.
             y_norm2 = n_samples
         else:
             y_cd = self.raw_prediction.copy()
