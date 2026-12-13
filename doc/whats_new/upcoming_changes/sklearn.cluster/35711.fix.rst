@@ -1,0 +1,3 @@
+- Ensure :meth:`cluster.Birch.partial_fit` updates subcluster centers after
+  loading a pickled estimator.
+  By :user:`mayoka0`.

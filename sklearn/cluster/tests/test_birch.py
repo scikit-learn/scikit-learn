@@ -2,6 +2,8 @@
 Tests for the birch clustering algorithm.
 """
 
+import pickle
+
 import numpy as np
 import pytest
 
@@ -44,6 +46,17 @@ def test_partial_fit(global_random_seed, global_dtype):
     brc_partial.set_params(n_clusters=3)
     brc_partial.partial_fit(None)
     assert_array_equal(brc_partial.subcluster_labels_, brc.subcluster_labels_)
+
+
+def test_partial_fit_after_pickle():
+    brc = Birch(n_clusters=None).fit([[0.0], [0.2], [1.8]])
+    restored = pickle.loads(pickle.dumps(brc))
+
+    for estimator in (brc, restored):
+        estimator.partial_fit([[0.4]])
+
+    assert_allclose(restored.subcluster_centers_, brc.subcluster_centers_)
+    assert_array_equal(restored.predict([[0.975]]), brc.predict([[0.975]]))
 
 
 def test_birch_predict(global_random_seed, global_dtype):

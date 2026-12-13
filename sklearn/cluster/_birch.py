@@ -169,6 +169,14 @@ class _CFNode:
         self.prev_leaf_ = None
         self.next_leaf_ = None
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        n_subclusters = len(self.subclusters_)
+        if n_subclusters:
+            # Pickle restores NumPy views as independent arrays.
+            self.centroids_ = self.init_centroids_[:n_subclusters]
+            self.squared_norm_ = self.init_sq_norm_[:n_subclusters]
+
     def append_subcluster(self, subcluster):
         n_samples = len(self.subclusters_)
         self.subclusters_.append(subcluster)
