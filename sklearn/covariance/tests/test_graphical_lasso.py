@@ -294,6 +294,25 @@ def test_graphical_lasso_lars_solves_lasso(global_random_seed):
     assert_allclose(prec_lars, prec_cd, rtol=rtol, atol=rtol * np.abs(prec_cd).max())
 
 
+@pytest.mark.parametrize("seed", [22, 75])
+def test_graphical_lasso_cd_no_stalling(seed):
+    """Check that mode="cd" does not stall at a dual gap slightly above tol.
+
+    Non-regression test: For these data, the coordinate descent solver stopped early
+    for most columns such that the dual gap stayed at about -1.1e-4 and -1.7e-4,
+    respectively, which is larger than tol=1e-4 in absolute value.
+    """
+    emp_cov, alpha = _make_emp_cov(
+        n_features=20, n_samples=100, alpha_ratio=0.3, random_state=seed
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        _, _, n_iter = graphical_lasso(
+            emp_cov, alpha=alpha, mode="cd", return_n_iter=True
+        )
+    assert n_iter <= 10
+
+
 def test_graphical_lasso_cv(global_random_seed):
     # Sample data from a sparse multivariate normal
     dim = 5
