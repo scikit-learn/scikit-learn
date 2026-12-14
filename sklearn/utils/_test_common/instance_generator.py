@@ -163,6 +163,7 @@ from sklearn.neural_network import BernoulliRBM, MLPClassifier, MLPRegressor
 from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.preprocessing import (
     Binarizer,
+    FunctionTransformer,
     KBinsDiscretizer,
     KernelCenterer,
     LabelEncoder,
@@ -1031,7 +1032,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_array_api_mixed_inputs": (
             "`classes_` follows the namespace and device of `y`, not `X`"
         ),
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
     },
     ColumnTransformer: {
         "check_estimators_empty_data_messages": "FIXME",
@@ -1064,6 +1064,12 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
         "check_sample_weight_equivalence_on_sparse_data": (
             "sample_weight is not equivalent to removing/repeating samples."
+        ),
+    },
+    FunctionTransformer: {
+        "check_array_api_same_namespace": (
+            "FunctionTransformer is stateless: it does not store any fitted array "
+            "attributes against which the namespace of the inputs could be checked."
         ),
     },
     GaussianNB: {
@@ -1262,6 +1268,9 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     Pipeline: {
+        # Fails because the first step of the tested instances, StandardScaler,
+        # does not call check_same_namespace yet.
+        "check_array_api_same_namespace": "check_same_namespace not yet added",
         "check_dont_overwrite_parameters": (
             "Pipeline changes the `steps` parameter, which it shouldn't."
             "Therefore this test is x-fail until we fix this."
