@@ -97,7 +97,7 @@ def test_clone_after_fit():
 
 
 @skip_callback_test_if_wasm
-# This test inspects the global _run_queues/monitors registries which is not thread-safe
+# This test inspects the global _run_renderers registry which is not thread-safe
 @pytest.mark.thread_unsafe
 @pytest.mark.parametrize("backend", ["threading", "loky"])
 def test_progressbar_no_callback_support(backend):
@@ -120,13 +120,12 @@ def test_progressbar_no_callback_support(backend):
     n_fits = 4
     func(MaxIterEstimator().set_callbacks(progressbar), n_fits=n_fits)
 
-    from sklearn.callback._progressbar import _run_monitors, _run_queues
+    from sklearn.callback._progressbar import _run_renderers
 
-    # After fit completes, `teardown` has popped the per-fit queue and monitor from
-    # the module-level registry and the per-fit channel from the instance.
+    # After fit completes, `teardown` has popped the per-fit renderer from the
+    # module-level registry and the per-fit channel from the instance.
     assert progressbar._channels == {}
-    assert _run_queues == {}
-    assert _run_monitors == {}
+    assert _run_renderers == {}
 
 
 @skip_callback_test_if_wasm
@@ -159,17 +158,16 @@ def test_progressbar_outside_main_module(prefer):
 def test_progress_during_fit():
     """Check that the completion of a bottom-level progressbar increments linearly."""
     pytest.importorskip("rich")
-    from sklearn.callback._progressbar import RichProgressMonitor
 
     records = []
-    orig_on_task_end = RichProgressMonitor._on_task_end
+    orig_on_task_end = _RichProgressRenderer.on_task_end
 
     def recording_on_task_end(self, task_info):
         orig_on_task_end(self, task_info)
         records.append(self.root_rich_task.progress)
 
     max_iter = 7
-    with mock.patch.object(RichProgressMonitor, "_on_task_end", recording_on_task_end):
+    with mock.patch.object(_RichProgressRenderer, "on_task_end", recording_on_task_end):
         MaxIterEstimator(max_iter=max_iter).set_callbacks(ProgressBar()).fit()
 
     # progress after each iteration + 100% at the end of fit
@@ -190,10 +188,9 @@ def test_progress_during_fit():
 def test_progress_during_fit_composition(meta_estimator):
     """Check the recursive computation of the progress of nested estimators."""
     pytest.importorskip("rich")
-    from sklearn.callback._progressbar import RichProgressMonitor
 
     records = []
-    orig_on_task_end = RichProgressMonitor._on_task_end
+    orig_on_task_end = _RichProgressRenderer.on_task_end
 
     def check_progress(task):
         # Check recursively that the completion of each progress bar is the average
@@ -212,7 +209,7 @@ def test_progress_during_fit_composition(meta_estimator):
         records.append([path, self.root_rich_task.progress])
         check_progress(self.root_rich_task)
 
-    with mock.patch.object(RichProgressMonitor, "_on_task_end", recording_on_task_end):
+    with mock.patch.object(_RichProgressRenderer, "on_task_end", recording_on_task_end):
         meta = meta_estimator.set_callbacks(ProgressBar())
         meta.fit()
 
@@ -239,7 +236,7 @@ def test_two_progressbars(capsys):
     """Test attaching two progress bars to the same estimator.
 
     Only the last progress bar should be displayed. The first one should be disabled. If
-    not disabled, `_run_queues.pop(context.root_uuid)` in `teardown` would raise a
+    not disabled, `_run_renderers.pop(context.root_uuid)` in `teardown` would raise a
     KeyError.
     """
     pytest.importorskip("rich")
@@ -263,18 +260,23 @@ def test_two_progressbars(capsys):
     "InnerEstimator", [MaxIterEstimator, WhileEstimator, NoSubtaskEstimator]
 )
 @pytest.mark.parametrize("max_propagation_depth", [1, 2, None])
-def test_progressbar_monothread(InnerEstimator, max_propagation_depth, capsys):
-    """Check monothreaded ProgressBar output, completion, and zero-thread guarantee."""
+def test_progressbar_wasm_monothread(
+    InnerEstimator, max_propagation_depth, monkeypatch, capsys
+):
+    """Check WASM ProgressBar output, completion, and zero-thread guarantee."""
     pytest.importorskip("rich")
+    import sklearn.callback._progressbar as pb_module
+    import sklearn.callback._transport as transport_module
+
+    monkeypatch.setattr(pb_module, "_IS_WASM", True)
+    monkeypatch.setattr(transport_module, "_IS_WASM", True)
 
     n_inner = 2
     n_outer = 3
 
     est = InnerEstimator()
     meta_est = MetaEstimator(est, n_outer=n_outer, n_inner=n_inner, n_jobs=1)
-    meta_est.set_callbacks(
-        ProgressBar(max_propagation_depth=max_propagation_depth, monothreaded=True)
-    )
+    meta_est.set_callbacks(ProgressBar(max_propagation_depth=max_propagation_depth))
 
     with mock.patch.object(threading.Thread, "start") as mock_thread_start:
         meta_est.fit()
@@ -294,10 +296,7 @@ def test_progressbar_monothread(InnerEstimator, max_propagation_depth, capsys):
             )
 
     assert re.search(r"100%", captured.out)
-
-    from sklearn.callback._progressbar import _run_renderers
-
-    assert _run_renderers == {}
+    assert pb_module._run_renderers == {}
 
 
 def test_is_python_notebook():
@@ -307,8 +306,13 @@ def test_is_python_notebook():
 
 
 def test_progressbar_ipython_notebook(monkeypatch):
-    """Check that monothreaded ProgressBar renders HTML via IPython display."""
+    """Check that WASM ProgressBar renders HTML via IPython display."""
     pytest.importorskip("rich")
+    import sklearn.callback._progressbar as pb_module
+    import sklearn.callback._transport as transport_module
+
+    monkeypatch.setattr(pb_module, "_IS_WASM", True)
+    monkeypatch.setattr(transport_module, "_IS_WASM", True)
 
     # Monkeypatch a fake Ipython notebook environment to make _is_ipython_notebook
     # return True.
@@ -343,7 +347,7 @@ def test_progressbar_ipython_notebook(monkeypatch):
 
     assert _is_ipython_notebook() is True
 
-    MaxIterEstimator(max_iter=2).set_callbacks(ProgressBar(monothreaded=True)).fit()
+    MaxIterEstimator(max_iter=2).set_callbacks(ProgressBar()).fit()
 
     assert len(displayed) == 1
     html_obj, display_id = displayed[0]
