@@ -178,8 +178,8 @@ REGRESSION_METRICS = {
 }
 
 
-def normalized_confusion_matrix(*args, **kwargs):
-    cm = confusion_matrix(*args, **kwargs)
+def normalized_confusion_matrix(y_true, y_pred, *, labels=None, sample_weight=None):
+    cm = confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
     xp, _, device = get_namespace_and_device(cm)
     dtype_float = _max_precision_float_dtype(xp, device)
     # Only float allowed in __truediv__ in array API strict
@@ -239,7 +239,9 @@ CLASSIFICATION_METRICS = {
 }
 
 
-def precision_recall_curve_padded_thresholds(*args, **kwargs):
+def precision_recall_curve_padded_thresholds(
+    y_true, y_score, *, pos_label=None, sample_weight=None
+):
     """
     The dimensions of precision-recall pairs and the threshold array as
     returned by the precision_recall_curve do not match. See
@@ -252,7 +254,9 @@ def precision_recall_curve_padded_thresholds(*args, **kwargs):
     As a workaround we pad the threshold array with NaN values to match
     the dimension of precision and recall arrays respectively.
     """
-    precision, recall, thresholds = precision_recall_curve(*args, **kwargs)
+    precision, recall, thresholds = precision_recall_curve(
+        y_true, y_score, pos_label=pos_label, sample_weight=sample_weight
+    )
 
     xp, _, device = get_namespace_and_device(precision, recall, thresholds)
     dtype_float = _max_precision_float_dtype(xp, device)
@@ -348,6 +352,17 @@ PAIRWISE_METRICS = {
     "pairwise_distances_argmin_min": pairwise_distances_argmin_min,
     "pairwise_distances_chunked": pairwise_distances_chunked,
 }
+
+
+def _metrics_with_param(param, metrics=ALL_METRICS):
+    """Names of the metrics with a parameter `param` that a partial has not set."""
+    return {
+        name
+        for name, metric in metrics.items()
+        if param in signature(metric).parameters
+        and param not in getattr(metric, "keywords", {})
+    }
+
 
 # Lists of metrics with common properties
 # ---------------------------------------
@@ -706,6 +721,30 @@ METRICS_NOT_SUPPORTING_ARRAY_API = {
     "pairwise_distances_chunked",
     "top_k_accuracy_score",
 }
+
+
+def test_sets_derived_from_signature():
+    # TODO: temporary, removed together with the hand-written sets.
+    assert METRICS_WITH_AVERAGING == _metrics_with_param(
+        "average", CLASSIFICATION_METRICS
+    )
+    assert CONTINUOUS_CLASSIFICATION_METRICS_WITH_AVERAGING == _metrics_with_param(
+        "average", CONTINUOUS_CLASSIFICATION_METRICS
+    )
+    # For classification metrics, `pos_label` is only used with average="binary".
+    assert METRICS_WITH_POS_LABEL == _metrics_with_param("pos_label") - (
+        set(CLASSIFICATION_METRICS) - METRICS_WITH_AVERAGING
+    )
+    # The hand-written set misses metrics, see the comment of the test.
+    assert METRICS_WITH_LABELS < _metrics_with_param("labels")
+    # The `normalize` of confusion_matrix is not a boolean.
+    assert METRICS_WITH_NORMALIZE_OPTION == _metrics_with_param("normalize") - {
+        "confusion_matrix"
+    }
+    # The parameter exists, but raises for multi_class="ovo".
+    assert METRICS_WITHOUT_SAMPLE_WEIGHT == (
+        set(ALL_METRICS) - _metrics_with_param("sample_weight")
+    ) | {"ovo_roc_auc", "weighted_ovo_roc_auc"}
 
 
 def _require_positive_targets(y1, y2):
