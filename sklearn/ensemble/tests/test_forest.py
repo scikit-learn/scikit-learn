@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 import scipy.sparse
 from scipy.special import comb
+from scipy.stats import norm
 
 import sklearn
 from sklearn import clone, datasets
@@ -345,49 +346,35 @@ def test_importances(dtype, name, criterion):
 
 
 @pytest.mark.parametrize("name", FOREST_REGRESSORS)
-def test_quantile_confidence_interval_coverage(name, global_random_seed):
-    """Test that quantile regression confidence intervals have appropriate
-    coverage for forest-based regressors (non-regression test for the
-    equivalent tree-based test in sklearn/tree/tests/test_tree.py)."""
-    ForestRegressor = FOREST_REGRESSORS[name]
-
+@pytest.mark.parametrize("quantile", [0.1, 0.9])
+def test_quantile_criterion_calibration(name, quantile, global_random_seed):
+    """Check that P(y < predicted quantile) is close to the requested level."""
     rng = np.random.default_rng(global_random_seed)
-    n_samples = 2000
-    X = rng.uniform(0.0, 1.0, size=(n_samples, 1))
-    # Noise is independent of X (aleatoric uncertainty) so that the conditional
-    # quantiles at level 0.1 and 0.9 are not degenerate.
-    noise = rng.standard_normal(size=n_samples) * 0.1
-    y = np.sin(2 * np.pi * X[:, 0]) + noise
+    n_samples, noise_scale = 2000, 0.1
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.4, random_state=0
-    )
-    common_params = dict(
+    def true_median(x):
+        return np.sin(2 * np.pi * x)
+
+    x = rng.uniform(0.0, 1.0, size=n_samples)
+    y = true_median(x) + noise_scale * rng.standard_normal(n_samples)
+    # Duplicate the feature so that ExtraTreesRegressor picks, in each node, the
+    # best of several random thresholds, as it does on data with many features.
+    n_duplicates = 5
+    X = np.tile(x[:, None], (1, n_duplicates))
+
+    forest = FOREST_REGRESSORS[name](
         criterion="quantile",
-        n_estimators=20,
-        max_depth=6,
+        quantile=quantile,
+        n_estimators=10,
         min_samples_leaf=50,
-        random_state=0,
-    )
+        random_state=global_random_seed,
+    ).fit(X, y)
 
-    lower = ForestRegressor(**common_params, quantile=0.1)
-    lower.fit(X_train, y_train)
-    upper = ForestRegressor(**common_params, quantile=0.9)
-    upper.fit(X_train, y_train)
-
-    lower_pred = lower.predict(X_test)
-    upper_pred = upper.predict(X_test)
-    coverage = np.mean((y_test >= lower_pred) & (y_test <= upper_pred))
-
-    # Coverage is only approximately calibrated: how close it lands to the
-    # nominal 80% depends on the interplay between max_depth/min_samples_leaf
-    # and how fast the true conditional quantile varies across the dataset,
-    # so no fixed hyperparameters give an exact match in general.
-    # In particular, at these hyperparameters, ExtraTreesRegressor's random split
-    # thresholds localize samples less efficiently than RandomForestRegressor's
-    # greedy splits, which biases its interval wider (higher coverage) here; raising
-    # n_estimators alone does not fix that. Hence the generous tolerance below.
-    assert 0.75 <= coverage <= 0.95
+    # The noise is Gaussian, so P(y < prediction | x) is known exactly.
+    x_test = np.linspace(0.0, 1.0, 1000)
+    y_pred = forest.predict(np.tile(x_test[:, None], (1, n_duplicates)))
+    level = norm.cdf((y_pred - true_median(x_test)) / noise_scale).mean()
+    assert level == pytest.approx(quantile, abs=0.04)
 
 
 def test_importances_asymptotic():

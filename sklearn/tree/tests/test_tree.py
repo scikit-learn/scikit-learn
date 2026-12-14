@@ -16,6 +16,7 @@ import pytest
 import scipy
 from joblib.numpy_pickle import NumpyPickler
 from numpy.testing import assert_allclose
+from scipy.stats import norm
 
 from sklearn import clone, datasets, tree
 from sklearn.dummy import DummyRegressor
@@ -3095,34 +3096,32 @@ def test_quantile_criterion_predicts_weighted_quantile(
     assert_allclose(tree_leaf_weighted_quantile, weighted_quantile)
 
 
-def test_quantile_confidence_interval_coverage(global_random_seed):
-    """
-    Test that quantile regression confidence intervals have appropriate coverage.
+@pytest.mark.parametrize("quantile", [0.1, 0.25, 0.9])
+def test_quantile_criterion_recovers_conditional_quantile(quantile, global_random_seed):
+    """Check that the tree predicts the true conditional quantile of y given X.
+
+    y is centered Gaussian noise whose scale is piecewise constant in X: the
+    conditional mean and median are the same everywhere, so only the pinball
+    loss at a level other than 0.5 can find the boundaries between the pieces.
     """
     rng = np.random.default_rng(global_random_seed)
-    n_samples = 8000
+    scales = np.array([1.0, 4.0, 2.0, 8.0])
+    n_pieces = scales.size
+    n_samples = 2000 * n_pieces
     X = rng.uniform(0.0, 1.0, size=(n_samples, 1))
-    noise = rng.standard_normal(size=n_samples) * 0.1
-    y = np.sin(2 * np.pi * X[:, 0]) + noise
+    piece = np.floor(X[:, 0] * n_pieces).astype(int)
+    y = scales[piece] * rng.standard_normal(n_samples)
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.4, random_state=0
-    )
-    common_params = dict(
-        criterion="quantile", max_depth=6, min_samples_leaf=150, random_state=0
-    )
+    reg = DecisionTreeRegressor(
+        criterion="quantile", quantile=quantile, max_leaf_nodes=n_pieces
+    ).fit(X, y)
 
-    lower = DecisionTreeRegressor(**common_params, quantile=0.1)
-    lower.fit(X_train, y_train)
-    upper = DecisionTreeRegressor(**common_params, quantile=0.9)
-    upper.fit(X_train, y_train)
-
-    lower_pred = lower.predict(X_test)
-    upper_pred = upper.predict(X_test)
-    coverage = np.mean((y_test >= lower_pred) & (y_test <= upper_pred))
-
-    # Trees are flexible but still approximate; allow some slack around 80%.
-    assert 0.75 <= coverage <= 0.85
+    X_centers = ((np.arange(n_pieces) + 0.5) / n_pieces).reshape(-1, 1)
+    true_quantiles = scales * norm.ppf(quantile)
+    # The standard error of the empirical quantile of 2000 Gaussian samples is
+    # below 0.04 * scale for the levels tested here: 0.2 * scale is 5 of them.
+    errors = (reg.predict(X_centers) - true_quantiles) / scales
+    assert_allclose(errors, 0, atol=0.2)
 
 
 def test_splitting_with_missing_values():
