@@ -431,88 +431,26 @@ METRIC_UNDEFINED_BINARY_MULTICLASS = METRIC_UNDEFINED_BINARY.union(
 )
 
 # Metrics with an "average" argument
-METRICS_WITH_AVERAGING = {
-    "precision_score",
-    "recall_score",
-    "f1_score",
-    "f2_score",
-    "f0.5_score",
-    "jaccard_score",
-}
+METRICS_WITH_AVERAGING = _metrics_with_param("average", CLASSIFICATION_METRICS)
 
 # Threshold-based metrics with an "average" argument
-CONTINUOUS_CLASSIFICATION_METRICS_WITH_AVERAGING = {
-    "roc_auc_score",
-    "average_precision_score",
-    "partial_roc_auc",
-}
+CONTINUOUS_CLASSIFICATION_METRICS_WITH_AVERAGING = _metrics_with_param(
+    "average", CONTINUOUS_CLASSIFICATION_METRICS
+)
 
-# Metrics with a "pos_label" argument
-METRICS_WITH_POS_LABEL = {
-    "confusion_matrix_at_thresholds",
-    "roc_curve",
-    "precision_recall_curve",
-    "det_curve",
-    "brier_score_loss",
-    "d2_brier_score",
-    "precision_score",
-    "recall_score",
-    "f1_score",
-    "f2_score",
-    "f0.5_score",
-    "jaccard_score",
-    "average_precision_score",
-    "weighted_average_precision_score",
-    "micro_average_precision_score",
-    "samples_average_precision_score",
-}
+# Metrics with a "pos_label" argument. For classification metrics, `pos_label` is
+# only used with average="binary", which excludes the averaged variants.
+METRICS_WITH_POS_LABEL = _metrics_with_param("pos_label") - (
+    set(CLASSIFICATION_METRICS) - METRICS_WITH_AVERAGING
+)
 
 # Metrics with a "labels" argument
 # TODO: Handle multi_class metrics that has a labels argument as well as a
 # decision function argument. e.g hinge_loss
-METRICS_WITH_LABELS = {
-    "confusion_matrix",
-    "normalized_confusion_matrix",
-    "precision_score",
-    "recall_score",
-    "f1_score",
-    "f2_score",
-    "f0.5_score",
-    "jaccard_score",
-    "weighted_f0.5_score",
-    "weighted_f1_score",
-    "weighted_f2_score",
-    "weighted_precision_score",
-    "weighted_recall_score",
-    "weighted_jaccard_score",
-    "micro_f0.5_score",
-    "micro_f1_score",
-    "micro_f2_score",
-    "micro_precision_score",
-    "micro_recall_score",
-    "micro_jaccard_score",
-    "macro_f0.5_score",
-    "macro_f1_score",
-    "macro_f2_score",
-    "macro_precision_score",
-    "macro_recall_score",
-    "macro_jaccard_score",
-    "multilabel_confusion_matrix",
-    "multilabel_confusion_matrix_sample",
-    "cohen_kappa_score",
-    "log_loss",
-    "d2_log_loss_score",
-    "brier_score_loss",
-    "d2_brier_score",
-}
+METRICS_WITH_LABELS = _metrics_with_param("labels")
 
-# Metrics with a "normalize" option
-METRICS_WITH_NORMALIZE_OPTION = {
-    "accuracy_score",
-    "log_loss",
-    "top_k_accuracy_score",
-    "zero_one_loss",
-}
+# Metrics with a "normalize" option. The one of confusion_matrix is not a boolean.
+METRICS_WITH_NORMALIZE_OPTION = _metrics_with_param("normalize") - {"confusion_matrix"}
 
 # Threshold-based metrics with "multilabel-indicator" format support
 CONTINUOUS_MULTILABEL_METRICS = {
@@ -667,12 +605,11 @@ NOT_SYMMETRIC_METRICS = {
 }
 
 
-# No Sample weight support
-METRICS_WITHOUT_SAMPLE_WEIGHT = {
-    "max_error",
-    "ovo_roc_auc",
-    "weighted_ovo_roc_auc",
-}
+# No sample weight support. For multi_class="ovo", roc_auc_score has the parameter
+# but raises an error.
+METRICS_WITHOUT_SAMPLE_WEIGHT = (
+    set(ALL_METRICS) - _metrics_with_param("sample_weight")
+) | {"ovo_roc_auc", "weighted_ovo_roc_auc"}
 
 WEIGHT_SCALE_DEPENDENT_METRICS = {
     # 'confusion_matrix' metrics returns absolute `tps`, `fps` etc values, which
@@ -721,30 +658,6 @@ METRICS_NOT_SUPPORTING_ARRAY_API = {
     "pairwise_distances_chunked",
     "top_k_accuracy_score",
 }
-
-
-def test_sets_derived_from_signature():
-    # TODO: temporary, removed together with the hand-written sets.
-    assert METRICS_WITH_AVERAGING == _metrics_with_param(
-        "average", CLASSIFICATION_METRICS
-    )
-    assert CONTINUOUS_CLASSIFICATION_METRICS_WITH_AVERAGING == _metrics_with_param(
-        "average", CONTINUOUS_CLASSIFICATION_METRICS
-    )
-    # For classification metrics, `pos_label` is only used with average="binary".
-    assert METRICS_WITH_POS_LABEL == _metrics_with_param("pos_label") - (
-        set(CLASSIFICATION_METRICS) - METRICS_WITH_AVERAGING
-    )
-    # The hand-written set misses metrics, see the comment of the test.
-    assert METRICS_WITH_LABELS < _metrics_with_param("labels")
-    # The `normalize` of confusion_matrix is not a boolean.
-    assert METRICS_WITH_NORMALIZE_OPTION == _metrics_with_param("normalize") - {
-        "confusion_matrix"
-    }
-    # The parameter exists, but raises for multi_class="ovo".
-    assert METRICS_WITHOUT_SAMPLE_WEIGHT == (
-        set(ALL_METRICS) - _metrics_with_param("sample_weight")
-    ) | {"ovo_roc_auc", "weighted_ovo_roc_auc"}
 
 
 def _require_positive_targets(y1, y2):
