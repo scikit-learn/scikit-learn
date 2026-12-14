@@ -415,14 +415,12 @@ METRIC_UNDEFINED_MULTICLASS = {
     "det_curve",
     # average='samples' only supports multilabel
     "multilabel_confusion_matrix_sample",
-    "samples_average_precision_score",
     "samples_f0.5_score",
     "samples_f1_score",
     "samples_f2_score",
     "samples_precision_score",
     "samples_recall_score",
     "samples_jaccard_score",
-    "samples_roc_auc",
 }
 
 # Metric undefined with "binary" or "multiclass" input
@@ -462,6 +460,10 @@ CONTINUOUS_MULTILABEL_METRICS = {
     "samples_roc_auc",
     "micro_roc_auc",
     "partial_roc_auc",
+    "ovr_roc_auc",
+    "weighted_ovr_roc_auc",
+    "ovo_roc_auc",
+    "weighted_ovo_roc_auc",
     "average_precision_score",
     "weighted_average_precision_score",
     "samples_average_precision_score",
@@ -541,7 +543,6 @@ SYMMETRIC_METRICS = {
     "jaccard_score",
     "samples_jaccard_score",
     "f1_score",
-    "micro_f1_score",
     "macro_f1_score",
     "weighted_recall_score",
     "mean_squared_log_error",
@@ -676,6 +677,39 @@ def _require_log1p_targets(y1, y2):
     y1 += offset
     y2 += offset
     return y1, y2
+
+
+@pytest.mark.parametrize("name", sorted(ALL_METRICS))
+def test_supported_target_types(name):
+    # Check that the sets above, which state the supported types of targets, are in
+    # line with the metrics: a metric raises exactly for the unsupported types.
+    rng = check_random_state(0)
+    n_samples, n_classes = 30, 3
+    y_binary = rng.randint(2, size=(2, n_samples))
+    y_multiclass = rng.randint(n_classes, size=(2, n_samples))
+    y_multilabel = rng.randint(2, size=(2, n_samples, n_classes))
+    y_score = rng.uniform(size=(n_samples, n_classes))
+    y_proba = y_score / y_score.sum(axis=1, keepdims=True)
+    multilabel_metrics = MULTILABELS_METRICS | CONTINUOUS_MULTILABEL_METRICS
+    # y_true, y_pred, y_score, whether this type of target is supported
+    targets = [
+        (*y_binary, y_score[:, 0], name not in METRIC_UNDEFINED_BINARY),
+        (*y_multiclass, y_proba, name not in METRIC_UNDEFINED_MULTICLASS),
+        (*y_multilabel, y_score, name in multilabel_metrics),
+    ]
+    if name in REGRESSION_METRICS:
+        # Multioutput. Strictly positive targets are valid for all regression metrics.
+        targets = [(y_score + 1, y_proba + 1, None, name in MULTIOUTPUT_METRICS)]
+
+    metric = ignore_warnings(ALL_METRICS[name])
+    for y_true, y_pred, y_score, supported in targets:
+        if name in CURVE_METRICS or name in CONTINUOUS_CLASSIFICATION_METRICS:
+            y_pred = y_score
+        if supported:
+            metric(y_true, y_pred)
+        else:
+            with pytest.raises(ValueError):
+                metric(y_true, y_pred)
 
 
 def test_symmetry_consistency():
