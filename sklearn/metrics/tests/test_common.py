@@ -1297,6 +1297,15 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
                     name
                 ),
             )
+
+            if name in METRICS_WITH_LABELS:
+                metric_str = partial(metric_str, labels=["eggs", "spam"])
+                for y1_labels in (y1_str, y1_str.astype("O")):
+                    assert_array_equal(
+                        measure_with_number,
+                        metric_str(y1_labels, y2),
+                        err_msg=f"{name} failed string vs number invariance test",
+                    )
         else:
             # TODO those metrics doesn't support string label yet
             with pytest.raises(ValueError):
