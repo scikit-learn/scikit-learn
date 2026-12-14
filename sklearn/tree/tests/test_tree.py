@@ -3107,7 +3107,8 @@ def test_quantile_criterion_recovers_conditional_quantile(quantile, global_rando
     rng = np.random.default_rng(global_random_seed)
     scales = np.array([1.0, 4.0, 2.0, 8.0])
     n_pieces = scales.size
-    n_samples = 2000 * n_pieces
+    n_samples_per_piece = 2000
+    n_samples = n_samples_per_piece * n_pieces
     X = rng.uniform(0.0, 1.0, size=(n_samples, 1))
     piece = np.floor(X[:, 0] * n_pieces).astype(int)
     y = scales[piece] * rng.standard_normal(n_samples)
@@ -3116,12 +3117,14 @@ def test_quantile_criterion_recovers_conditional_quantile(quantile, global_rando
         criterion="quantile", quantile=quantile, max_leaf_nodes=n_pieces
     ).fit(X, y)
 
+    # The noise is Gaussian, so the level reached by the prediction in each piece,
+    # P(y < prediction), is known exactly.
     X_centers = ((np.arange(n_pieces) + 0.5) / n_pieces).reshape(-1, 1)
-    true_quantiles = scales * norm.ppf(quantile)
-    # The standard error of the empirical quantile of 2000 Gaussian samples is
-    # below 0.04 * scale for the levels tested here: 0.2 * scale is 5 of them.
-    errors = (reg.predict(X_centers) - true_quantiles) / scales
-    assert_allclose(errors, 0, atol=0.2)
+    levels = norm.cdf(reg.predict(X_centers) / scales)
+    # A leaf predicts the empirical quantile of about `n_samples_per_piece`
+    # samples, which reaches the requested level up to a binomial sampling error.
+    std = np.sqrt(quantile * (1 - quantile) / n_samples_per_piece)
+    assert_allclose(levels, quantile, atol=5 * std)
 
 
 def test_splitting_with_missing_values():

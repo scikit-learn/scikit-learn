@@ -346,7 +346,7 @@ def test_importances(dtype, name, criterion):
 
 
 @pytest.mark.parametrize("name", FOREST_REGRESSORS)
-@pytest.mark.parametrize("quantile", [0.1, 0.9])
+@pytest.mark.parametrize("quantile", [0.15, 0.75, 0.9])
 def test_quantile_criterion_calibration(name, quantile, global_random_seed):
     """Check that P(y < predicted quantile) is close to the requested level."""
     rng = np.random.default_rng(global_random_seed)
@@ -359,7 +359,7 @@ def test_quantile_criterion_calibration(name, quantile, global_random_seed):
     y = true_median(x) + noise_scale * rng.standard_normal(n_samples)
     # Duplicate the feature so that ExtraTreesRegressor picks, in each node, the
     # best of several random thresholds, as it does on data with many features.
-    n_duplicates = 5
+    n_duplicates = 10
     X = np.tile(x[:, None], (1, n_duplicates))
 
     forest = FOREST_REGRESSORS[name](
