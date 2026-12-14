@@ -138,11 +138,11 @@ from sklearn.utils.validation import _num_samples, check_random_state
 #
 #   - REGRESSION_METRICS: all regression metrics.
 #   - CLASSIFICATION_METRICS: all classification metrics
-#     which compare a ground truth and the estimated targets as returned by a
-#     classifier.
+#     which compare a ground truth and the estimated targets as returned by
+#     classifier.predict.
 #   - CONTINUOUS_CLASSIFICATION_METRICS: all classification metrics which
-#     compare a ground truth and a continuous score, e.g. estimated
-#     probabilities or decision function (format might vary)
+#     compare a ground truth and a continuous score, either from predict_proba
+#     or decision_function (format might vary)
 #   - CURVE_METRICS: all metrics that output arrays for plotting performance curves
 #     from continuous classification scores.
 #
