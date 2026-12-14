@@ -355,7 +355,7 @@ def test_progressbar_ipython_notebook(monkeypatch):
     # ended.
     assert "100%" not in html_obj.data
 
-    assert len(updated) > 1  # The display should be updated at each task begin and end.
+    assert len(updated) >= 1
     assert all(isinstance(obj, FakeHTML) for obj in updated)
     assert "100%" in updated[-1].data
 

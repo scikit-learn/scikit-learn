@@ -1,6 +1,7 @@
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+import time
 from datetime import timedelta
 from functools import lru_cache
 from numbers import Integral
@@ -130,7 +131,7 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
             if self.monothreaded:
                 renderer = _run_renderers[context.root_uuid]
                 renderer.on_task_begin(message)
-                renderer.refresh()
+                renderer.refresh(force=False)
             else:
                 self._channels[context.root_uuid].send(message)
 
@@ -154,7 +155,7 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
         if self.monothreaded:
             renderer = _run_renderers[context.root_uuid]
             renderer.on_task_end(message)
-            renderer.refresh()
+            renderer.refresh(force=False)
         else:
             message["event"] = "end"
             self._channels[context.root_uuid].send(message)
@@ -251,9 +252,14 @@ class _RichProgressRenderer:
     auto_refresh : bool, default=True
         Whether `rich.progress.Progress` should spawn its background refresh thread.
         Set to `False` for strictly single-threaded usage.
+
+    refresh_per_second : float, default=10
+        Maximum number of refreshes per second. Forwarded to `rich.progress.Progress`
+        when `auto_refresh=True` and used to rate-limit non-forced `refresh()` calls
+        when `auto_refresh=False`.
     """
 
-    def __init__(self, *, auto_refresh=True):
+    def __init__(self, *, auto_refresh=True, refresh_per_second=10):
         # In a notebook, `rich.live.Live` (used by `rich.progress.Progress`) only
         # renders through `ipywidgets`, and `rich` does not detect JupyterLite as a
         # Jupyter environment, so `refresh()` is a no-op until the cell finishes and
@@ -265,6 +271,8 @@ class _RichProgressRenderer:
         # shell; otherwise we fall back to the regular `rich.progress.Progress` flow.
         self._use_ipython_display = not auto_refresh and _is_ipython_notebook()
         self._display_handle = None
+        self._min_refresh_interval = 1.0 / refresh_per_second
+        self._last_refresh_time = None
 
         (
             Console,
@@ -291,6 +299,7 @@ class _RichProgressRenderer:
             _StyledPercentageColumn("{task.percentage:>3.0f}%"),
             _StyledTimeRemainingColumn(elapsed_when_finished=True),
             auto_refresh=auto_refresh,
+            refresh_per_second=refresh_per_second,
             console=console,
         )
         # Holds the root of the tree of rich tasks (i.e. progress bars) that will be
@@ -305,7 +314,15 @@ class _RichProgressRenderer:
         if not self._use_ipython_display:
             self.progress_ctx.stop()
 
-    def refresh(self):
+    def refresh(self, *, force=True):
+        now = time.monotonic()
+        if (
+            not force
+            and self._last_refresh_time is not None
+            and now - self._last_refresh_time < self._min_refresh_interval
+        ):
+            return
+
         if self._use_ipython_display:
             from IPython.display import HTML, display
             from rich.jupyter import _render_segments
@@ -320,6 +337,7 @@ class _RichProgressRenderer:
                 self._display_handle.update(html)
         else:
             self.progress_ctx.refresh()
+        self._last_refresh_time = now
 
     def on_task_begin(self, task_info):
         """Create a progress bar for the task and update the list of ordered tasks."""
