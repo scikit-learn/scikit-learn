@@ -41,7 +41,7 @@ def min_norm_subgradient(alpha, gradient, coef, linear_loss):
             sign(f'(x)_j) max(|f'(x)_j| - alpha, 0)  if x_j = 0
 
     for positive alpha. See between equations (26) and (27) in
-    Yuan, Ho, Lin (2011).
+    Yuan, Ho, Lin (2012).
 
     Parameters
     ----------
@@ -62,9 +62,10 @@ def min_norm_subgradient(alpha, gradient, coef, linear_loss):
 
     References
     ----------
-    - Yuan, G., Ho, C., & Lin, C. (2011). "An improved GLMNET for l1-regularized
-      logistic regression." Journal of machine learning research.
-      https://doi.org/10.1145/2020408.2020421
+    - Yuan, G.-X., Ho, C.-H., & Lin, C.-J. (2012). "An Improved GLMNET for
+      L1-regularized Logistic Regression." Journal of Machine Learning Research,
+      13, 1999-2030.
+      https://www.jmlr.org/papers/v13/yuan12a.html
     """
     if alpha == 0:
         return gradient
@@ -151,9 +152,10 @@ class NewtonSolver(ABC):
       https://doi.org/10.1137/130921428
       https://arxiv.org/abs/1206.1623
 
-    - Yuan, G., Ho, C., & Lin, C. (2011). "An improved GLMNET for l1-regularized
-      logistic regression." Journal of machine learning research.
-      https://doi.org/10.1145/2020408.2020421
+    - Yuan, G.-X., Ho, C.-H., & Lin, C.-J. (2012). "An Improved GLMNET for
+      L1-regularized Logistic Regression." Journal of Machine Learning Research,
+      13, 1999-2030.
+      https://www.jmlr.org/papers/v13/yuan12a.html
 
     Parameters
     ----------
@@ -514,9 +516,9 @@ class NewtonSolver(ABC):
         # 1. Criterion: maximum |gradient| <= tol
         #    With L1 penalty: maximum |minimum-norm subgradient| <= tol
         #    Note: The gradient was already updated in line_search()
-        #    Note: Yuan, Ho, Lin (2011) argue for the L1-norm instead of the
-        #          infinity-norm. We do not find their argument that much convincing
-        #          and, as above, use the infinity norm.
+        #    Note: Yuan, Ho, Lin (2012), see their Eq. (29), argue for the L1-norm
+        #          instead of the infinity-norm. We do not find their argument that
+        #          much convincing and, as above, use the infinity norm.
         mnsg = min_norm_subgradient(
             self.l1_reg_strength, self.gradient, self.coef, self.linear_loss
         )  # equals gradient if l1_reg_strength = 0.
@@ -903,7 +905,7 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
     uses coordinate descent.
     With an L1 penalty, it is better to write down the minimization problem and use
     the 2nd order Taylor approximation only on the smooth parts (loss and L2), see
-    Eq. 13 of Yuan, Ho, Lin (2011)
+    Eq. 13 of Yuan, Ho, Lin (2012)
 
         min 1/2 d' H d + G' d + l1_reg ||coef + d||_1 - l1_reg ||coef||_1
 
@@ -1178,10 +1180,11 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
         else:
             self.coef_newton = w - self.coef
 
-        # Tighten inner stopping criterion, see Chapter 6.1 of "An Improved GLMNET".
+        # Tighten inner stopping criterion, see Section 5.2, Eq. (28), of
+        # Yuan, Ho, Lin (2012).
         if n_inner_iter == 0:
             self.inner_tol *= 0.1
-        elif n_inner_iter <= 4:  # "An Improved GLMNET" uses n_inner_iter <= 1
+        elif n_inner_iter <= 4:  # Yuan, Ho, Lin (2012) use n_inner_iter <= 1
             self.inner_tol *= 0.25
         # TODO(newton-cd): Check if the following improves convergence
         # elif n_inner_iter <= 8:
@@ -1243,7 +1246,7 @@ class NewtonCDSolver(NewtonSolver):
     uses coordinate descent.
     With an L1 penalty, it is better to write down the minimization problem and use
     the 2nd order Taylor approximation only on the smooth parts (loss and L2), see
-    Eq. 13 of Yuan, Ho, Lin (2011)
+    Eq. 13 of Yuan, Ho, Lin (2012)
 
         min 1/2 d' H d + G' d + l1_reg ||coef + d||_1 - l1_reg ||coef||_1
 
@@ -1534,10 +1537,11 @@ class NewtonCDSolver(NewtonSolver):
             # Set self.coef_newton.
             self.coef_newton = w - self.coef
 
-        # Tighten inner stopping criterion, see Chapter 6.1 of "An Improved GLMNET".
+        # Tighten inner stopping criterion, see Section 5.2, Eq. (28), of
+        # Yuan, Ho, Lin (2012).
         if n_inner_iter == 0:
             self.inner_tol *= 0.1
-        elif n_inner_iter <= 4:  # "An Improved GLMNET" uses n_inner_iter <= 1
+        elif n_inner_iter <= 4:  # Yuan, Ho, Lin (2012) use n_inner_iter <= 1
             self.inner_tol *= 0.25
         # elif n_inner_iter <= 8:
         #     # TODO(newton-cd): Check if this improves convergence
