@@ -7,9 +7,11 @@ import warnings
 
 import numpy as np
 import pytest
-from scipy import sparse
+from scipy import linalg, sparse
 
+from sklearn import config_context
 from sklearn._loss import HalfMultinomialLoss, HalfPoissonLoss, HalfSquaredError
+from sklearn._loss.loss import HalfPoissonLossArrayAPI
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import LogisticRegression
 from sklearn.linear_model._cd_fast import (
@@ -18,15 +20,71 @@ from sklearn.linear_model._cd_fast import (
 )
 from sklearn.linear_model._glm._newton_solver import (
     NewtonCDGramSolver,
+    NewtonCholeskySolver,
+    _solve_newton_system,
     min_norm_subgradient,
 )
 from sklearn.linear_model._linear_loss import (
     LinearModelLoss,
     Multinomial_LDL_Decomposition,
 )
-from sklearn.utils._testing import assert_allclose, assert_array_equal
+from sklearn.linear_model._ridge import _SingularMatrixError
+from sklearn.utils._array_api import (
+    _convert_to_numpy,
+    yield_namespace_device_dtype_combinations,
+)
+from sklearn.utils._testing import (
+    _array_api_for_tests,
+    assert_allclose,
+    assert_array_equal,
+)
 from sklearn.utils.extmath import softmax
 from sklearn.utils.fixes import parse_version, sp_version
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("ill_conditioned", [False, True])
+def test_solve_newton_system(array_namespace, device, dtype_name, ill_conditioned):
+    xp, device = _array_api_for_tests(array_namespace, device, dtype_name)
+    with config_context(array_api_dispatch=True):
+        dtype = getattr(xp, dtype_name or "float64")
+        small = xp.finfo(dtype).eps / 4 if ill_conditioned else 0.5
+        hessian = xp.asarray([[1, 0], [0, small]], dtype=dtype, device=device)
+        # The gradient has no component along the poorly conditioned direction.
+        gradient = xp.asarray([1, 0], dtype=dtype, device=device)
+        if ill_conditioned:
+            with pytest.raises((linalg.LinAlgWarning, _SingularMatrixError)):
+                _solve_newton_system(hessian, gradient, xp)
+        else:
+            step = _solve_newton_system(hessian, gradient, xp)
+            assert step.dtype == gradient.dtype
+            assert_allclose(_convert_to_numpy(hessian @ step, xp), [-1, 0])
+
+
+def test_newton_cholesky_array_api_zero_curvature():
+    """Refresh the full gradient, including the intercept, at zero curvature."""
+    xp, device = _array_api_for_tests("array_api_strict", "device1", "float64")
+    X = xp.asarray([[1.0], [2.0]], device=device)
+    y = xp.asarray([1.0, 2.0], device=device)
+    coef = xp.asarray([-1000.0, 0.0], device=device)
+    linear_loss = LinearModelLoss(
+        base_loss=HalfPoissonLossArrayAPI(xp=xp, device=device), fit_intercept=True
+    )
+    solver = NewtonCholeskySolver(coef=coef, linear_loss=linear_loss)
+    solver.raw_prediction = X @ coef[:-1] + coef[-1]
+    # The predicted Poisson means exp(raw_prediction) underflow to zero,
+    # giving zero curvature while the gradient remains finite.
+    assert_allclose(_convert_to_numpy(solver.raw_prediction, xp), [-1000.0, -2000.0])
+    assert_array_equal(_convert_to_numpy(xp.exp(solver.raw_prediction), xp), [0.0, 0.0])
+
+    with config_context(array_api_dispatch=True):
+        solver.update_gradient_hessian(X, y, sample_weight=None)
+
+    assert solver.hessian_warning
+    assert_allclose(_convert_to_numpy(solver.gradient, xp), [-2.5, -1.5])
 
 
 def test_min_norm_subgradient_raises():
