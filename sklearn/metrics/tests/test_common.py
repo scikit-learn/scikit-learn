@@ -544,6 +544,7 @@ SYMMETRIC_METRICS = {
     "samples_jaccard_score",
     "f1_score",
     "macro_f1_score",
+    "samples_f1_score",
     "weighted_recall_score",
     "mean_squared_log_error",
     "mean_tweedie_deviance",
@@ -589,10 +590,15 @@ NOT_SYMMETRIC_METRICS = {
     "weighted_precision_score",
     "weighted_jaccard_score",
     "multilabel_confusion_matrix",
+    "multilabel_confusion_matrix_sample",
     "macro_f0.5_score",
     "macro_f2_score",
     "macro_precision_score",
     "macro_recall_score",
+    "samples_f0.5_score",
+    "samples_f2_score",
+    "samples_precision_score",
+    "samples_recall_score",
     "hinge_loss",
     "mean_gamma_deviance",
     "mean_poisson_deviance",
@@ -718,7 +724,6 @@ def test_symmetry_consistency():
         SYMMETRIC_METRICS
         | NOT_SYMMETRIC_METRICS
         | set(CONTINUOUS_CLASSIFICATION_METRICS)
-        | METRIC_UNDEFINED_BINARY_MULTICLASS
     ) == set(ALL_METRICS)
 
     assert (SYMMETRIC_METRICS & NOT_SYMMETRIC_METRICS) == set()
@@ -768,9 +773,11 @@ def test_not_symmetric_metric(name):
     # We run several random draws to check that at least of them
     # gives an asymmetric result.
     always_symmetric = True
+    # Metrics that are undefined for binary targets get multilabel targets.
+    shape = (20, 25) if name in METRIC_UNDEFINED_BINARY else (20,)
     for _ in range(5):
-        y_true = random_state.randint(0, 2, size=(20,))
-        y_pred = random_state.randint(0, 2, size=(20,))
+        y_true = random_state.randint(0, 2, size=shape)
+        y_pred = random_state.randint(0, 2, size=shape)
 
         if name in METRICS_REQUIRE_POSITIVE_Y:
             y_true, y_pred = _require_positive_targets(y_true, y_pred)
