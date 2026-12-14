@@ -1,6 +1,9 @@
 import atexit
 import os
+import sys
 import warnings
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -9,7 +12,9 @@ from scipy import sparse
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.utils._testing import (
+    SkipTest,
     TempMemmap,
+    _array_api_for_tests,
     _convert_container,
     _delete_folder,
     _get_warnings_filters_info_list,
@@ -34,6 +39,20 @@ from sklearn.utils.fixes import (
     _sparse_random_array,
 )
 from sklearn.utils.metaestimators import available_if
+
+
+def test_array_api_for_tests_cupy_without_cuda(monkeypatch):
+    asarray = Mock(side_effect=RuntimeError("No CUDA device"))
+    cupy = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False), asarray=asarray
+    )
+    monkeypatch.setitem(sys.modules, "cupy", cupy)
+    monkeypatch.setenv("SCIPY_ARRAY_API", "1")
+
+    with pytest.raises(SkipTest, match="CuPy test requires cuda"):
+        _array_api_for_tests("cupy")
+
+    asarray.assert_not_called()
 
 
 def test_set_random_state():
