@@ -1,0 +1,3 @@
+- :meth:`decomposition.IncrementalPCA.transform` now handles sparse inputs
+  that do not support row slicing, such as DIA matrices and arrays.
+  By :user:`Dong Quan Tran <dong-quan-tran>`.
