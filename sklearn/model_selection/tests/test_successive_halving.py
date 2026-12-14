@@ -955,6 +955,10 @@ def test_array_api_search_cv(
     X_xp = xp.asarray(X_np, device=device)
     y_xp = xp.asarray(y_np, device=device)
 
+    extra_params = {}
+    if SearchCV is HalvingRandomSearchCV:
+        # Match the size of the parameter grid to avoid a warning.
+        extra_params["n_candidates"] = 2
     search = SearchCV(
         estimator,
         {"alpha": [0.1, 1.0]},
@@ -962,6 +966,7 @@ def test_array_api_search_cv(
         min_resources="smallest",
         random_state=0,
         error_score="raise",
+        **extra_params,
     )
     search_np = clone(search).fit(X_np, y_np)
 
