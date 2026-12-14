@@ -28,7 +28,9 @@ packaging==26.4
     #   pyproject-metadata
     #   pytest
 pluggy==1.7.0
-    # via pytest
+    # via
+    #   pytest
+    #   pytest-xdist
 pygments==2.21.0
     # via pytest
 pyproject-metadata==0.12.1
@@ -37,7 +39,7 @@ pytest==9.2.0
     # via
     #   -r build_tools/github/ubuntu_system_requirements.txt
     #   pytest-xdist
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via -r build_tools/github/ubuntu_system_requirements.txt
 threadpoolctl==3.5.0
     # via -r build_tools/github/ubuntu_system_requirements.txt
