@@ -82,14 +82,32 @@ def row_norms(X, squared=False):
             norms = np.sqrt(norms)
     else:
         xp, _ = get_namespace(X)
-        if _is_numpy_namespace(xp):
-            X = np.asarray(X)
-            norms = np.einsum("ij,ij->i", X, X)
-            norms = xp.asarray(norms)
+        if squared:
+            if _is_numpy_namespace(xp):
+                X = np.asarray(X)
+                norms = np.einsum("ij,ij->i", X, X)
+                norms = xp.asarray(norms)
+            else:
+                norms = xp.sum(xp.multiply(X, X), axis=1)
+        elif X.shape[1] == 0:
+            norms = xp.zeros(X.shape[0], dtype=X.dtype)
         else:
-            norms = xp.sum(xp.multiply(X, X), axis=1)
-        if not squared:
-            norms = xp.sqrt(norms)
+            # Scale each row by its max-abs value before squaring to avoid
+            # intermediate overflow/underflow.
+            max_abs = xp.max(xp.abs(X), axis=1)
+            safe_scale = xp.where((max_abs > 0) & xp.isfinite(max_abs), max_abs, 1)
+            scaled = X / safe_scale[:, None]
+            if _is_numpy_namespace(xp):
+                scaled = np.asarray(scaled)
+                norms = np.sqrt(np.einsum("ij,ij->i", scaled, scaled))
+                norms = xp.asarray(norms)
+            else:
+                norms = xp.sqrt(xp.sum(xp.multiply(scaled, scaled), axis=1))
+            norms = xp.where(
+                xp.isfinite(max_abs),
+                xp.where(max_abs > 0, max_abs * norms, max_abs),
+                max_abs,
+            )
     return norms
 
 
