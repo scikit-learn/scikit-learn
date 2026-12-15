@@ -47,11 +47,12 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMix
             Now accepts a list for plotting multiple curves.
 
     thresholds : ndarray or list of ndarrays, default=None
-        The thresholds at which the fpr and tpr have been computed. Each ndarray should
-        contain values for a single curve. If plotting multiple curves, list should be
-        of same length as `fpr` and `tpr`.
+        The thresholds at which the precision and recall have been computed, padded
+        with `np.nan` for the last point. Each ndarray should contain values for a
+        single curve. If plotting multiple curves, list should be of same length as
+        `precision` and `recall`.
         Only used to display the threshold values along the curve as a tooltip. If None,
-        only the fpr and tpr values are displayed.
+        only the precision and recall values are displayed.
 
     average_precision : float or list of floats, default=None
         Average precision, used for labeling each curve in the legend.
