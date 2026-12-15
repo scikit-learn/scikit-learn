@@ -1671,6 +1671,28 @@ def test_averaging_multiclass(name):
     check_averaging(name, y_true, y_true_binarize, y_pred, y_pred_binarize, y_score)
 
 
+@pytest.mark.parametrize("y_true_dtype", [np.float64, np.float16])
+@pytest.mark.parametrize("name", sorted(REGRESSION_METRICS))
+def test_regression_metrics_float16_predictions(name, y_true_dtype):
+    """Check that regression metrics don't overflow with float16 predictions.
+
+    Non-regression test for:
+    https://github.com/scikit-learn/scikit-learn/issues/35742
+    """
+    metric = REGRESSION_METRICS[name]
+    rng = np.random.default_rng(0)
+    # The values fit in float16 (max 65504), but not their squares or their sum.
+    y_true = rng.uniform(100, 1000, size=1000)
+    y_pred = (y_true * rng.uniform(0.5, 1.5, size=1000)).astype(np.float16)
+    y_true = y_true.astype(y_true_dtype)
+
+    assert_allclose(
+        metric(y_true, y_pred),
+        metric(y_true.astype(np.float64), y_pred.astype(np.float64)),
+        rtol=1e-4,
+    )
+
+
 @pytest.mark.parametrize(
     "name",
     sorted(METRICS_WITH_AVERAGING | CONTINUOUS_CLASSIFICATION_METRICS_WITH_AVERAGING),

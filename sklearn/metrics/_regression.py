@@ -174,7 +174,8 @@ def _check_reg_targets_with_floating_dtype(
     """Ensures y_true, y_pred, and sample_weight correspond to same regression task.
 
     Extends `_check_reg_targets` by automatically selecting a suitable floating-point
-    data type. If `y_pred` has a floating point dtype, it is used. Otherwise, the
+    data type. If `y_pred` has a floating point dtype, it is used, except for dtypes
+    with a lower precision than float32, which are converted to float32. Otherwise, the
     dtype is determined by `_find_matching_floating_dtype` based on `y_pred`.
 
     Use this private method only when converting inputs to array API-compatibles.
@@ -229,8 +230,11 @@ def _check_reg_targets_with_floating_dtype(
     if xp is None or device is None:
         xp, _, device = get_namespace_and_device(y_pred)
 
-    # Always use `y_pred` dtype as we move everything to xp/device of `y_pred`
-    dtype_name = _find_matching_floating_dtype(y_pred, xp=xp)
+    # Always use `y_pred` dtype as we move everything to xp/device of `y_pred`, but
+    # at least float32: sums over samples easily overflow in float16 (max 65504).
+    dtype_name = xp.result_type(
+        _find_matching_floating_dtype(y_pred, xp=xp), xp.float32
+    )
 
     y_type, y_true, y_pred, sample_weight, multioutput = _check_reg_targets(
         y_true,
