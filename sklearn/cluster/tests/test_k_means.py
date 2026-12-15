@@ -168,6 +168,7 @@ def test_kmeans_elkan_results(distribution, array_constr, tol, global_random_see
         X, _ = make_blobs(random_state=rnd)
     X[X < 0] = 0
     X = array_constr(X)
+    sample_weight = rnd.uniform(size=X.shape[0])
 
     km_lloyd = KMeans(n_clusters=5, random_state=global_random_seed, n_init=1, tol=tol)
     km_elkan = KMeans(
@@ -178,8 +179,8 @@ def test_kmeans_elkan_results(distribution, array_constr, tol, global_random_see
         tol=tol,
     )
 
-    km_lloyd.fit(X)
-    km_elkan.fit(X)
+    km_lloyd.fit(X, sample_weight=sample_weight)
+    km_elkan.fit(X, sample_weight=sample_weight)
     assert_allclose(km_elkan.cluster_centers_, km_lloyd.cluster_centers_)
     assert_array_equal(km_elkan.labels_, km_lloyd.labels_)
     assert km_elkan.n_iter_ == km_lloyd.n_iter_
