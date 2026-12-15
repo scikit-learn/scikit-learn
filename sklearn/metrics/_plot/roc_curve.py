@@ -156,7 +156,7 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         roc_auc = _convert_to_list_leaving_none(self.roc_auc)
         name = _convert_to_list_leaving_none(name)
 
-        optional = {"self.roc_auc": roc_auc}
+        optional = {"self.roc_auc": roc_auc, "self.thresholds": thresholds}
         if isinstance(name, list) and len(name) != 1:
             optional.update({"'name' (or self.name)": name})
         _check_param_lengths(
