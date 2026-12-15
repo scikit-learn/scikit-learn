@@ -1,0 +1,3 @@
+- :class:`ensemble.HistGradientBoostingClassifier` now looks up weights in
+  the `class_weight` dictionary using the original class labels.
+  By :user:`Ewout ter Hoeven <EwoutH>`.
