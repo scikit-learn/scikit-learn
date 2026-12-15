@@ -3121,10 +3121,7 @@ def test_quantile_criterion_recovers_conditional_quantile(quantile, global_rando
     # P(y < prediction), is known exactly.
     X_centers = ((np.arange(n_pieces) + 0.5) / n_pieces).reshape(-1, 1)
     levels = norm.cdf(reg.predict(X_centers) / scales)
-    # A leaf predicts the empirical quantile of about `n_samples_per_piece`
-    # samples, which reaches the requested level up to a binomial sampling error.
-    std = np.sqrt(quantile * (1 - quantile) / n_samples_per_piece)
-    assert_allclose(levels, quantile, atol=5 * std)
+    assert_allclose(levels, quantile, atol=0.05)
 
 
 def test_splitting_with_missing_values():

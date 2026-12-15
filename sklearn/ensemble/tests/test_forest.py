@@ -348,33 +348,37 @@ def test_importances(dtype, name, criterion):
 @pytest.mark.parametrize("name", FOREST_REGRESSORS)
 @pytest.mark.parametrize("quantile", [0.15, 0.75, 0.9])
 def test_quantile_criterion_calibration(name, quantile, global_random_seed):
-    """Check that P(y < predicted quantile) is close to the requested level."""
+    """Check that P(y < predicted quantile | X) is close to the requested level.
+
+    y is centered Gaussian noise whose scale is constant in each region of X: the
+    conditional mean and median are the same everywhere, so only the pinball loss
+    at a level other than 0.5 can find the boundaries between the regions.
+    """
     rng = np.random.default_rng(global_random_seed)
-    n_samples, noise_scale = 2000, 0.1
-
-    def true_median(x):
-        return np.sin(2 * np.pi * x)
-
-    x = rng.uniform(0.0, 1.0, size=n_samples)
-    y = true_median(x) + noise_scale * rng.standard_normal(n_samples)
-    # Duplicate the feature so that ExtraTreesRegressor picks, in each node, the
-    # best of several random thresholds, as it does on data with many features.
-    n_duplicates = 10
-    X = np.tile(x[:, None], (1, n_duplicates))
+    scales = np.array([1.0, 4.0, 2.0, 8.0])
+    n_regions, n_samples_per_region, n_features = scales.size, 2000, 10
+    region = np.repeat(np.arange(n_regions), n_samples_per_region)
+    # Each feature is drawn independently within the region of the sample. With
+    # several features, ExtraTreesRegressor picks the best of several random
+    # thresholds in each node, so it can get close to the boundaries.
+    X = region[:, None] + rng.uniform(0.0, 1.0, size=(region.size, n_features))
+    y = scales[region] * rng.standard_normal(region.size)
 
     forest = FOREST_REGRESSORS[name](
         criterion="quantile",
         quantile=quantile,
         n_estimators=10,
-        min_samples_leaf=50,
+        # Keep the number of leaves small: leaves smaller than a region would mostly
+        # contain samples from a single region, whatever the criterion.
+        max_leaf_nodes=6,
         random_state=global_random_seed,
     ).fit(X, y)
 
-    # The noise is Gaussian, so P(y < prediction | x) is known exactly.
-    x_test = np.linspace(0.0, 1.0, 1000)
-    y_pred = forest.predict(np.tile(x_test[:, None], (1, n_duplicates)))
-    level = norm.cdf((y_pred - true_median(x_test)) / noise_scale).mean()
-    assert level == pytest.approx(quantile, abs=0.04)
+    # The noise is Gaussian, so the level reached by the prediction in each region,
+    # P(y < prediction), is known exactly.
+    X_centers = np.repeat(np.arange(n_regions)[:, None] + 0.5, n_features, axis=1)
+    levels = norm.cdf(forest.predict(X_centers) / scales)
+    assert_allclose(levels, quantile, atol=0.05)
 
 
 def test_importances_asymptotic():
