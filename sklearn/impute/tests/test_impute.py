@@ -392,6 +392,33 @@ def test_imputation_most_frequent_pandas(dtype):
     assert_array_equal(X_trans, X_true)
 
 
+@pytest.mark.parametrize("dtype", ["string[python]", "string[pyarrow]"])
+def test_imputation_most_frequent_nullable_string(dtype):
+    """Check imputation of pandas nullable strings with default missing_values.
+
+    Non-regression test for issue #29291.
+    """
+    pd = pytest.importorskip("pandas")
+
+    if dtype == "string[pyarrow]":
+        pytest.importorskip("pyarrow")
+
+    X = pd.DataFrame(
+        {"make": ["Ford", "Chevy", np.nan, "Tesla", "Ford", np.nan]},
+        dtype=dtype,
+    )
+
+    imputer = SimpleImputer(strategy="most_frequent")
+    X_trans = imputer.fit_transform(X)
+
+    X_expected = np.array(
+        [["Ford"], ["Chevy"], ["Ford"], ["Tesla"], ["Ford"], ["Ford"]],
+        dtype=object,
+    )
+
+    assert_array_equal(X_trans, X_expected)
+
+
 @pytest.mark.parametrize("X_data, missing_value", [(1, 0), (1.0, np.nan)])
 def test_imputation_constant_error_invalid_type(X_data, missing_value):
     # Verify that exceptions are raised on invalid fill_value type

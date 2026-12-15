@@ -38,7 +38,15 @@ DIA_CONTAINERS = [scipy.sparse.dia_matrix, scipy.sparse.dia_array]
 
 
 def _object_dtype_isnan(X):
-    return X != X
+    try:
+        return X != X
+    except TypeError:
+        import pandas as pd
+
+        return np.vectorize(
+            lambda x: x is pd.NA or x != x,
+            otypes=[bool],
+        )(X)
 
 
 # TODO: Remove when Scipy 1.12 is the minimum supported version
