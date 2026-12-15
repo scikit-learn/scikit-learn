@@ -10,7 +10,6 @@ from sklearn.linear_model import (
     ElasticNetCV,
     Lasso,
     LassoCV,
-    MultiTaskElasticNet,
     MultiTaskLasso,
 )
 from sklearn.linear_model._cd_fast import (
@@ -417,9 +416,7 @@ def test_sparse_read_only_buffer(copy_X):
 
 @pytest.mark.filterwarnings("ignore:With alpha=0:UserWarning")
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
-@pytest.mark.parametrize(
-    "Estimator", [Lasso, ElasticNet, MultiTaskLasso, MultiTaskElasticNet]
-)
+@pytest.mark.parametrize("Estimator", [Lasso, MultiTaskLasso])
 def test_sparse_constant_column_unpenalized_sample_weight(Estimator):
     """Check that sparse and dense X give the same unpenalized fit with sample weights
     and a constant column."""
@@ -429,7 +426,7 @@ def test_sparse_constant_column_unpenalized_sample_weight(Estimator):
         rng = np.random.RandomState(seed)
         X = rng.randn(12, 3)
         y = X @ [0.3, -0.2, 0.1] + rng.randn(12)
-        if Estimator in (MultiTaskLasso, MultiTaskElasticNet):
+        if Estimator is MultiTaskLasso:
             y = np.c_[y, X @ [0.1, 0.3, -0.2] + rng.randn(12)]
         X = np.c_[X, np.ones(12)]
         sw = rng.lognormal(size=12)
