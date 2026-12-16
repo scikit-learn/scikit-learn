@@ -219,6 +219,7 @@ def open_listener(channel_ref):
                 try:
                     channel._message_consumer(message)
                 finally:
+                    # Don't keep the channel alive while blocked in `recv`.
                     del channel, message
                 conn.send(None)
         except (EOFError, OSError):
