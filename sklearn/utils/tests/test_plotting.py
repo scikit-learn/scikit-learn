@@ -643,6 +643,26 @@ def test_line_tooltip(n_curves, x_max, y_max, parametric, pyplot):
         assert "t" in text
 
 
+def test_line_tooltip_nan_parameter(pyplot):
+    """Check that no tooltip is shown on points with NaN threshold."""
+    display = _TestCurveDisplay(n_curves=2, parametric=True).plot()
+    display.t_vals[0][0] = np.nan
+
+    # (0, 0) is on both curves: use the second, non-NaN one
+    _simulate_mouse_event(display, 0, 0)
+    assert display.line_tooltip_.get_visible()
+    assert "t: 0.00" in display.line_tooltip_.get_text()
+
+    # NaN on all curves: no tooltip
+    display.t_vals[1][0] = np.nan
+    _simulate_mouse_event(display, 0, 0)
+    assert not display.line_tooltip_.get_visible()
+
+    # non-NaN point: tooltip shown
+    _simulate_mouse_event(display, display.x_vals[0][50], display.y_vals[0][50])
+    assert display.line_tooltip_.get_visible()
+
+
 @pytest.mark.parametrize("y_max", [1, 10])
 def test_line_tooltip_multiple_displays(pyplot, y_max):
     """Test the line tooltip when different displays share the same axes."""

@@ -348,8 +348,11 @@ class _LineTooltipMixin:
             # stop at the first line on which the event occurred
             if contains:
                 idx = indexes["ind"][0]
+                t = t_vals[i][idx] if t_vals is not None else None
+                # No tooltip for points without threshold (i.e., last PR curve point)
+                if t is not None and np.isnan(t):
+                    continue
                 x_vals, y_vals = line.get_data()
-                t = t_vals[i][idx] if t_vals is not None else t_vals
                 self._update_line_tooltip(x_vals[idx], y_vals[idx], t)
                 self.line_tooltip_.set_visible(True)
                 break
