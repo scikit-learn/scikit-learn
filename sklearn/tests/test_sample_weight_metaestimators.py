@@ -54,8 +54,6 @@ def _calibrated_logistic():
 
 
 def _grid_search_spline_union_logistic():
-    # Same composition as the meta-estimator in
-    # https://github.com/scikit-learn/scikit-learn/pull/30887
     return GridSearchCV(
         Pipeline(
             [
@@ -165,9 +163,6 @@ def test_integer_sample_weight_equivalence(estimator):
             est.set_params(**{name: LeaveOneGroupOut() for name in cv_params})
         fit_params_weighted["groups"] = groups_weighted
         fit_params_repeated["groups"] = groups_repeated
-
-    y_weighted = _enforce_estimator_tags_y(estimator_weighted, y_weighted)
-    y_repeated = _enforce_estimator_tags_y(estimator_repeated, y_repeated)
 
     estimator_repeated.fit(
         X_repeated, y_repeated, sample_weight=None, **fit_params_repeated
