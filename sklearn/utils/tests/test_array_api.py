@@ -565,21 +565,6 @@ def test_convert_estimator_to_ndarray(array_namespace):
 
 
 @skip_if_array_api_compat_not_configured
-def test_convert_estimator_with_custom_logic():
-    xp = pytest.importorskip("array_api_strict")
-
-    X_np = numpy.asarray([[1.3, 4.5]])
-    est = SimpleEstimator().fit(X_np)
-
-    with config_context(array_api_dispatch=True):
-        new_est = move_estimator_to(est, xp, device=None)
-
-        assert get_namespace(new_est.X_)[0] == xp
-        assert get_namespace(new_est.X_dict_["X"])[0] == xp
-        assert get_namespace(new_est.X_list_[0])[0] == xp
-
-
-@skip_if_array_api_compat_not_configured
 def test_custom_conversion_estimator_to_array_api_strict():
     xp = pytest.importorskip("array_api_strict")
 
@@ -608,6 +593,7 @@ def test_convert_estimator_to_array_api_strict():
 
         assert get_namespace(new_est.X_)[0] == xp
         assert get_namespace(new_est.X_dict_["X"])[0] == xp
+        assert get_namespace(new_est.X_list_[0])[0] == xp
 
 
 @skip_if_array_api_compat_not_configured
