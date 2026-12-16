@@ -596,13 +596,11 @@ def test_convert_estimator_to_array_api_strict():
         assert get_namespace(new_est.X_list_[0])[0] == xp
 
 
-@skip_if_array_api_compat_not_configured
 def test_move_estimator_to_raises_on_unfitted():
     # Check that move_estimator_to raises if an unfitted estimator is passed.
     xp = pytest.importorskip("array_api_strict")
-    est = SimpleEstimator()
     with pytest.raises(NotFittedError, match="SimpleEstimator instance is not fitted"):
-        move_estimator_to(est, xp, device=None)
+        move_estimator_to(SimpleEstimator(), xp, device=None)
 
 
 @skip_if_array_api_compat_not_configured

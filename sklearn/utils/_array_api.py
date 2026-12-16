@@ -3,7 +3,6 @@
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
-import inspect
 import itertools
 import math
 import os
@@ -1072,7 +1071,7 @@ def move_estimator_to(estimator, xp, device):
         If the estimator is a class or not an estimator instance.
 
     NotFittedError
-        If the attributes are not found.
+        If the estimator is not fitted.
 
     Returns
     -------
@@ -1086,7 +1085,7 @@ def move_estimator_to(estimator, xp, device):
     check_is_fitted(estimator)
 
     def _convert(obj, convert_arrays=True):
-        if hasattr(obj, "__sklearn_array_api_convert__") and not inspect.isclass(obj):
+        if hasattr(obj, "__sklearn_array_api_convert__"):
             return obj.__sklearn_array_api_convert__(
                 partial(move_to, xp=xp, device=device)
             )
