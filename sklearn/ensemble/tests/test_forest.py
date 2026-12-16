@@ -350,19 +350,20 @@ def test_importances(dtype, name, criterion):
 def test_quantile_criterion_calibration(name, quantile, global_random_seed):
     """Check that P(y < predicted quantile | X) is close to the requested level.
 
-    y is centered Gaussian noise whose scale is constant in each region of X: the
-    conditional mean and median are the same everywhere, so only the pinball loss
-    at a level other than 0.5 can find the boundaries between the regions.
+    y is Gaussian with a constant mean and a scale that is constant in each region
+    of X: the conditional mean and median are the same everywhere, so only the
+    pinball loss at a level other than 0.5 can find the boundaries between the
+    regions.
     """
     rng = np.random.default_rng(global_random_seed)
-    scales = np.array([1.0, 4.0, 2.0, 8.0])
+    mean, scales = 1.234, np.array([1.0, 4.0, 2.0, 8.0])
     n_regions, n_samples_per_region, n_features = scales.size, 2000, 10
     region = np.repeat(np.arange(n_regions), n_samples_per_region)
     # Each feature is drawn independently within the region of the sample. With
     # several features, ExtraTreesRegressor picks the best of several random
     # thresholds in each node, so it can get close to the boundaries.
     X = region[:, None] + rng.uniform(0.0, 1.0, size=(region.size, n_features))
-    y = scales[region] * rng.standard_normal(region.size)
+    y = mean + scales[region] * rng.standard_normal(region.size)
 
     forest = FOREST_REGRESSORS[name](
         criterion="quantile",
@@ -377,7 +378,7 @@ def test_quantile_criterion_calibration(name, quantile, global_random_seed):
     # The noise is Gaussian, so the level reached by the prediction in each region,
     # P(y < prediction), is known exactly.
     X_centers = np.repeat(np.arange(n_regions)[:, None] + 0.5, n_features, axis=1)
-    levels = norm.cdf(forest.predict(X_centers) / scales)
+    levels = norm.cdf((forest.predict(X_centers) - mean) / scales)
     assert_allclose(levels, quantile, atol=0.05)
 
 

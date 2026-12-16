@@ -3100,18 +3100,18 @@ def test_quantile_criterion_predicts_weighted_quantile(
 def test_quantile_criterion_recovers_conditional_quantile(quantile, global_random_seed):
     """Check that the tree predicts the true conditional quantile of y given X.
 
-    y is centered Gaussian noise whose scale is piecewise constant in X: the
-    conditional mean and median are the same everywhere, so only the pinball
+    y is Gaussian with a constant mean and a scale that is piecewise constant in
+    X: the conditional mean and median are the same everywhere, so only the pinball
     loss at a level other than 0.5 can find the boundaries between the pieces.
     """
     rng = np.random.default_rng(global_random_seed)
-    scales = np.array([1.0, 4.0, 2.0, 8.0])
+    mean, scales = 1.234, np.array([1.0, 4.0, 2.0, 8.0])
     n_pieces = scales.size
     n_samples_per_piece = 2000
     n_samples = n_samples_per_piece * n_pieces
     X = rng.uniform(0.0, 1.0, size=(n_samples, 1))
     piece = np.floor(X[:, 0] * n_pieces).astype(int)
-    y = scales[piece] * rng.standard_normal(n_samples)
+    y = mean + scales[piece] * rng.standard_normal(n_samples)
 
     reg = DecisionTreeRegressor(
         criterion="quantile", quantile=quantile, max_leaf_nodes=n_pieces
@@ -3120,7 +3120,7 @@ def test_quantile_criterion_recovers_conditional_quantile(quantile, global_rando
     # The noise is Gaussian, so the level reached by the prediction in each piece,
     # P(y < prediction), is known exactly.
     X_centers = ((np.arange(n_pieces) + 0.5) / n_pieces).reshape(-1, 1)
-    levels = norm.cdf(reg.predict(X_centers) / scales)
+    levels = norm.cdf((reg.predict(X_centers) - mean) / scales)
     assert_allclose(levels, quantile, atol=0.05)
 
 
