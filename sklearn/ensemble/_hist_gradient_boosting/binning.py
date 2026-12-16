@@ -128,61 +128,18 @@ def _find_binning_thresholds(col_data, max_bins, sample_weight=None):
     return bin_thresholds
 
 
-def _find_sparse_binning_thresholds(col_data, max_bins, sample_weight=None):
-    """Compute quantile thresholds for stored nonzero sparse values.
+def _find_sparse_binning_thresholds(
+    col_data, row_indices, n_samples, max_bins, sample_weight=None
+):
+    """Compute the dense-equivalent thresholds for one sparse column.
 
-    Implicit zeros are represented by their own bin. When there are values on
-    both sides of zero, the largest negative value and zero are added as
-    thresholds so that the zero bin cannot absorb values from both signs.
+    The sparse matrix stores nonzero values and NaNs. Reconstructing this
+    single column includes its implicit zeros in the same quantiles as the
+    dense path.
     """
-    missing_mask = np.isnan(col_data)
-    if missing_mask.any():
-        col_data = col_data[~missing_mask]
-        if sample_weight is not None:
-            sample_weight = sample_weight[~missing_mask]
-
-    nonzero_mask = col_data != 0
-    col_data = col_data[nonzero_mask]
-    if sample_weight is not None:
-        sample_weight = sample_weight[nonzero_mask]
-        nonzero_weight_mask = sample_weight != 0
-        col_data = col_data[nonzero_weight_mask]
-        sample_weight = sample_weight[nonzero_weight_mask]
-
-    if col_data.size == 0:
-        return np.asarray([])
-
-    has_negative = np.any(col_data < 0)
-    has_positive = np.any(col_data > 0)
-    if has_negative and has_positive:
-        n_extra_thresholds = 2 if max_bins >= 3 else (1 if max_bins == 2 else 0)
-    else:
-        n_extra_thresholds = 1
-
-    quantile_bins = max(1, max_bins - n_extra_thresholds)
-    thresholds = _find_binning_thresholds(
-        col_data, quantile_bins, sample_weight=sample_weight
-    )
-    extra = []
-    if has_negative and has_positive:
-        if max_bins >= 3:
-            largest_negative = np.max(col_data[col_data < 0])
-            if np.isneginf(largest_negative):
-                largest_negative = np.nextafter(X_DTYPE(0), X_DTYPE(-np.inf))
-            extra.extend((largest_negative, X_DTYPE(0)))
-        elif max_bins == 2:
-            extra.append(X_DTYPE(0))
-    elif has_negative:
-        largest_negative = np.max(col_data)
-        if np.isneginf(largest_negative):
-            largest_negative = np.nextafter(X_DTYPE(0), X_DTYPE(-np.inf))
-        extra.append(largest_negative)
-    elif has_positive:
-        extra.append(X_DTYPE(0))
-
-    if extra:
-        thresholds = np.unique(np.concatenate((thresholds, np.asarray(extra))))
-    return thresholds
+    column = np.zeros(n_samples, dtype=X_DTYPE)
+    column[row_indices] = col_data
+    return _find_binning_thresholds(column, max_bins, sample_weight=sample_weight)
 
 
 class _BinMapper(TransformerMixin, BaseEstimator):
@@ -233,11 +190,14 @@ class _BinMapper(TransformerMixin, BaseEstimator):
         Pass an int for reproducible output across multiple
         function calls.
         See :term:`Glossary <random_state>`.
-    n_threads : int, default=None
-        Number of OpenMP threads to use. `_openmp_effective_n_threads` is called
-        to determine the effective number of threads use, which takes cgroups CPU
-        quotes into account. See the docstring of `_openmp_effective_n_threads`
-        for details.
+    max_n_threads : int, default=None
+        Upper bound on the number of OpenMP threads to use.
+        `_openmp_effective_n_threads` is called with this value to determine
+        the effective number of threads available, which takes cgroups CPU
+        quotas into account (see its docstring for details). The number of
+        threads actually used is then sized down further based on the amount
+        of data to bin, to avoid parallelizing workloads too small to
+        benefit from it.
 
     Attributes
     ----------
@@ -274,14 +234,14 @@ class _BinMapper(TransformerMixin, BaseEstimator):
         is_categorical=None,
         known_categories=None,
         random_state=None,
-        n_threads=None,
+        max_n_threads=None,
     ):
         self.n_bins = n_bins
         self.subsample = subsample
         self.is_categorical = is_categorical
         self.known_categories = known_categories
         self.random_state = random_state
-        self.n_threads = n_threads
+        self.max_n_threads = max_n_threads
 
     def fit(self, X, y=None, sample_weight=None):
         """Fit data X by computing the binning thresholds.
@@ -372,23 +332,43 @@ class _BinMapper(TransformerMixin, BaseEstimator):
             )
 
         if is_sparse:
+            max_n_threads = _openmp_effective_n_threads(self.max_n_threads)
+            n_threads = max(1, min(X.nnz // 1_000_000, n_features, max_n_threads))
             X_columns = X.tocsc(copy=False)
 
             def find_sparse_thresholds(f_idx):
                 start, stop = X_columns.indptr[f_idx : f_idx + 2]
                 col_data = X_columns.data[start:stop]
-                col_sample_weight = None
-                if sample_weight is not None:
-                    col_sample_weight = sample_weight[X_columns.indices[start:stop]]
+                row_indices = X_columns.indices[start:stop]
                 return _find_sparse_binning_thresholds(
-                    col_data, max_bins, sample_weight=col_sample_weight
+                    col_data,
+                    row_indices,
+                    X.shape[0],
+                    max_bins,
+                    sample_weight=sample_weight,
                 )
 
-            non_cat_thresholds = Parallel(n_jobs=self.n_threads, backend="threading")(
+            non_cat_thresholds = Parallel(n_jobs=n_threads, backend="threading")(
                 delayed(find_sparse_thresholds)(f_idx) for f_idx in range(n_features)
             )
         else:
-            non_cat_thresholds = Parallel(n_jobs=self.n_threads, backend="threading")(
+            n_features_to_bin = sum(
+                not self.is_categorical_[f_idx] for f_idx in range(n_features)
+            )
+            max_n_threads = _openmp_effective_n_threads(self.max_n_threads)
+            # Starting joblib threads is expensive: only use one per ~1M values to bin.
+            # This heuristic might need to be re-tuned if the overhead of joblib's
+            # threading backend gets lower.
+            n_threads = max(
+                1,
+                min(
+                    (n_features_to_bin * X.shape[0]) // 1_000_000,
+                    n_features_to_bin,
+                    max_n_threads,
+                ),
+            )
+
+            non_cat_thresholds = Parallel(n_jobs=n_threads, backend="threading")(
                 delayed(_find_binning_thresholds)(
                     X[:, f_idx], max_bins, sample_weight=sample_weight
                 )
@@ -458,11 +438,14 @@ class _BinMapper(TransformerMixin, BaseEstimator):
                 "to transform()".format(self.n_bins_non_missing_.shape[0], X.shape[1])
             )
 
-        n_threads = _openmp_effective_n_threads(self.n_threads)
         if is_sparse:
+            max_n_threads = _openmp_effective_n_threads(self.max_n_threads)
+            n_threads = max(1, min(round(X.shape[0] / 2000), max_n_threads))
             offsets = np.zeros(X.shape[1] + 1, dtype=np.int64)
-            for feature_idx, thresholds in enumerate(self.bin_thresholds_):
-                offsets[feature_idx + 1] = offsets[feature_idx] + len(thresholds)
+            np.cumsum(
+                [len(thresholds) for thresholds in self.bin_thresholds_],
+                out=offsets[1:],
+            )
             flat_thresholds = np.concatenate(self.bin_thresholds_)
             binned_data = np.empty(X.data.shape, dtype=X_BINNED_DTYPE)
             _map_sparse_to_bins(
@@ -479,6 +462,11 @@ class _BinMapper(TransformerMixin, BaseEstimator):
             return type(X)(
                 (binned_data, X.indices, X.indptr), shape=X.shape, copy=False
             )
+
+        max_n_threads = _openmp_effective_n_threads(self.max_n_threads)
+        # Each feature is binned in its own parallel region: below ~2000 samples
+        # per thread, starting and joining the threads costs more than the binning.
+        n_threads = max(1, min(round(X.shape[0] / 2000), max_n_threads))
 
         binned = np.zeros_like(X, dtype=X_BINNED_DTYPE, order="F")
         _map_to_bins(

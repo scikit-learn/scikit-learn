@@ -1,3 +1,0 @@
-- :class:`gaussian_process.GaussianProcessRegressor` now performs the
-  hyperparameter search in parallel using `joblib`.
-  By :user:`Michelle Laurenti <michelle-laurenti>`.

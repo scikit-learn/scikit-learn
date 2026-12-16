@@ -63,13 +63,13 @@ def test_sparse_prediction_rejected_after_categorical_fit():
 
 def test_sparse_bin_mapper_subsampling_and_categorical_rejection():
     X = sparse.csr_matrix(np.arange(40, dtype=np.float64).reshape(-1, 1))
-    mapper = _BinMapper(n_bins=8, subsample=10, random_state=0, n_threads=1)
+    mapper = _BinMapper(n_bins=8, subsample=10, random_state=0, max_n_threads=1)
     first = mapper.fit_transform(X)
     second = mapper.fit_transform(X)
     assert_array_equal(first.toarray(), second.toarray())
 
     categorical_mapper = _BinMapper(
-        is_categorical=[True], known_categories=[np.arange(40)], n_threads=1
+        is_categorical=[True], known_categories=[np.arange(40)], max_n_threads=1
     )
     with pytest.raises(ValueError, match="Categorical features are not supported"):
         categorical_mapper.fit(X)
@@ -113,7 +113,7 @@ def test_sparse_bin_mapping_preserves_zero_and_missing(sparse_constructor, n_bin
         dtype=np.float64,
     )
     X_sparse = sparse_constructor(X)
-    mapper = _BinMapper(n_bins=n_bins, random_state=0, n_threads=1).fit(X_sparse)
+    mapper = _BinMapper(n_bins=n_bins, random_state=0, max_n_threads=1).fit(X_sparse)
 
     X_binned_sparse = mapper.transform(X_sparse)
     X_binned_dense = mapper.transform(X)
@@ -134,6 +134,62 @@ def test_sparse_bin_mapping_preserves_zero_and_missing(sparse_constructor, n_bin
     assert X_binned_sparse.data.dtype == np.uint8
 
 
+def test_sparse_and_dense_bin_mapper_thresholds_match():
+    X = np.array(
+        [
+            [1.0, 0.0, 0.0, -3.0],
+            [2.0, 0.0, 0.0, -2.0],
+            [3.0, 0.0, 0.0, -1.0],
+            [4.0, 0.0, 0.0, 0.0],
+            [5.0, 0.0, 0.0, 1.0],
+            [6.0, 0.0, np.nan, 2.0],
+            [0.0, 0.0, 0.0, 3.0],
+            [0.0, 0.0, 0.0, np.nan],
+        ],
+        dtype=np.float64,
+    )
+    weights = np.linspace(0.25, 2.0, X.shape[0])
+
+    for sample_weight in (None, weights):
+        dense_mapper = _BinMapper(
+            n_bins=4, subsample=None, random_state=0, max_n_threads=1
+        ).fit(X, sample_weight=sample_weight)
+        sparse_mapper = _BinMapper(
+            n_bins=4, subsample=None, random_state=0, max_n_threads=1
+        ).fit(sparse.csr_matrix(X), sample_weight=sample_weight)
+
+        for dense_thresholds, sparse_thresholds in zip(
+            dense_mapper.bin_thresholds_, sparse_mapper.bin_thresholds_
+        ):
+            assert_array_equal(dense_thresholds, sparse_thresholds)
+
+
+def test_sparse_and_dense_training_use_the_same_bins_and_predictions():
+    X = np.repeat(np.arange(1.0, 7.0), 20)[:, None]
+    y = (X[:, 0] <= 2).astype(np.float64)
+    params = dict(
+        max_bins=3,
+        max_iter=1,
+        max_leaf_nodes=3,
+        min_samples_leaf=1,
+        learning_rate=1,
+        early_stopping=False,
+        random_state=7,
+    )
+
+    dense_model = HistGradientBoostingRegressor(**params).fit(X, y)
+    sparse_model = HistGradientBoostingRegressor(**params).fit(sparse.csr_matrix(X), y)
+
+    assert_array_equal(
+        dense_model._bin_mapper.bin_thresholds_[0],
+        sparse_model._bin_mapper.bin_thresholds_[0],
+    )
+    np.testing.assert_allclose(
+        dense_model.predict(X),
+        sparse_model.predict(sparse.csr_matrix(X)),
+    )
+
+
 def test_sparse_bin_mapping_coalesces_duplicates_and_ignores_explicit_zeros():
     X_dense = np.array(
         [[0.0, 0.0], [1.0, -2.0], [-1.0, 0.0], [0.5, 3.0], [np.nan, 0.0]]
@@ -152,8 +208,8 @@ def test_sparse_bin_mapping_coalesces_duplicates_and_ignores_explicit_zeros():
     )
     assert not noncanonical.has_canonical_format
 
-    clean_mapper = _BinMapper(n_bins=8, random_state=0, n_threads=1).fit(clean)
-    duplicate_mapper = _BinMapper(n_bins=8, random_state=0, n_threads=1).fit(
+    clean_mapper = _BinMapper(n_bins=8, random_state=0, max_n_threads=1).fit(clean)
+    duplicate_mapper = _BinMapper(n_bins=8, random_state=0, max_n_threads=1).fit(
         noncanonical
     )
     assert_array_equal(

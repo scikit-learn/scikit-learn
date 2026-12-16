@@ -118,7 +118,6 @@ cdef inline uint8_t _sparse_sample_goes_left(
         sparse_index_t high = indptr[sample_idx + 1]
         sparse_index_t row_stop = high
         sparse_index_t middle
-        X_BINNED_DTYPE_C encoded_bin
         X_BINNED_DTYPE_C bin_value
 
     while low < high:
@@ -129,15 +128,7 @@ cdef inline uint8_t _sparse_sample_goes_left(
             high = middle
 
     if low < row_stop and indices[low] == feature_idx:
-        encoded_bin = data[low]
-        if encoded_bin == missing_values_bin_idx:
-            bin_value = missing_values_bin_idx
-        elif encoded_bin == 0:
-            bin_value = zero_bin_idx[feature_idx]
-        elif encoded_bin <= zero_bin_idx[feature_idx]:
-            bin_value = encoded_bin - 1
-        else:
-            bin_value = encoded_bin
+        bin_value = data[low]
     else:
         bin_value = zero_bin_idx[feature_idx]
 
@@ -258,6 +249,10 @@ cdef class Splitter:
     rng : Generator
     n_threads : int, default=1
         Number of OpenMP threads to use.
+    active_wait : bool, default=False
+        Whether idle OpenMP threads spin rather than sleep while waiting for
+        work (see `_openmp_uses_active_wait`), which makes multi-threading
+        worth it on smaller workloads.
     zero_bin_idx : ndarray of uint8, shape (n_features,), default=None
         For sparse input, the ordinary bin containing the implicit numeric zero
         for each feature.
@@ -287,6 +282,7 @@ cdef class Splitter:
         unsigned int [::1] left_indices_buffer
         unsigned int [::1] right_indices_buffer
         int n_threads
+        bint active_wait
 
     def __init__(
         self,
@@ -304,6 +300,7 @@ cdef class Splitter:
         Y_DTYPE_C feature_fraction_per_split=1.0,
         rng=np.random.RandomState(),
         unsigned int n_threads=1,
+        bint active_wait=False,
         zero_bin_idx=None,
         unsigned int [::1] partition_buffer=None,
         unsigned int [::1] left_indices_buffer=None,
@@ -340,6 +337,7 @@ cdef class Splitter:
         self.feature_fraction_per_split = feature_fraction_per_split
         self.rng = rng
         self.n_threads = n_threads
+        self.active_wait = active_wait
 
         # The partition array maps each sample index into the leaves of the
         # tree (a leaf in this context is a node that isn't split yet, not
@@ -446,8 +444,6 @@ cdef class Splitter:
             uint8_t missing_values_bin_idx = self.missing_values_bin_idx
             int feature_idx = split_info.feature_idx
             const X_BINNED_DTYPE_C [::1] X_binned
-            unsigned int [::1] left_indices_buffer = self.left_indices_buffer
-            unsigned int [::1] right_indices_buffer = self.right_indices_buffer
             uint8_t is_categorical = split_info.is_categorical
             # Cython is unhappy if we set left_cat_bitset to
             # split_info.left_cat_bitset directly, so we need a tmp var
@@ -455,11 +451,26 @@ cdef class Splitter:
             BITSET_DTYPE_C left_cat_bitset
             int n_threads = self.n_threads
 
-            int [:] sizes = np.full(n_threads, n_samples // n_threads,
-                                    dtype=np.int32)
-            int [:] offset_in_buffers = np.zeros(n_threads, dtype=np.int32)
-            int [:] left_counts = np.empty(n_threads, dtype=np.int32)
-            int [:] right_counts = np.empty(n_threads, dtype=np.int32)
+            # Starting the parallel loop below is cheap when idle threads spin
+            # (active wait) but costly when they sleep, which then needs much more
+            # work per thread to pay off.
+            int min_samples_per_thread_to_split = 500 if self.active_wait else 5000
+            bint use_threads = (
+                n_threads > 1
+                and n_threads * min_samples_per_thread_to_split < n_samples
+            )
+
+            int right_child_position
+            unsigned int [::1] left_indices_buffer = self.left_indices_buffer
+            unsigned int [::1] right_indices_buffer = self.right_indices_buffer
+
+            # Only used when use_threads is True, see below.
+            int [:] sizes
+            int [:] offset_in_buffers
+            int [:] left_counts
+            int [:] right_counts
+            int [:] left_offset
+            int [:] right_offset
             int left_count
             int right_count
             int start
@@ -467,10 +478,7 @@ cdef class Splitter:
             int i
             int thread_idx
             int sample_idx
-            int right_child_position
             uint8_t turn_left
-            int [:] left_offset = np.zeros(n_threads, dtype=np.int32)
-            int [:] right_offset = np.zeros(n_threads, dtype=np.int32)
 
         if self.is_sparse:
             if self.X_binned.indices.dtype == np.int32:
@@ -508,6 +516,28 @@ cdef class Splitter:
         # only set left_cat_bitset when is_categorical is True
         if is_categorical:
             left_cat_bitset = &cat_bitset_tmp[0]
+
+        if not use_threads:
+            # Single straight scan with two running counters, and a single
+            # copy-back instead of one per thread: cheaper than the
+            # multi-threaded version below when there isn't enough work to
+            # amortize its chunking/offset bookkeeping.
+            with nogil:
+                right_child_position = _split_indices_single_threaded(
+                    sample_indices, left_indices_buffer, right_indices_buffer,
+                    bin_idx, missing_go_to_left, missing_values_bin_idx,
+                    X_binned, is_categorical, left_cat_bitset,
+                )
+            return (sample_indices[:right_child_position],
+                    sample_indices[right_child_position:],
+                    right_child_position)
+
+        sizes = np.full(n_threads, n_samples // n_threads, dtype=np.int32)
+        offset_in_buffers = np.zeros(n_threads, dtype=np.int32)
+        left_counts = np.empty(n_threads, dtype=np.int32)
+        right_counts = np.empty(n_threads, dtype=np.int32)
+        left_offset = np.zeros(n_threads, dtype=np.int32)
+        right_offset = np.zeros(n_threads, dtype=np.int32)
 
         with nogil:
             for thread_idx in range(n_samples % n_threads):
@@ -653,6 +683,7 @@ cdef class Splitter:
             const uint8_t [::1] is_categorical = self.is_categorical
             const signed char [::1] monotonic_cst = self.monotonic_cst
             int n_threads = self.n_threads
+            bint use_threads
             Y_DTYPE_C feature_fraction_per_split = self.feature_fraction_per_split
             const unsigned int [:] split_features
             uint8_t missing_go_to_left
@@ -676,6 +707,11 @@ cdef class Splitter:
             )
             split_features = np.sort(split_features)
 
+        # With too few features per thread, waking up sleeping threads costs more
+        # than the work they get. When idle threads spin (active wait), starting
+        # the parallel loop is cheap enough to always use threads.
+        use_threads = self.active_wait or (n_split_candidates >= n_threads * 5)
+
         with nogil:
 
             split_infos = <split_info_struct *> malloc(
@@ -684,7 +720,8 @@ cdef class Splitter:
             # split_info_idx is index of split_infos of size n_split_candidates.
             # features_idx is the index of the feature column in X.
             for split_info_idx in prange(n_split_candidates, schedule='static',
-                                         num_threads=n_threads):
+                                         num_threads=n_threads,
+                                         use_threads_if=use_threads):
                 feature_idx = split_features[split_info_idx]
 
                 split_infos[split_info_idx].feature_idx = feature_idx
@@ -1217,6 +1254,58 @@ cdef inline uint8_t sample_goes_left(
             or (
                 bin_value <= split_bin_idx
             ))
+
+
+cdef int _split_indices_single_threaded(
+        unsigned int [::1] sample_indices,
+        unsigned int [::1] left_indices_buffer,
+        unsigned int [::1] right_indices_buffer,
+        X_BINNED_DTYPE_C bin_idx,
+        uint8_t missing_go_to_left,
+        uint8_t missing_values_bin_idx,
+        const X_BINNED_DTYPE_C [::1] X_binned,
+        uint8_t is_categorical,
+        BITSET_DTYPE_C left_cat_bitset) noexcept nogil:
+    """Partition sample_indices into left/right in a single pass.
+
+    This is the single-threaded counterpart of the chunked, buffer-based
+    partition used by Splitter.split_indices: a single straight scan with
+    two running counters instead of the per-thread chunk sizes/offsets, and
+    a single copy-back instead of one per thread. Used when there isn't
+    enough work to justify the overhead of the multi-threaded version.
+
+    Like the multi-threaded version, this needs an auxiliary buffer (rather
+    than e.g. a simple in-place swap-based partition) to preserve the
+    relative order of samples within each child, which some tests rely on
+    even though the docstring of split_indices says it's not required.
+    """
+    cdef:
+        int n_samples = sample_indices.shape[0]
+        int left_count = 0
+        int right_count = 0
+        int i
+        unsigned int sample_idx
+        uint8_t turn_left
+
+    for i in range(n_samples):
+        sample_idx = sample_indices[i]
+        turn_left = sample_goes_left(
+            missing_go_to_left, missing_values_bin_idx, bin_idx,
+            X_binned[sample_idx], is_categorical, left_cat_bitset)
+        if turn_left:
+            left_indices_buffer[left_count] = sample_idx
+            left_count += 1
+        else:
+            right_indices_buffer[right_count] = sample_idx
+            right_count += 1
+
+    memcpy(&sample_indices[0], &left_indices_buffer[0],
+           sizeof(unsigned int) * left_count)
+    if right_count > 0:
+        memcpy(&sample_indices[left_count], &right_indices_buffer[0],
+               sizeof(unsigned int) * right_count)
+
+    return left_count
 
 
 cpdef inline Y_DTYPE_C compute_node_value(
