@@ -224,19 +224,21 @@ def test_pairwise_distances_for_sparse_data(
 
     # Test with sparse X and Y,
     # currently only supported for Euclidean, L1 and cosine.
+    for container in [csr_container, csc_container, bsr_container, csr_container]:
+        X_sparse = container(X)
+        Y_sparse = container(Y)
+
+        S = pairwise_distances(X_sparse, Y_sparse, metric="euclidean")
+        S2 = euclidean_distances(X_sparse, Y_sparse)
+        assert_allclose(S, S2)
+        assert S.dtype == S2.dtype == global_dtype
+
+        S = pairwise_distances(X_sparse, Y_sparse, metric="cosine")
+        S2 = cosine_distances(X_sparse, Y_sparse)
+        assert_allclose(S, S2)
+        assert S.dtype == S2.dtype == global_dtype
+
     X_sparse = csr_container(X)
-    Y_sparse = csr_container(Y)
-
-    S = pairwise_distances(X_sparse, Y_sparse, metric="euclidean")
-    S2 = euclidean_distances(X_sparse, Y_sparse)
-    assert_allclose(S, S2)
-    assert S.dtype == S2.dtype == global_dtype
-
-    S = pairwise_distances(X_sparse, Y_sparse, metric="cosine")
-    S2 = cosine_distances(X_sparse, Y_sparse)
-    assert_allclose(S, S2)
-    assert S.dtype == S2.dtype == global_dtype
-
     S = pairwise_distances(X_sparse, csc_container(Y), metric="manhattan")
     S2 = manhattan_distances(bsr_container(X), coo_container(Y))
     assert_allclose(S, S2)
@@ -1528,13 +1530,16 @@ def test_laplacian_kernel():
     "metric, pairwise_func",
     [("linear", linear_kernel), ("cosine", cosine_similarity)],
 )
-@pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
-def test_pairwise_similarity_sparse_output(metric, pairwise_func, csr_container):
+@pytest.mark.parametrize(
+    "sparse_container",
+    CSR_CONTAINERS + COO_CONTAINERS + BSR_CONTAINERS + CSR_CONTAINERS,
+)
+def test_pairwise_similarity_sparse_output(metric, pairwise_func, sparse_container):
     rng = np.random.RandomState(0)
     X = rng.random_sample((5, 4))
     Y = rng.random_sample((3, 4))
-    Xcsr = csr_container(X)
-    Ycsr = csr_container(Y)
+    Xcsr = sparse_container(X)
+    Ycsr = sparse_container(Y)
 
     # should be sparse
     K1 = pairwise_func(Xcsr, Ycsr, dense_output=False)
