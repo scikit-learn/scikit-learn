@@ -282,10 +282,8 @@ cdef (floating, floating) gap_enet(
     cdef floating dual_norm_XtA
     cdef floating R_norm2
     cdef floating w_XtA
-    cdef floating grad_norm2
     cdef floating w_l1_norm
     cdef floating w_l2_norm2 = 0.0
-    cdef unsigned int j
 
     if floating is float:
         eps = FLT_EPSILON
@@ -297,13 +295,14 @@ cdef (floating, floating) gap_enet(
         w_l2_norm2 = _dot(n_features, &w[0], 1, &w[0], 1)
     # R_norm2 = R @ R
     R_norm2 = _dot(n_samples, &R[0], 1, &R[0], 1)
+    # XtA = X.T @ R - beta * w
+    _copy(n_features, &w[0], 1, &XtA[0], 1)
+    _gemv(ColMajor, Trans, n_samples, n_features, 1.0, &X[0, 0],
+          n_samples, &R[0], 1,
+          -beta, &XtA[0], 1)
+
     if alpha == 0:
-        # XtA = X.T @ R
-        _gemv(
-            ColMajor, Trans, n_samples, n_features, 1.0, &X[0, 0],
-            n_samples, &R[0], 1, 0, &XtA[0], 1,
-        )
-        # ||X'R||_2^2
+        # ||X'R - beta * w||_2^2
         dual_norm_XtA = _dot(n_features, &XtA[0], 1, &XtA[0], 1)
         if beta == 0:
             # This is OLS, no dual gap available. Resort to first order condition
@@ -313,23 +312,13 @@ cdef (floating, floating) gap_enet(
             gap = dual_norm_XtA
             return gap, dual_norm_XtA
         # This is Ridge regression, we use formulation B for the dual gap.
-        # grad_norm2 = ||X'R - beta * w||_2^2
-        grad_norm2 = 0.0
-        for j in range(n_features):
-            grad_norm2 += (XtA[j] - beta * w[j]) ** 2
         # With y = R + X w, gap = primal - dual simplifies to a single square:
         #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
         primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
-        gap = grad_norm2 / (2 * beta)
+        gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
         return gap, dual_norm_XtA
-
-    # XtA = X.T @ R - beta * w
-    _copy(n_features, &w[0], 1, &XtA[0], 1)
-    _gemv(ColMajor, Trans, n_samples, n_features, 1.0, &X[0, 0],
-          n_samples, &R[0], 1,
-          -beta, &XtA[0], 1)
 
     # dual_norm_XtA
     if positive:
@@ -803,10 +792,10 @@ cdef (floating, floating) gap_enet_sparse(
     cdef floating dual_norm_XtA
     cdef floating R_norm2
     cdef floating w_XtA
-    cdef floating grad_norm2
     cdef floating w_l1_norm
     cdef floating w_l2_norm2 = 0.0
-    cdef int32_t i, i_ind, j
+    cdef unsigned int i, j
+    cdef int32_t i_ind
 
     if floating is float:
         eps = FLT_EPSILON
@@ -825,17 +814,19 @@ cdef (floating, floating) gap_enet_sparse(
             # R is already multiplied by sample_weight
             if sample_weight[i] != 0:
                 R_norm2 += (R[i] ** 2) / sample_weight[i]
-    if alpha == 0:
-        # XtA = X.T @ R
-        for j in range(n_features):
-            XtA[j] = 0.0
-            for i_ind in range(X_indptr[j], X_indptr[j + 1]):
-                i = X_indices[i_ind]
-                XtA[j] += X_data[i_ind] * R[i]
+    # XtA = X.T @ R - beta * w
+    # sparse X.T @ dense R
+    for j in range(n_features):
+        XtA[j] = 0.0
+        for i_ind in range(X_indptr[j], X_indptr[j + 1]):
+            XtA[j] += X_data[i_ind] * R[X_indices[i_ind]]
 
-            if center:
-                XtA[j] -= X_mean[j] * R_sum
-        # ||X'R||_2^2
+        if center:
+            XtA[j] -= X_mean[j] * R_sum
+        XtA[j] -= beta * w[j]
+
+    if alpha == 0:
+        # ||X'R - beta * w||_2^2
         dual_norm_XtA = _dot(n_features, &XtA[0], 1, &XtA[0], 1)
         if beta == 0:
             # This is OLS, no dual gap available. Resort to first order condition
@@ -845,29 +836,13 @@ cdef (floating, floating) gap_enet_sparse(
             gap = dual_norm_XtA
             return gap, dual_norm_XtA
         # This is Ridge regression, we use formulation B for the dual gap.
-        # grad_norm2 = ||X'R - beta * w||_2^2
-        grad_norm2 = 0.0
-        for j in range(n_features):
-            grad_norm2 += (XtA[j] - beta * w[j]) ** 2
         # With y = R + X w, gap = primal - dual simplifies to a single square:
         #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
         primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
-        gap = grad_norm2 / (2 * beta)
+        gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
         return gap, dual_norm_XtA
-
-    # XtA = X.T @ R - beta * w
-    # sparse X.T @ dense R
-    for j in range(n_features):
-        XtA[j] = 0.0
-        for i_ind in range(X_indptr[j], X_indptr[j + 1]):
-            i = X_indices[i_ind]
-            XtA[j] += X_data[i_ind] * R[i]
-
-        if center:
-            XtA[j] -= X_mean[j] * R_sum
-        XtA[j] -= beta * w[j]
 
     # dual_norm_XtA
     if positive:
@@ -1276,7 +1251,6 @@ cdef (floating, floating) gap_enet_gram(
     cdef floating dual_norm_XtA
     cdef floating R_norm2
     cdef floating w_XtA
-    cdef floating grad_norm2
     cdef floating w_l1_norm
     cdef floating w_l2_norm2 = 0.0
     cdef floating q_dot_w
@@ -1297,11 +1271,12 @@ cdef (floating, floating) gap_enet_gram(
     wQw = _dot(n_features, &w[0], 1, &Qw[0], 1)
     # R_norm2 = R @ R, residual R = y - Xw
     R_norm2 = y_norm2 + wQw - 2.0 * q_dot_w
+    # XtA = X.T @ R - beta * w = X.T @ y - X.T @ X @ w - beta * w
+    for j in range(n_features):
+        XtA[j] = q[j] - Qw[j] - beta * w[j]
+
     if alpha == 0:
-        # XtA = X'R
-        for j in range(n_features):
-            XtA[j] = q[j] - Qw[j]
-        # ||X'R||_2^2
+        # ||X'R - beta * w||_2^2
         dual_norm_XtA = _dot(n_features, &XtA[0], 1, &XtA[0], 1)
         if beta == 0:
             # This is OLS, no dual gap available. Resort to first order condition
@@ -1311,21 +1286,13 @@ cdef (floating, floating) gap_enet_gram(
             gap = dual_norm_XtA
             return gap, dual_norm_XtA
         # This is Ridge regression, we use formulation B for the dual gap.
-        # grad_norm2 = ||X'R - beta * w||_2^2
-        grad_norm2 = 0.0
-        for j in range(n_features):
-            grad_norm2 += (XtA[j] - beta * w[j]) ** 2
         # With y = R + X w, gap = primal - dual simplifies to a single square:
         #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
         primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
-        gap = grad_norm2 / (2 * beta)
+        gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
         return gap, dual_norm_XtA
-
-    # XtA = X.T @ R - beta * w = X.T @ y - X.T @ X @ w - beta * w
-    for j in range(n_features):
-        XtA[j] = q[j] - Qw[j] - beta * w[j]
 
     # dual_norm_XtA
     if positive:
@@ -1726,7 +1693,6 @@ cdef (floating, floating) gap_enet_multi_task(
     ----------
     W : memoryview of shape (n_tasks, n_features)
     X : memoryview of shape (n_samples, n_features)
-    Y : memoryview of shape (n_samples, n_tasks)
     R : memoryview of shape (n_samples, n_tasks)
         Current residuals = Y - X @ W.T
     XtA : memoryview of shape (n_features, n_tasks)
@@ -1738,11 +1704,9 @@ cdef (floating, floating) gap_enet_multi_task(
     cdef floating dual_norm_XtA
     cdef floating R_norm2
     cdef floating w_XtA
-    cdef floating grad_norm2
     cdef floating w_l21_norm
     cdef floating w_l2_norm2 = 0.0
-    cdef unsigned int t, j
-    cdef int32_t i
+    cdef unsigned int i, j, t
 
     if floating is float:
         eps = FLT_EPSILON
@@ -1762,39 +1726,6 @@ cdef (floating, floating) gap_enet_multi_task(
                 # R is already multiplied by sample_weight
                 if sample_weight[i] != 0:
                     R_norm2 += (R[i, t] ** 2) / sample_weight[i]
-    if alpha == 0:
-        # XtA = X.T @ R
-        for j in range(n_features):
-            for t in range(n_tasks):
-                if not X_is_sparse:
-                    XtA[j, t] = _dot(n_samples, &X[0, j], 1, &R[0, t], 1)
-                else:
-                    XtA[j, t] = sparse_dot(j, X_data, X_indices, X_indptr, R[:, t])
-                    if center:
-                        XtA[j, t] -= X_mean[j] * R_sum[t]
-        # ||X'R||_2^2
-        dual_norm_XtA = _dot(n_features * n_tasks, &XtA[0, 0], 1, &XtA[0, 0], 1)
-        if beta == 0:
-            # This is OLS, no dual gap available. Resort to first order condition
-            #     X'R = 0
-            #     gap = ||X'R||_2^2
-            # Compare with stopping criterion of LSQR.
-            gap = dual_norm_XtA
-            return gap, dual_norm_XtA
-        # This is Ridge regression, we use formulation B for the dual gap.
-        # grad_norm2 = ||X'R - beta * W.T||_F^2
-        grad_norm2 = 0.0
-        for j in range(n_features):
-            for t in range(n_tasks):
-                grad_norm2 += (XtA[j, t] - beta * W[t, j]) ** 2
-        # With y = R + X w, gap = primal - dual simplifies to a single square:
-        #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
-        primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
-        gap = grad_norm2 / (2 * beta)
-        if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
-            gap = 0.0
-        return gap, dual_norm_XtA
-
     # XtA = X.T @ R - beta * W.T
     for j in range(n_features):
         for t in range(n_tasks):
@@ -1806,6 +1737,25 @@ cdef (floating, floating) gap_enet_multi_task(
                     XtA[j, t] -= X_mean[j] * R_sum[t]
                 XtA[j, t] -= beta * W[t, j]
 
+    if alpha == 0:
+        # ||X'R - beta * W.T||_F^2
+        dual_norm_XtA = _dot(n_features * n_tasks, &XtA[0, 0], 1, &XtA[0, 0], 1)
+        if beta == 0:
+            # This is OLS, no dual gap available. Resort to first order condition
+            #     X'R = 0
+            #     gap = ||X'R||_2^2
+            # Compare with stopping criterion of LSQR.
+            gap = dual_norm_XtA
+            return gap, dual_norm_XtA
+        # This is Ridge regression, we use formulation B for the dual gap.
+        # With y = R + X w, gap = primal - dual simplifies to a single square:
+        #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
+        primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
+        gap = dual_norm_XtA / (2 * beta)
+        if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
+            gap = 0.0
+        return gap, dual_norm_XtA
+
     # dual_norm_XtA = np.max(np.sqrt(np.sum(XtA ** 2, axis=1)))
     dual_norm_XtA = 0.0
     for j in range(n_features):
@@ -1816,10 +1766,12 @@ cdef (floating, floating) gap_enet_multi_task(
 
     # w_l21_norm = np.sqrt(np.sum(W ** 2, axis=0)).sum()
     w_l21_norm = 0.0
-    for ii in range(n_features):
-        w_l21_norm += _nrm2(n_tasks, &W[0, ii], 1)
+    for j in range(n_features):
+        w_l21_norm += _nrm2(n_tasks, &W[0, j], 1)
 
-    # w_XtA = w @ XtA
+    # w_XtA = np.sum(W.T * XtA)
+    # Note: W is F-contiguous and XtA is C-contiguous. Therefore, W[t, j] and
+    # XtA[j, t] have the same position in memory.
     w_XtA = _dot(n_features * n_tasks, &W[0, 0], 1, &XtA[0, 0], 1)
 
     gap = dual_gap_formulation_A(
@@ -2271,7 +2223,6 @@ cdef (floating, floating) gap_enet_multinomial(
     cdef floating dual_norm_XtA
     cdef floating R_norm2
     cdef floating w_XtA
-    cdef floating grad_norm2
     cdef floating w_l1_norm = 0.0
     cdef floating w_l2_norm2 = 0.0
     cdef unsigned int n_classes = w.shape[0]
@@ -2323,11 +2274,15 @@ cdef (floating, floating) gap_enet_multinomial(
         for j in range(n_features):
             for k in range(n_classes):
                 R_norm2 += (w[k, j] - w_init[k, j]) * (AtR_init[k, j] + XtA[k, j])
-        R_norm2 = R_norm2_init - R_norm2
+        # It can only be negative because of rounding errors.
+        R_norm2 = fmax(R_norm2_init - R_norm2, 0)
+
+    # XtA = (X.T @ LD_R).T - beta * w
+    # XtA -= beta * w
+    _axpy(n_classes * n_features, -beta, &w[0, 0], 1, &XtA[0, 0], 1)
 
     if alpha == 0:
-        # ||X'R||_2^2
-        # dual_norm_XtA = np.linalg.norm(XtA, ord="fro") ** 2
+        # ||A'R - beta * w||_F^2
         dual_norm_XtA = _dot(n_classes * n_features, &XtA[0, 0], 1, &XtA[0, 0], 1)
         if beta == 0:
             # This is OLS, no dual gap available. Resort to first order condition
@@ -2337,22 +2292,14 @@ cdef (floating, floating) gap_enet_multinomial(
             gap = dual_norm_XtA
             return gap, dual_norm_XtA
         # This is Ridge regression, we use formulation B for the dual gap.
-        # grad_norm2 = ||A'R - beta * w||_F^2
-        grad_norm2 = 0.0
-        for j in range(n_features):
-            for k in range(n_classes):
-                grad_norm2 += (XtA[k, j] - beta * w[k, j]) ** 2
         # With y = R + X w, gap = primal - dual simplifies to a single square:
         #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
         primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
-        gap = grad_norm2 / (2 * beta)
+        gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
         return gap, dual_norm_XtA
 
-    # XtA = (X.T @ LD_R).T - beta * w
-    # XtA -= beta * w
-    _axpy(n_classes * n_features, -beta, &w[0, 0], 1, &XtA[0, 0], 1)
     dual_norm_XtA = abs_max(n_classes * n_features, &XtA[0, 0])
 
     # w_l1_norm = np.sum(np.abs(w))

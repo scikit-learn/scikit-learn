@@ -384,7 +384,7 @@ def test_lasso_dual_gap():
 
 
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
-@pytest.mark.parametrize("solver", ["dense", "sparse", "gram"])
+@pytest.mark.parametrize("solver", ["dense", "sparse", "gram", "multi_task"])
 def test_enet_ridge_dual_gap_non_negative(solver):
     """Test that the dual gap of ridge regression, i.e. alpha=0, is not negative.
 
@@ -417,11 +417,26 @@ def test_enet_ridge_dual_gap_non_negative(solver):
                 X_mean=np.zeros(n_features),
                 **params,
             )
-        else:
+        elif solver == "gram":
             _, gap, _, _ = cd_fast.enet_coordinate_descent_gram(
                 w=w, Q=np.ascontiguousarray(X.T @ X), q=X.T @ y, y=y, **params
             )
-        assert gap >= 0
+        else:
+            # Use 2 different targets, y and -2 * y.
+            y = np.asfortranarray(np.c_[y, -2 * y])
+            _, gap, _, _ = cd_fast.enet_coordinate_descent_multi_task(
+                W=np.asfortranarray(np.vstack([w, -2 * w])),
+                X=X,
+                X_is_sparse=False,
+                X_data=None,
+                X_indices=None,
+                X_indptr=None,
+                Y=y,
+                sample_weight=None,
+                X_mean=None,
+                **params,
+            )
+        assert 0 <= gap < 1e-12 * np.sum(y**2)
 
 
 def build_dataset(n_samples=50, n_features=200, n_informative_features=10, n_targets=1):

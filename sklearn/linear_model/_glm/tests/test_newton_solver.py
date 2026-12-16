@@ -474,8 +474,9 @@ def test_cd_multinomial_screening(sparse_X, fit_intercept):
 
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("alpha, beta", [(1e-2, 0.0), (1e-2, 1e-2), (0.0, 1e-2)])
 @pytest.mark.parametrize("seed", [21, 48, 50, 58])
-def test_cd_multinomial_dual_gap_extreme_proba(fit_intercept, seed):
+def test_cd_multinomial_dual_gap_extreme_proba(fit_intercept, alpha, beta, seed):
     """Test the dual gap of enet_coordinate_descent_multinomial for extreme proba.
 
     With coefficients far away from the optimum, many predicted probabilities are
@@ -484,11 +485,11 @@ def test_cd_multinomial_dual_gap_extreme_proba(fit_intercept, seed):
     from the tracked L sqrt(D) R is very ill-conditioned. The dual gap must still be
     non-negative and accurate.
 
-    Non-regression test: for the given seeds, the dual gap used to be negative.
+    Non-regression test: for the given seeds and beta=0, the dual gap used to be
+    negative.
     """
     rng = np.random.RandomState(seed)
     n_samples, n_features, n_classes = 200, 10, 4
-    alpha = 1e-2
     X = np.asfortranarray(rng.standard_normal((n_samples, n_features)))
     y = rng.randint(n_classes, size=n_samples).astype(np.float64)
     coef = rng.standard_normal((n_classes, n_features + fit_intercept))
@@ -507,7 +508,7 @@ def test_cd_multinomial_dual_gap_extreme_proba(fit_intercept, seed):
     W, gap, scaled_tol, _ = enet_coordinate_descent_multinomial(
         W=coef.copy(order="F"),
         alpha=alpha,
-        beta=0.0,
+        beta=beta,
         X=X,
         sample_weight=None,
         raw_prediction=raw,
@@ -533,11 +534,16 @@ def test_cd_multinomial_dual_gap_extreme_proba(fit_intercept, seed):
     )
     R_norm2 = np.sum(R_0**2) + d @ H @ d + 2 * G @ d
     w = np.asarray(W)[:, :n_features].ravel(order="F")
-    XtA = -(G + H @ d)[: n_classes * n_features]
-    scale = min(1.0, alpha / np.max(np.abs(XtA)))
-    gap_ref = (
-        0.5 * (1 - scale) ** 2 * R_norm2 + alpha * np.sum(np.abs(w)) - scale * w @ XtA
-    )
+    XtA = -(G + H @ d)[: n_classes * n_features] - beta * w
+    if alpha == 0:
+        gap_ref = XtA @ XtA / (2 * beta)
+    else:
+        scale = min(1.0, alpha / np.max(np.abs(XtA)))
+        gap_ref = (
+            0.5 * (1 - scale) ** 2 * (R_norm2 + beta * w @ w)
+            + alpha * np.sum(np.abs(w))
+            - scale * w @ XtA
+        )
     y_norm2 = scaled_tol / tol
     eps = np.finfo(np.float64).eps
     assert gap == pytest.approx(gap_ref, rel=1e-6, abs=1000 * eps * y_norm2)
