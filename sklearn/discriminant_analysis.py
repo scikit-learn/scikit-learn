@@ -681,6 +681,12 @@ class LinearDiscriminantAnalysis(
         n_samples, n_features = X.shape
         n_classes = self.classes_.shape[0]
 
+        if n_classes < 2:
+            raise ValueError(
+                "The number of classes has to be greater than one. Got "
+                f"{n_classes} class."
+            )
+
         if n_samples == n_classes:
             raise ValueError(
                 "The number of samples must be more than the number of classes."

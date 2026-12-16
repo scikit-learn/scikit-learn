@@ -70,6 +70,15 @@ solver_shrinkage = [
 ]
 
 
+@pytest.mark.parametrize("solver", ["svd", "lsqr", "eigen"])
+def test_lda_single_class_error(solver):
+    # Non-regression test for gh-17401
+    X = np.random.RandomState(0).uniform(size=(10, 3))
+    y = np.ones(10)
+    with pytest.raises(ValueError, match="number of classes has to be greater"):
+        LinearDiscriminantAnalysis(solver=solver).fit(X, y)
+
+
 def test_lda_predict():
     # Test LDA classification.
     # This checks that LDA implements fit and predict and returns correct
