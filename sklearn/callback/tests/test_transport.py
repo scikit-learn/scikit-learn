@@ -444,3 +444,36 @@ def test_channel_finalized_when_consumer_references_channel():
 
     assert address not in _listeners
     _assert_no_leftover_threads(baseline)
+
+
+@pytest.mark.thread_unsafe  # module-level listener registries
+def test_channel_finalized_while_worker_connected():
+    """A connected handler thread blocked in `recv` does not keep `Channel` alive.
+
+    Also covers the `channel is None` branch when the worker sends again after
+    the owning channel has been collected.
+    """
+    baseline = _snapshot_transport_threads()
+    received = []
+    channel = Channel(received.append)
+    address = channel._listener_address
+    received.append(channel)  # Cycle ref that would keep the channel alive
+
+    copy = pickle.loads(pickle.dumps(channel))
+    try:
+        copy.send("hi")
+        assert received == [channel, "hi"]
+
+        del channel, received
+        gc.collect()
+
+        assert address not in _listeners
+
+        # Sending again wakes the handler thread, which sees `channel is None`
+        # and closes the connection without acknowledging.
+        with pytest.raises((EOFError, OSError)):
+            copy.send("after_gc")
+    finally:
+        copy.disconnect()
+
+    _assert_no_leftover_threads(baseline)

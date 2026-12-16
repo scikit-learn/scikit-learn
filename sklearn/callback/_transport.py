@@ -48,7 +48,7 @@ class Channel:
         A one-argument function, `message_consumer(message)`, that processes an
         incoming message to update the callback's state. This callable may be called
         from multiple different threads, and must therefore behave in a thread-safe
-        manner. In particular, it must not be a bound method of the callback.
+        manner.
     """
 
     # Class attributes so that a copy unpickled in a worker starts out without
