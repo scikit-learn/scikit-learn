@@ -6,7 +6,7 @@ from scipy import linalg
 
 from sklearn import datasets, linear_model
 from sklearn.base import clone
-from sklearn.exceptions import ConvergenceWarning
+from sklearn.exceptions import ConvergenceWarning, NotFittedError
 from sklearn.linear_model import (
     Lars,
     LarsCV,
@@ -868,3 +868,28 @@ def test_lassolarsic_noise_variance(fit_intercept):
 
     model.set_params(lassolarsic__noise_variance=1.0)
     model.fit(X, y).predict(X)
+
+
+@pytest.mark.parametrize("Estimator", [LarsCV, LassoLarsCV])
+def test_lars_cv_refit_false(Estimator, monkeypatch):
+    """Check `refit=False` selects hyperparameters without final full-data refit."""
+    est_refit = Estimator(cv=3, refit=True).fit(X, y)
+    est_no_refit = Estimator(cv=3, refit=False)
+
+    def _fail_refit(*args, **kwargs):
+        raise AssertionError("Final _fit should not be called when refit=False")
+
+    monkeypatch.setattr(est_no_refit, "_fit", _fail_refit)
+    est_no_refit.fit(X, y)
+
+    assert_allclose(est_no_refit.alpha_, est_refit.alpha_)
+    assert_allclose(est_no_refit.cv_alphas_, est_refit.cv_alphas_)
+    assert_allclose(est_no_refit.mse_path_, est_refit.mse_path_)
+
+    for attr in ("coef_", "intercept_", "alphas_", "coef_path_", "active_", "n_iter_"):
+        assert not hasattr(est_no_refit, attr)
+
+    with pytest.raises(NotFittedError, match="refit=False"):
+        est_no_refit.predict(X)
+    with pytest.raises(NotFittedError, match="refit=False"):
+        est_no_refit.score(X, y)

@@ -1562,26 +1562,39 @@ class LarsCV(Lars):
     copy_X : bool, default=True
         If ``True``, X will be copied; else, it may be overwritten.
 
+    refit : bool, default=True
+        If set to ``True``, refits the estimator on the whole dataset using the
+        selected regularization parameter. If set to ``False``, only
+        cross-validation is performed to determine ``alpha_``, ``cv_alphas_``,
+        and ``mse_path_``, and predictions are not available.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     active_ : list of length n_alphas or list of such lists
         Indices of active variables at the end of the path.
         If this is a list of lists, the outer list length is `n_targets`.
+        Only available if ``refit=True``.
 
     coef_ : array-like of shape (n_features,)
-        parameter vector (w in the formulation formula)
+        parameter vector (w in the formulation formula). Only available if
+        ``refit=True``.
 
     intercept_ : float
-        independent term in decision function
+        independent term in decision function. Only available if
+        ``refit=True``.
 
     coef_path_ : array-like of shape (n_features, n_alphas)
-        the varying values of the coefficients along the path
+        the varying values of the coefficients along the path. Only available
+        if ``refit=True``.
 
     alpha_ : float
         the estimated regularization parameter alpha
 
     alphas_ : array-like of shape (n_alphas,)
-        the different values of alpha along the path
+        the different values of alpha along the path. Only available if
+        ``refit=True``.
 
     cv_alphas_ : array-like of shape (n_cv_alphas,)
         all the values of alpha along the path for the different folds
@@ -1591,7 +1604,8 @@ class LarsCV(Lars):
         (alpha values given by ``cv_alphas``)
 
     n_iter_ : array-like or int
-        the number of iterations run by Lars with the optimal alpha.
+        the number of iterations run by Lars with the optimal alpha. Only
+        available if ``refit=True``.
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
@@ -1641,6 +1655,7 @@ class LarsCV(Lars):
         "cv": ["cv_object"],
         "max_n_alphas": [Interval(Integral, 1, None, closed="left")],
         "n_jobs": [Integral, None],
+        "refit": ["boolean"],
     }
 
     for parameter in ["n_nonzero_coefs", "jitter", "fit_path", "random_state"]:
@@ -1660,11 +1675,13 @@ class LarsCV(Lars):
         n_jobs=None,
         eps=np.finfo(float).eps,
         copy_X=True,
+        refit=True,
     ):
         self.max_iter = max_iter
         self.cv = cv
         self.max_n_alphas = max_n_alphas
         self.n_jobs = n_jobs
+        self.refit = refit
         super().__init__(
             fit_intercept=fit_intercept,
             verbose=verbose,
@@ -1783,14 +1800,15 @@ class LarsCV(Lars):
         # Now compute the full model using best_alpha
         # it will call a lasso internally when self if LassoLarsCV
         # as self.method == 'lasso'
-        self._fit(
-            X,
-            y,
-            max_iter=self.max_iter,
-            alpha=best_alpha,
-            Xy=None,
-            fit_path=True,
-        )
+        if self.refit:
+            self._fit(
+                X,
+                y,
+                max_iter=self.max_iter,
+                alpha=best_alpha,
+                Xy=None,
+                fit_path=True,
+            )
         return self
 
     def get_metadata_routing(self):
@@ -1889,22 +1907,34 @@ class LassoLarsCV(LarsCV):
         As a consequence using LassoLarsCV only makes sense for problems where
         a sparse solution is expected and/or reached.
 
+    refit : bool, default=True
+        If set to ``True``, refits the estimator on the whole dataset using the
+        selected regularization parameter. If set to ``False``, only
+        cross-validation is performed to determine ``alpha_``, ``cv_alphas_``,
+        and ``mse_path_``, and predictions are not available.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     coef_ : array-like of shape (n_features,)
-        parameter vector (w in the formulation formula)
+        parameter vector (w in the formulation formula). Only available if
+        ``refit=True``.
 
     intercept_ : float
-        independent term in decision function.
+        independent term in decision function. Only available if
+        ``refit=True``.
 
     coef_path_ : array-like of shape (n_features, n_alphas)
-        the varying values of the coefficients along the path
+        the varying values of the coefficients along the path. Only available
+        if ``refit=True``.
 
     alpha_ : float
         the estimated regularization parameter alpha
 
     alphas_ : array-like of shape (n_alphas,)
-        the different values of alpha along the path
+        the different values of alpha along the path. Only available if
+        ``refit=True``.
 
     cv_alphas_ : array-like of shape (n_cv_alphas,)
         all the values of alpha along the path for the different folds
@@ -1914,10 +1944,12 @@ class LassoLarsCV(LarsCV):
         (alpha values given by ``cv_alphas``)
 
     n_iter_ : array-like or int
-        the number of iterations run by Lars with the optimal alpha.
+        the number of iterations run by Lars with the optimal alpha. Only
+        available if ``refit=True``.
 
     active_ : list of int
-        Indices of active variables at the end of the path.
+        Indices of active variables at the end of the path. Only available if
+        ``refit=True``.
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
@@ -1992,6 +2024,7 @@ class LassoLarsCV(LarsCV):
         eps=np.finfo(float).eps,
         copy_X=True,
         positive=False,
+        refit=True,
     ):
         self.fit_intercept = fit_intercept
         self.verbose = verbose
@@ -2003,6 +2036,7 @@ class LassoLarsCV(LarsCV):
         self.eps = eps
         self.copy_X = copy_X
         self.positive = positive
+        self.refit = refit
         # XXX : we don't use super().__init__
         # to avoid setting n_nonzero_coefs
 

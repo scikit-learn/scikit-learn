@@ -1842,6 +1842,7 @@ class _RidgeGCV(LinearModel):
         store_cv_results=False,
         is_clf=False,
         alpha_per_target=False,
+        refit=True,
     ):
         self.alphas = alphas
         self.fit_intercept = fit_intercept
@@ -1851,6 +1852,7 @@ class _RidgeGCV(LinearModel):
         self.store_cv_results = store_cv_results
         self.is_clf = is_clf
         self.alpha_per_target = alpha_per_target
+        self.refit = refit
 
     @staticmethod
     def _decomp_diag(v_prime, Q):
@@ -2030,6 +2032,9 @@ class _RidgeGCV(LinearModel):
             d -= Ginv_sqrt_sw * sqrt_sw / sw_sum
         if y.ndim == 2:
             d = d[:, None]
+        looe = c / d
+        if not self.refit:
+            return looe, None
         XT_c = XT @ c
         if self.fit_intercept and sparse.issparse(XT):
             # centered matrix = X - sqrt_sw X_mean'
@@ -2037,7 +2042,6 @@ class _RidgeGCV(LinearModel):
                 XT_c -= X_mean[:, None] * (sqrt_sw @ c)
             else:
                 XT_c -= X_mean * (sqrt_sw @ c)
-        looe = c / d
         coef = XT_c
         return looe, coef
 
@@ -2114,7 +2118,11 @@ class _RidgeGCV(LinearModel):
             # handle case where y is 2-d
             alpha_d = alpha_d[:, None]
         looe = alpha_c / alpha_d
-        coef = V @ self._diag_dot(singvals / (singvals**2 + alpha), UT_y)
+        coef = (
+            V @ self._diag_dot(singvals / (singvals**2 + alpha), UT_y)
+            if self.refit
+            else None
+        )
         return looe, coef
 
     def _solve_svd_design_matrix_wide(
@@ -2135,7 +2143,11 @@ class _RidgeGCV(LinearModel):
             # handle case where y is 2-d
             alpha_d = alpha_d[:, None]
         looe = alpha_c / alpha_d
-        coef = V @ self._diag_dot(singvals / (singvals**2 + alpha), UT_y)
+        coef = (
+            V @ self._diag_dot(singvals / (singvals**2 + alpha), UT_y)
+            if self.refit
+            else None
+        )
         return looe, coef
 
     def _solve_svd_design_matrix(
@@ -2308,7 +2320,8 @@ class _RidgeGCV(LinearModel):
                 # update
                 if self.alpha_per_target and n_y > 1:
                     to_update = alpha_score > best_score
-                    best_coef[:, to_update] = coef[:, to_update]
+                    if self.refit:
+                        best_coef[:, to_update] = coef[:, to_update]
                     best_score[to_update] = alpha_score[to_update]
                     best_alpha[to_update] = alpha
                 elif alpha_score > best_score:
@@ -2316,13 +2329,14 @@ class _RidgeGCV(LinearModel):
 
         self.alpha_ = best_alpha
         self.best_score_ = best_score
-        self.coef_ = best_coef
-        if y.ndim == 2:
-            self.coef_ = self.coef_.T
-        if y.ndim == 1 or y.shape[1] == 1:
-            self.coef_ = _ravel(self.coef_)
+        if self.refit:
+            self.coef_ = best_coef
+            if y.ndim == 2:
+                self.coef_ = self.coef_.T
+            if y.ndim == 1 or y.shape[1] == 1:
+                self.coef_ = _ravel(self.coef_)
 
-        self._set_intercept(X_offset, y_offset, X_scale)
+            self._set_intercept(X_offset, y_offset, X_scale)
 
         if self.store_cv_results:
             if y.ndim == 1:
@@ -2332,11 +2346,12 @@ class _RidgeGCV(LinearModel):
             self.cv_results_ = xp.reshape(self.cv_results_, shape=cv_results_shape)
 
         if original_floating_dtype:
-            if type(self.intercept_) is not float:
-                self.intercept_ = xp.astype(
-                    self.intercept_, original_floating_dtype, copy=False
-                )
-            self.coef_ = xp.astype(self.coef_, original_floating_dtype, copy=False)
+            if self.refit:
+                if type(self.intercept_) is not float:
+                    self.intercept_ = xp.astype(
+                        self.intercept_, original_floating_dtype, copy=False
+                    )
+                self.coef_ = xp.astype(self.coef_, original_floating_dtype, copy=False)
             if self.store_cv_results:
                 self.cv_results_ = xp.astype(
                     self.cv_results_, original_floating_dtype, copy=False
@@ -2410,6 +2425,7 @@ class _BaseRidgeCV(LinearModel):
         "gcv_mode": [StrOptions({"auto", "svd", "eigen"}), None],
         "store_cv_results": ["boolean"],
         "alpha_per_target": ["boolean"],
+        "refit": ["boolean"],
     }
 
     def __init__(
@@ -2422,6 +2438,7 @@ class _BaseRidgeCV(LinearModel):
         gcv_mode=None,
         store_cv_results=False,
         alpha_per_target=False,
+        refit=True,
     ):
         self.alphas = alphas
         self.fit_intercept = fit_intercept
@@ -2430,6 +2447,7 @@ class _BaseRidgeCV(LinearModel):
         self.gcv_mode = gcv_mode
         self.store_cv_results = store_cv_results
         self.alpha_per_target = alpha_per_target
+        self.refit = refit
 
     def fit(self, X, y, sample_weight=None, **params):
         """Fit Ridge regression model with cv.
@@ -2529,6 +2547,7 @@ class _BaseRidgeCV(LinearModel):
                 store_cv_results=self.store_cv_results,
                 is_clf=is_classifier(self),
                 alpha_per_target=self.alpha_per_target,
+                refit=self.refit,
             )
             estimator.fit(
                 X,
@@ -2561,18 +2580,23 @@ class _BaseRidgeCV(LinearModel):
                 parameters,
                 cv=cv,
                 scoring=scorer,
+                refit=self.refit,
             )
 
             grid_search.fit(X, y, **params)
-            estimator = grid_search.best_estimator_
-            self.alpha_ = grid_search.best_estimator_.alpha
+            self.alpha_ = grid_search.best_params_["alpha"]
             self.best_score_ = grid_search.best_score_
+            if self.refit:
+                estimator = grid_search.best_estimator_
 
-        self.coef_ = estimator.coef_
-        self.intercept_ = estimator.intercept_
-        self.n_features_in_ = estimator.n_features_in_
-        if hasattr(estimator, "feature_names_in_"):
-            self.feature_names_in_ = estimator.feature_names_in_
+        if cv is None or self.refit:
+            self.n_features_in_ = estimator.n_features_in_
+            if hasattr(estimator, "feature_names_in_"):
+                self.feature_names_in_ = estimator.feature_names_in_
+
+        if self.refit:
+            self.coef_ = estimator.coef_
+            self.intercept_ = estimator.intercept_
 
         return self
 
@@ -2712,6 +2736,14 @@ class RidgeCV(MultiOutputMixin, RegressorMixin, _BaseRidgeCV):
         This flag is only compatible with ``cv=None`` (i.e. using
         Leave-One-Out Cross-Validation).
 
+    refit : bool, default=True
+        If set to ``True``, refits the estimator on the whole dataset using the
+        selected regularization parameter. If set to ``False``, only
+        cross-validation is performed to determine ``alpha_`` and
+        ``best_score_``, and predictions are not available.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     cv_results_ : ndarray of shape (n_samples, n_alphas) or \
@@ -2726,11 +2758,11 @@ class RidgeCV(MultiOutputMixin, RegressorMixin, _BaseRidgeCV):
             `cv_values_` changed to `cv_results_`.
 
     coef_ : ndarray of shape (n_features) or (n_targets, n_features)
-        Weight vector(s).
+        Weight vector(s). Only available if ``refit=True``.
 
     intercept_ : float or ndarray of shape (n_targets,)
         Independent term in decision function. Set to 0.0 if
-        ``fit_intercept = False``.
+        ``fit_intercept = False``. Only available if ``refit=True``.
 
     alpha_ : float or ndarray of shape (n_targets,)
         Estimated regularization parameter, or, if ``alpha_per_target=True``,
@@ -2899,6 +2931,14 @@ class RidgeClassifierCV(_RidgeClassifierMixin, _BaseRidgeCV):
         .. versionchanged:: 1.5
             Parameter name changed from `store_cv_values` to `store_cv_results`.
 
+    refit : bool, default=True
+        If set to ``True``, refits the estimator on the whole dataset using the
+        selected regularization parameter. If set to ``False``, only
+        cross-validation is performed to determine ``alpha_`` and
+        ``best_score_``, and predictions are not available.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     cv_results_ : ndarray of shape (n_samples, n_targets, n_alphas), optional
@@ -2914,10 +2954,11 @@ class RidgeClassifierCV(_RidgeClassifierMixin, _BaseRidgeCV):
         Coefficient of the features in the decision function.
 
         ``coef_`` is of shape ``(n_features,)`` when the given problem is binary.
+        Only available if ``refit=True``.
 
     intercept_ : float or ndarray of shape (n_targets,)
         Independent term in decision function. Set to 0.0 if
-        ``fit_intercept = False``.
+        ``fit_intercept = False``. Only available if ``refit=True``.
 
     alpha_ : float
         Estimated regularization parameter.
@@ -2975,6 +3016,7 @@ class RidgeClassifierCV(_RidgeClassifierMixin, _BaseRidgeCV):
         cv=None,
         class_weight=None,
         store_cv_results=False,
+        refit=True,
     ):
         super().__init__(
             alphas=alphas,
@@ -2982,6 +3024,7 @@ class RidgeClassifierCV(_RidgeClassifierMixin, _BaseRidgeCV):
             scoring=scoring,
             cv=cv,
             store_cv_results=store_cv_results,
+            refit=refit,
         )
         self.class_weight = class_weight
 

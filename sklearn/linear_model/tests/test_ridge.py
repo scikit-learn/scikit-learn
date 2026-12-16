@@ -13,7 +13,7 @@ from sklearn.datasets import (
     make_multilabel_classification,
     make_regression,
 )
-from sklearn.exceptions import ConvergenceWarning
+from sklearn.exceptions import ConvergenceWarning, NotFittedError
 from sklearn.linear_model import (
     LinearRegression,
     Ridge,
@@ -2829,3 +2829,88 @@ def test_set_score_request_with_default_scoring(metaestimator, make_dataset):
 
 # End of Metadata Routing Tests
 # =============================
+
+
+@pytest.mark.parametrize("Estimator", [RidgeCV, RidgeClassifierCV])
+@pytest.mark.parametrize("cv", [None, 3])
+def test_ridge_cv_refit_false(Estimator, cv, monkeypatch):
+    """Check `refit=False` selects hyperparameters without setting model weights."""
+    alphas = (0.1, 1.0, 10.0)
+    if Estimator is RidgeCV:
+        X_data, y_data = make_regression(
+            n_samples=30, n_features=12, n_informative=6, noise=0.5, random_state=0
+        )
+    else:
+        X_data, y_data = make_classification(
+            n_samples=30, n_features=12, n_informative=6, random_state=0
+        )
+
+    fit_calls = []
+    inner_cls = Ridge if Estimator is RidgeCV else RidgeClassifier
+    orig_fit = inner_cls.fit
+
+    def _counting_fit(self, *args, **kwargs):
+        fit_calls.append(1)
+        return orig_fit(self, *args, **kwargs)
+
+    est_refit = Estimator(
+        alphas=alphas, cv=cv, store_cv_results=(cv is None), refit=True
+    ).fit(X_data, y_data)
+
+    monkeypatch.setattr(inner_cls, "fit", _counting_fit)
+    est_no_refit = Estimator(
+        alphas=alphas, cv=cv, store_cv_results=(cv is None), refit=False
+    ).fit(X_data, y_data)
+
+    assert_allclose(est_no_refit.alpha_, est_refit.alpha_)
+    assert_allclose(est_no_refit.best_score_, est_refit.best_score_)
+    if cv is None:
+        assert_allclose(est_no_refit.cv_results_, est_refit.cv_results_)
+    else:
+        # Only CV fold fits ran (no +1 final full-data refit).
+        assert len(fit_calls) == len(alphas) * cv
+
+    assert not hasattr(est_no_refit, "coef_")
+    assert not hasattr(est_no_refit, "intercept_")
+
+    with pytest.raises(NotFittedError, match="refit=False"):
+        est_no_refit.predict(X_data)
+    with pytest.raises(NotFittedError, match="refit=False"):
+        est_no_refit.score(X_data, y_data)
+    if Estimator is RidgeClassifierCV:
+        with pytest.raises(NotFittedError, match="refit=False"):
+            est_no_refit.decision_function(X_data)
+
+
+@pytest.mark.parametrize("gcv_mode", ["svd", "eigen"])
+@pytest.mark.parametrize("n_samples, n_features", [(30, 10), (10, 30)])
+def test_ridge_gcv_refit_false_modes_and_multioutput(gcv_mode, n_samples, n_features):
+    """Check `_RidgeGCV` paths with `refit=False`, `alpha_per_target`, and float32."""
+    X_data, y_data = make_regression(
+        n_samples=n_samples, n_features=n_features, n_targets=2, random_state=0
+    )
+    X_data = X_data.astype(np.float32)
+    y_data = y_data.astype(np.float32)
+    alphas = (0.1, 1.0, 10.0)
+
+    est_refit = RidgeCV(
+        alphas=alphas,
+        gcv_mode=gcv_mode,
+        store_cv_results=True,
+        alpha_per_target=True,
+        refit=True,
+    ).fit(X_data, y_data)
+    est_no_refit = RidgeCV(
+        alphas=alphas,
+        gcv_mode=gcv_mode,
+        store_cv_results=True,
+        alpha_per_target=True,
+        refit=False,
+    ).fit(X_data, y_data)
+
+    assert_allclose(est_no_refit.alpha_, est_refit.alpha_)
+    assert_allclose(est_no_refit.best_score_, est_refit.best_score_)
+    assert_allclose(est_no_refit.cv_results_, est_refit.cv_results_)
+    assert est_no_refit.cv_results_.dtype == np.float32
+    assert not hasattr(est_no_refit, "coef_")
+    assert not hasattr(est_no_refit, "intercept_")
