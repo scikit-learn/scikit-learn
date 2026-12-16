@@ -1107,9 +1107,9 @@ def move_estimator_to(estimator, xp, device):
             return obj
 
         new_estimator = clone(obj)
-        params = obj.get_params(deep=False)
+        init_params = obj.get_params(deep=False)
         for key, attribute in vars(obj).items():
-            attribute = _convert(attribute, convert_arrays=key not in params)
+            attribute = _convert(attribute, convert_arrays=key not in init_params)
             setattr(new_estimator, key, attribute)
         return new_estimator
 
