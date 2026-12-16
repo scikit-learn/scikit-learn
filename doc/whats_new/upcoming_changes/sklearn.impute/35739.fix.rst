@@ -1,4 +1,4 @@
-- :class:`impute.SimpleImputer` now correctly handles missing values in
-  pandas nullable string columns when using the default
-  ``missing_values=np.nan``.
+- :class:`impute.SimpleImputer` and :class:`impute.MissingIndicator`
+  now correctly handle missing values in pandas nullable string
+  columns when using the default ``missing_values=np.nan``.
   By :user:`Ishu335`.

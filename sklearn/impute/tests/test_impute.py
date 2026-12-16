@@ -393,8 +393,25 @@ def test_imputation_most_frequent_pandas(dtype):
 
 
 @pytest.mark.parametrize("dtype", ["string[python]", "string[pyarrow]"])
-def test_imputation_most_frequent_nullable_string(dtype):
-    """Check imputation of pandas nullable strings with default missing_values.
+@pytest.mark.parametrize(
+    "estimator, expected",
+    [
+        (
+            SimpleImputer(strategy="most_frequent"),
+            ["Ford", "Chevy", "Ford", "Tesla", "Ford", "Ford"],
+        ),
+        (
+            SimpleImputer(strategy="constant", fill_value="missing"),
+            ["Ford", "Chevy", "missing", "Tesla", "Ford", "missing"],
+        ),
+        (
+            MissingIndicator(),
+            [False, False, True, False, False, True],
+        ),
+    ],
+)
+def test_imputation_nullable_string(dtype, estimator, expected):
+    """Check missing value handling for pandas nullable strings.
 
     Non-regression test for issue #29291.
     """
@@ -408,15 +425,9 @@ def test_imputation_most_frequent_nullable_string(dtype):
         dtype=dtype,
     )
 
-    imputer = SimpleImputer(strategy="most_frequent")
-    X_trans = imputer.fit_transform(X)
+    X_trans = estimator.fit_transform(X)
 
-    X_expected = np.array(
-        [["Ford"], ["Chevy"], ["Ford"], ["Tesla"], ["Ford"], ["Ford"]],
-        dtype=object,
-    )
-
-    assert_array_equal(X_trans, X_expected)
+    assert_array_equal(X_trans, np.asarray(expected).reshape(-1, 1))
 
 
 @pytest.mark.parametrize("X_data, missing_value", [(1, 0), (1.0, np.nan)])

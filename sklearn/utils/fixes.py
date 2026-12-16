@@ -16,6 +16,7 @@ import scipy
 import scipy.sparse.linalg
 
 from sklearn.externals._packaging.version import parse as parse_version
+from sklearn.utils._missing import is_pandas_na
 from sklearn.utils.parallel import _get_threadpool_controller
 
 _IS_32BIT = 8 * struct.calcsize("P") == 32
@@ -41,10 +42,8 @@ def _object_dtype_isnan(X):
     try:
         return X != X
     except TypeError:
-        import pandas as pd
-
         return np.vectorize(
-            lambda x: x is pd.NA or x != x,
+            lambda x: is_pandas_na(x) or x != x,
             otypes=[bool],
         )(X)
 
