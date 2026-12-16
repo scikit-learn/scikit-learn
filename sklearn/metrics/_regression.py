@@ -230,8 +230,7 @@ def _check_reg_targets_with_floating_dtype(
     if xp is None or device is None:
         xp, _, device = get_namespace_and_device(y_pred)
 
-    # Always use `y_pred` dtype as we move everything to xp/device of `y_pred`, but
-    # at least float32: sums over samples easily overflow in float16 (max 65504).
+    # Sums over samples easily overflow in float16 (max 65504), hence at least float32.
     dtype_name = xp.result_type(
         _find_matching_floating_dtype(y_pred, xp=xp), xp.float32
     )
