@@ -16,12 +16,7 @@ from sklearn.metrics import make_scorer, mean_squared_error
 from sklearn.model_selection import GridSearchCV, LeaveOneGroupOut
 from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.preprocessing import SplineTransformer, StandardScaler
-from sklearn.utils._testing import (
-    assert_allclose,
-    assert_allclose_dense_sparse,
-    set_random_state,
-)
-from sklearn.utils.estimator_checks import _enforce_estimator_tags_y
+from sklearn.utils._testing import assert_allclose, set_random_state
 
 
 def _pipeline_logistic():
@@ -176,7 +171,7 @@ def test_integer_sample_weight_equivalence(estimator):
         if hasattr(estimator, method):
             pred_repeated = getattr(estimator_repeated, method)(X)
             pred_weighted = getattr(estimator_weighted, method)(X)
-            assert_allclose_dense_sparse(
+            assert_allclose(
                 pred_repeated,
                 pred_weighted,
                 rtol=1e-6,
