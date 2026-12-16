@@ -947,8 +947,10 @@ def median_absolute_error(
     0.85
     """
     xp, _, device = get_namespace_and_device(y_pred)
-    _, y_true, y_pred, sample_weight, multioutput = _check_reg_targets(
-        y_true, y_pred, sample_weight, multioutput, xp=xp, device=device
+    _, y_true, y_pred, sample_weight, multioutput = (
+        _check_reg_targets_with_floating_dtype(
+            y_true, y_pred, sample_weight, multioutput, xp=xp, device=device
+        )
     )
     if sample_weight is None:
         output_errors = _median(xp.abs(y_pred - y_true), axis=0)
@@ -1369,9 +1371,8 @@ def max_error(y_true, y_pred):
     1.0
     """
     xp, _, device = get_namespace_and_device(y_pred)
-    y_true = move_to(y_true, xp=xp, device=device)
-    y_type, y_true, y_pred, _, _ = _check_reg_targets(
-        y_true, y_pred, sample_weight=None, multioutput=None, xp=xp
+    y_type, y_true, y_pred, _, _ = _check_reg_targets_with_floating_dtype(
+        y_true, y_pred, sample_weight=None, multioutput=None, xp=xp, device=device
     )
     if y_type == "continuous-multioutput":
         raise ValueError("Multioutput not supported in max_error")
