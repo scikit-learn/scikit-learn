@@ -1,0 +1,4 @@
+- Regression metrics such as :func:`metrics.r2_score` and
+  :func:`metrics.mean_squared_error` are now computed in float32 at least. With
+  float16 predictions, they could overflow and return wrong values.
+  By :user:`Arthur Lacote <cakedev0>`.
