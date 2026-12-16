@@ -571,7 +571,9 @@ class _TestCurveDisplay(_LineTooltipMixin):
             self.line_.extend(self.ax_.plot(x, y, label=f"curve {i + 1}"))
 
         params = {"t_label": "t", "t_vals": self.t_vals} if self.parametric else {}
-        self._add_line_tooltip(x_label="x", y_label="y", **params)
+        self._add_line_tooltip(
+            x_vals=self.x_vals, y_vals=self.y_vals, x_label="x", y_label="y", **params
+        )
 
         return self
 
@@ -661,6 +663,29 @@ def test_line_tooltip_nan_parameter(pyplot):
     # non-NaN point: tooltip shown
     _simulate_mouse_event(display, display.x_vals[0][50], display.y_vals[0][50])
     assert display.line_tooltip_.get_visible()
+
+
+def test_line_tooltip_displayed_values(pyplot):
+    """Check tooltip shows passed values but is anchored at plotted coordinates."""
+
+    class _ScaledCurveDisplay(_LineTooltipMixin):
+        def plot(self):
+            self.figure_, self.ax_ = pyplot.subplots()
+            self.x_vals = self.y_vals = np.linspace(0, 1, 11)
+            # plotted coordinates differ from displayed values, as for DET curves
+            (self.line_,) = self.ax_.plot(2 * self.x_vals, 2 * self.y_vals)
+            self._add_line_tooltip(
+                x_vals=[self.x_vals], y_vals=[self.y_vals], x_label="x", y_label="y"
+            )
+            return self
+
+    display = _ScaledCurveDisplay().plot()
+    _simulate_mouse_event(display, 1, 1)
+
+    assert display.line_tooltip_.get_visible()
+    # Plot was 2 * x_val/y_val, tooltip is thus 1/2 plot point
+    assert display.line_tooltip_.get_text() == "x: 0.50, y: 0.50"
+    assert display.line_tooltip_.xy == (1, 1)
 
 
 @pytest.mark.parametrize("y_max", [1, 10])

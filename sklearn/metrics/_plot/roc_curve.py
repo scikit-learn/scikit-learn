@@ -269,14 +269,19 @@ class RocCurveDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
         )
 
         self.line_ = []
-        for fpr, tpr, line_kw in zip(fpr, tpr, curve_kwargs):
-            self.line_.extend(self.ax_.plot(fpr, tpr, **line_kw))
+        for fpr_val, tpr_val, line_kw in zip(fpr, tpr, curve_kwargs):
+            self.line_.extend(self.ax_.plot(fpr_val, tpr_val, **line_kw))
         # Return single artist if only one curve is plotted
         if len(self.line_) == 1:
             self.line_ = self.line_[0]
 
         self._add_line_tooltip(
-            x_label="FPR", y_label="TPR", t_label="threshold", t_vals=thresholds
+            x_vals=fpr,
+            y_vals=tpr,
+            x_label="FPR",
+            y_label="TPR",
+            t_label="threshold",
+            t_vals=thresholds,
         )
 
         info_pos_label = (

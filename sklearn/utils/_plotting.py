@@ -290,11 +290,19 @@ class _LineTooltipMixin:
     for parametric curves (x(t), y(t)).
     """
 
-    def _add_line_tooltip(self, *, x_label, y_label, t_label=None, t_vals=None):
+    def _add_line_tooltip(
+        self, *, x_vals, y_vals, x_label, y_label, t_label=None, t_vals=None
+    ):
         """Create the line tooltip and connect it to a mouse hover event.
 
         Parameters
         ----------
+        x_vals : list of ndarrays
+            The x values to display, one ndarray per line.
+
+        y_vals : list of ndarrays
+            The y values to display, one ndarray per line.
+
         x_label : str
             The label for the x value.
 
@@ -325,16 +333,23 @@ class _LineTooltipMixin:
         self.line_tooltip_.set_visible(False)
 
         self.ax_.figure.canvas.mpl_connect(
-            "motion_notify_event", partial(self._hover, t_vals=t_vals)
+            "motion_notify_event",
+            partial(self._hover, x_vals=x_vals, y_vals=y_vals, t_vals=t_vals),
         )
 
-    def _hover(self, event, t_vals):
+    def _hover(self, event, x_vals, y_vals, t_vals):
         """Callback for the mouse over event.
 
         Parameters
         ----------
         event : matplotlib event
             the event triggering the callback.
+
+        x_vals : list of ndarrays
+            The x values to display, one ndarray per line.
+
+        y_vals : list of ndarrays
+            The y values to display, one ndarray per line.
 
         t_vals : list of ndarrays or None
             The parameter values along the line.
@@ -352,8 +367,11 @@ class _LineTooltipMixin:
                 # No tooltip for points without threshold (i.e., last PR curve point)
                 if t is not None and np.isnan(t):
                     continue
-                x_vals, y_vals = line.get_data()
-                self._update_line_tooltip(x_vals[idx], y_vals[idx], t)
+                # Displayed values may differ from plotted ones (e.g. DET curve)
+                x_plot, y_plot = line.get_data()
+                self._update_line_tooltip(
+                    (x_plot[idx], y_plot[idx]), x_vals[i][idx], y_vals[i][idx], t
+                )
                 self.line_tooltip_.set_visible(True)
                 break
         else:  # hide the tooltip if the event didn't occur on any line
@@ -373,11 +391,14 @@ class _LineTooltipMixin:
 
         self.figure_.canvas.draw_idle()
 
-    def _update_line_tooltip(self, x, y, t):
+    def _update_line_tooltip(self, xy, x, y, t):
         """Update the text in the line tooltip.
 
         Parameters
         ----------
+        xy : tuple of float
+            The plotted coordinates of the point, where the tooltip is anchored.
+
         x : float
             the x value to display.
 
@@ -394,11 +415,11 @@ class _LineTooltipMixin:
         # Compute an offset for the text depending on the quadrant where the cursor is
         # to keep the tooltip somewhat inside the axes.
         xlim, ylim = self.ax_.get_xlim(), self.ax_.get_ylim()
-        x_offset = 20 if x < (xlim[0] + xlim[1]) / 2 else -160
-        y_offset = 20 if y < (ylim[0] + ylim[1]) / 2 else -30
+        x_offset = 20 if xy[0] < (xlim[0] + xlim[1]) / 2 else -160
+        y_offset = 20 if xy[1] < (ylim[0] + ylim[1]) / 2 else -30
 
         self.line_tooltip_.xyann = (x_offset, y_offset)
-        self.line_tooltip_.xy = (x, y)
+        self.line_tooltip_.xy = xy
         self.line_tooltip_.set_text(text)
 
 

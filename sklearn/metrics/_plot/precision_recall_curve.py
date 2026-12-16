@@ -336,7 +336,12 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMix
             self.line_ = self.line_[0]
 
         self._add_line_tooltip(
-            x_label="R", y_label="P", t_label="threshold", t_vals=thresholds
+            x_vals=recall,
+            y_vals=precision,
+            x_label="R",
+            y_label="P",
+            t_label="threshold",
+            t_vals=thresholds,
         )
 
         info_pos_label = (
