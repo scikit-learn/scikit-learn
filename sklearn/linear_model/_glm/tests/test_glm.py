@@ -114,6 +114,9 @@ def glm_dataset(global_random_seed, request):
 
         min ||w||_2 subject to link(y) = raw_prediction = X w
 
+    If an intercept is fitted, it is not part of the norm, see
+    coef_unpenalized_with_intercept.
+
     Returns
     -------
     model : GLM model
@@ -123,7 +126,14 @@ def glm_dataset(global_random_seed, request):
     coef_unpenalized : ndarray
         Minimum norm solutions, i.e. min sum(loss(w)) (with minimum ||w||_2 in
         case of ambiguity)
+        Last coefficient belongs to the last column of X, i.e. the intercept column is
+        treated as an ordinary feature and is part of the norm ||w||_2.
+        To be used with fit_intercept=False.
+    coef_unpenalized_with_intercept : ndarray
+        Same as coef_unpenalized, but the minimum norm excludes the intercept, i.e.
+        min ||w[:-1]||_2.
         Last coefficient is intercept.
+        To be used with X[:, :-1] and fit_intercept=True.
     coef_penalized : ndarray
         GLM solution with alpha=l2_reg_strength=1, i.e.
         min 1/n * sum(loss) + ||w[:-1]||_2^2.
@@ -156,11 +166,22 @@ def glm_dataset(global_random_seed, request):
         coef_unpenalized = rng.uniform(low=1, high=3, size=n_features)
         coef_unpenalized *= rng.choice([-1, 1], size=n_features)
         raw_prediction = X @ coef_unpenalized
+        # The solution is unique.
+        coef_unpenalized_with_intercept = coef_unpenalized
     else:
         raw_prediction = rng.uniform(low=-3, high=3, size=n_samples)
         # minimum norm solution min ||w||_2 such that raw_prediction = X w:
         # w = X'(XX')^-1 raw_prediction = V s^-1 U' raw_prediction
         coef_unpenalized = Vt.T @ np.diag(1 / s) @ U.T @ raw_prediction
+        # Excluding the intercept b from the norm:
+        #   min ||w||_2 such that raw_prediction = X[:, :-1] w + b
+        # This is the minimum norm solution of the centered problem. As centering
+        # reduces the rank by one, we need to cut off the tiny singular value.
+        X_mean = X[:, :-1].mean(axis=0)
+        raw_mean = raw_prediction.mean()
+        Xc = X[:, :-1] - X_mean
+        w = np.linalg.lstsq(Xc, raw_prediction - raw_mean, rcond=1e-10)[0]
+        coef_unpenalized_with_intercept = np.r_[w, raw_mean - X_mean @ w]
 
     linear_loss = LinearModelLoss(base_loss=model._get_loss(), fit_intercept=True)
     sw = np.full(shape=n_samples, fill_value=1 / n_samples)
@@ -217,6 +238,7 @@ def glm_dataset(global_random_seed, request):
         X,
         y,
         coef_unpenalized,
+        coef_unpenalized_with_intercept,
         coef_penalized_with_intercept,
         coef_penalized_without_intercept,
         l2_reg_strength,
@@ -230,7 +252,7 @@ def test_glm_regression(solver, fit_intercept, glm_dataset):
 
     We work with a simple constructed data set with known solution.
     """
-    model, X, y, _, coef_with_intercept, coef_without_intercept, alpha = glm_dataset
+    model, X, y, _, _, coef_with_intercept, coef_without_intercept, alpha = glm_dataset
     params = dict(
         alpha=alpha,
         fit_intercept=fit_intercept,
@@ -277,7 +299,7 @@ def test_glm_regression_hstacked_X(solver, fit_intercept, glm_dataset):
     Fit on [X] with alpha is the same as fit on [X, X]/2 with alpha/2.
     For long X, [X, X] is still a long but singular matrix.
     """
-    model, X, y, _, coef_with_intercept, coef_without_intercept, alpha = glm_dataset
+    model, X, y, _, _, coef_with_intercept, coef_without_intercept, alpha = glm_dataset
     n_samples, n_features = X.shape
     params = dict(
         alpha=alpha / 2,
@@ -332,7 +354,7 @@ def test_glm_regression_vstacked_X(solver, fit_intercept, glm_dataset):
     It is the same alpha as the average loss stays the same.
     For wide X, [X', X'] is a singular matrix.
     """
-    model, X, y, _, coef_with_intercept, coef_without_intercept, alpha = glm_dataset
+    model, X, y, _, _, coef_with_intercept, coef_without_intercept, alpha = glm_dataset
     n_samples, n_features = X.shape
     params = dict(
         alpha=alpha,
@@ -380,8 +402,9 @@ def test_glm_regression_unpenalized(solver, fit_intercept, glm_dataset):
     Note: This checks the minimum norm solution for wide X, i.e.
     n_samples < n_features:
         min ||w||_2 subject to w = argmin deviance(X, y, w)
+    If fit_intercept=True, the intercept is not part of the norm ||w||_2.
     """
-    model, X, y, coef, _, _, _ = glm_dataset
+    model, X, y, coef, coef_with_intercept, _, _, _ = glm_dataset
     n_samples, n_features = X.shape
     alpha = 0  # unpenalized
     params = dict(
@@ -395,8 +418,8 @@ def test_glm_regression_unpenalized(solver, fit_intercept, glm_dataset):
     model = clone(model).set_params(**params)
     if fit_intercept:
         X = X[:, :-1]  # remove intercept
-        intercept = coef[-1]
-        coef = coef[:-1]
+        intercept = coef_with_intercept[-1]
+        coef = coef_with_intercept[:-1]
     else:
         intercept = 0
 
@@ -429,8 +452,9 @@ def test_glm_regression_unpenalized(solver, fit_intercept, glm_dataset):
         rtol = 5e-5
         assert_allclose(model.predict(X), y, rtol=rtol)
 
-        norm_solution = np.linalg.norm(np.r_[intercept, coef])
-        norm_model = np.linalg.norm(np.r_[model.intercept_, model.coef_])
+        # Note that the intercept is not part of the norm.
+        norm_solution = np.linalg.norm(coef)
+        norm_model = np.linalg.norm(model.coef_)
         if solver in ("newton-cd", "newton-cd-gram"):
             # XXX: This solver shows random behaviour. Sometimes it finds solutions
             # with norm_model <= norm_solution! So we check conditionally.
@@ -476,8 +500,9 @@ def test_glm_regression_unpenalized_hstacked_X(
     For long X, [X, X] is a singular matrix and we check against the minimum norm
     solution:
         min ||w||_2 subject to w = argmin deviance(X, y, w)
+    If fit_intercept=True, the intercept is not part of the norm ||w||_2.
     """
-    model, X, y, coef, _, _, _ = glm_dataset
+    model, X, y, coef, coef_with_intercept, _, _, _ = glm_dataset
     n_samples, n_features = X.shape
     alpha = 0  # unpenalized
     params = dict(
@@ -491,13 +516,10 @@ def test_glm_regression_unpenalized_hstacked_X(
     model = clone(model).set_params(**params)
     if fit_intercept:
         X = X[:, :-1]  # remove intercept
-        intercept = coef[-1]
-        coef = coef[:-1]
+        intercept = coef_with_intercept[-1]
+        coef = coef_with_intercept[:-1]
         # Put one intercept term into the new X, the other one is the "fit_intercept".
-        X = np.concatenate((X, X, np.ones((n_samples, 1))), axis=1)
-        # We omit the factor of 1/2 such that both intercept terms have the same
-        # effective design matrix column (all ones).
-        # We will need to correct for this factor of 2 later.
+        X = np.concatenate((0.5 * X, 0.5 * X, np.ones((n_samples, 1))), axis=1)
     else:
         intercept = 0
         X = 0.5 * np.concatenate((X, X), axis=1)
@@ -532,13 +554,13 @@ def test_glm_regression_unpenalized_hstacked_X(
             warnings.filterwarnings("ignore", category=ConvergenceWarning)
         model.fit(X, y)
 
-    norm_solution = np.linalg.norm(np.r_[intercept, intercept, coef, coef])
+    # Note that model.intercept_ is not part of the norm, but the coefficient of the
+    # constant column of X is. The latter is zero for the minimum norm solution.
+    norm_solution = np.linalg.norm(np.r_[coef, coef])
+    norm_model = np.linalg.norm(model.coef_)
     if fit_intercept:
-        # Here we need the factor of 2 because we did not divide X by 1/2.
-        norm_model = np.linalg.norm(2 * np.r_[model.intercept_, model.coef_])
-        model_coef = 2 * model.coef_[:-1]  # remove the intercept
+        model_coef = model.coef_[:-1]  # remove the constant column
     else:
-        norm_model = np.linalg.norm(np.r_[model.coef_])
         model_coef = model.coef_
 
     if solver == "newton-cholesky":
@@ -558,11 +580,13 @@ def test_glm_regression_unpenalized_hstacked_X(
             assert_allclose(model_coef, np.r_[coef, coef], rtol=rtol)
 
         if fit_intercept:
-            # For the minimum norm solution, we should have
-            # model.intercept_ == model.coef[-1] == 0.5 * intercept.
+            # As the intercept is not part of the norm, the minimum norm solution has
+            # model.coef_[-1] == 0 and model.intercept_ == intercept.
+            # (If the intercept were part of the norm, we would have
+            # model.intercept_ == model.coef_[-1] == 0.5 * intercept.)
             if solver == "newton-cholesky":
-                assert model.intercept_ == pytest.approx(model.coef_[-1])
-                assert model.intercept_ == pytest.approx(0.5 * intercept)
+                assert model.coef_[-1] == pytest.approx(0, abs=1e-10)
+                assert model.intercept_ == pytest.approx(intercept)
                 assert norm_model == pytest.approx(norm_solution, rel=tol_norm)
             else:
                 # Some solvers don't find the min norm solution. So we check that we
@@ -599,7 +623,8 @@ def test_glm_regression_unpenalized_hstacked_X(
             # Here, we find the minimum norm solution.
             assert norm_model == pytest.approx(norm_solution, rel=tol_norm)
             if fit_intercept:
-                assert model.intercept_ == pytest.approx(0.5 * intercept, rel=5e-6)
+                assert model.coef_[-1] == pytest.approx(0, abs=1e-10)
+                assert model.intercept_ == pytest.approx(intercept, rel=5e-6)
             rtol = 1e-5 if solver == "newton-cholesky" else 1e-4
             assert_allclose(model_coef, np.r_[coef, coef], rtol=rtol)
 
@@ -615,8 +640,9 @@ def test_glm_regression_unpenalized_vstacked_X(solver, fit_intercept, glm_datase
     For wide X, [X', X'] is a singular matrix and we check against the minimum norm
     solution:
         min ||w||_2 subject to w = argmin deviance(X, y, w)
+    If fit_intercept=True, the intercept is not part of the norm ||w||_2.
     """
-    model, X, y, coef, _, _, _ = glm_dataset
+    model, X, y, coef, coef_with_intercept, _, _, _ = glm_dataset
     n_samples, n_features = X.shape
     alpha = 0  # unpenalized
     params = dict(
@@ -631,8 +657,8 @@ def test_glm_regression_unpenalized_vstacked_X(solver, fit_intercept, glm_datase
     model = clone(model).set_params(**params)
     if fit_intercept:
         X = X[:, :-1]  # remove intercept
-        intercept = coef[-1]
-        coef = coef[:-1]
+        intercept = coef_with_intercept[-1]
+        coef = coef_with_intercept[:-1]
     else:
         intercept = 0
     X = np.concatenate((X, X), axis=0)
@@ -666,8 +692,9 @@ def test_glm_regression_unpenalized_vstacked_X(solver, fit_intercept, glm_datase
         rtol = 5e-6 if solver == "newton-cg" else 1e-6
         assert_allclose(model.predict(X), y, rtol=rtol)
 
-        norm_solution = np.linalg.norm(np.r_[intercept, coef])
-        norm_model = np.linalg.norm(np.r_[model.intercept_, model.coef_])
+        # Note that the intercept is not part of the norm.
+        norm_solution = np.linalg.norm(coef)
+        norm_model = np.linalg.norm(model.coef_)
         if solver in ("newton-cd", "newton-cd-gram"):
             # XXX: This solver shows random behaviour. Sometimes it finds solutions
             # with norm_model <= norm_solution! So we check conditionally.
@@ -693,6 +720,45 @@ def test_glm_regression_unpenalized_vstacked_X(solver, fit_intercept, glm_datase
                 rtol = 1e-4
             assert model.intercept_ == pytest.approx(intercept, rel=rtol)
             assert_allclose(model.coef_, coef, rtol=rtol)
+
+
+@pytest.mark.parametrize("container", [np.asarray, scipy.sparse.csr_matrix])
+@pytest.mark.parametrize("scale", [1, 1000])
+def test_newton_cholesky_unpenalized_one_hot(container, scale, global_random_seed):
+    """Test minimum norm solution on full one-hot encoded X, collinear with intercept.
+
+    For the log link, the predictions are the averages of y per category. As the
+    intercept is not part of the norm, the minimum norm solution is
+        intercept = mean(log(y_avg)) and coef = log(y_avg) - intercept.
+    In particular, rescaling y only changes the intercept, and the solution is the limit
+    of the penalized solution for alpha -> 0.
+    """
+    rng = np.random.RandomState(global_random_seed)
+    categories = rng.randint(0, 3, size=1000)
+    X = container(np.eye(3)[categories])
+    y = scale * rng.poisson(np.exp(np.array([0.0, 0.5, 1.0])[categories]))
+    log_y_avg = np.log([np.mean(y[categories == k]) for k in range(3)])
+    intercept = np.mean(log_y_avg)
+    coef = log_y_avg - intercept
+
+    params = dict(solver="newton-cholesky", tol=1e-10)
+    # Tiny penalty. The loss is proportional to scale, so alpha needs to be, too.
+    model = PoissonRegressor(alpha=1e-6 * scale, **params).fit(X, y)
+    assert_allclose(model.coef_, coef, rtol=1e-5, atol=1e-5)
+    assert model.intercept_ == pytest.approx(intercept, rel=1e-5)
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        model = PoissonRegressor(alpha=0, **params).fit(X, y)
+    # This holds for every solution.
+    assert_allclose(model.coef_ + model.intercept_, log_y_avg, atol=1e-7)
+
+    if not any(issubclass(r.category, scipy.linalg.LinAlgWarning) for r in record):
+        # The solver only searches for the minimum norm solution if the singular Hessian
+        # was detected, which depends on the BLAS/LAPACK implementation.
+        pytest.xfail(reason="Singular Hessian was not detected.")
+    assert_allclose(model.coef_, coef, atol=1e-7)
+    assert model.intercept_ == pytest.approx(intercept)
 
 
 def test_sample_weights_validation():

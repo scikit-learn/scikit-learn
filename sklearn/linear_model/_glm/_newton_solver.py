@@ -906,51 +906,45 @@ class NewtonCholeskySolver(NewtonSolver):
 
     def finalize(self, X, y, sample_weight):
         if self.has_already_warned and not self.linear_loss.base_loss.is_multiclass:
-            # X might be singular, try to find minimum norm solution.
-            if not sparse.issparse(X):
-                if self.linear_loss.fit_intercept:
-                    Xe = np.concatenate(
-                        (X, np.ones((X.shape[0], 1), dtype=X.dtype)), axis=1
-                    )
-                else:
-                    Xe = X
-                eps = np.finfo(X.dtype).eps
-                # As long as Xe @ coef remains constant, we are allowed to change coef.
-                # This corresponds to the nullspace Z of Xe.
-                Z = _null_space(Xe, rcond=np.sqrt(eps))
-                if Z.shape[1] > 0:
-                    # For any x of length Z.shape[1], we are free to add Z @ x to the
-                    # coefficients: coef_new = coef + Z @ x. We want to minimize
-                    # ||coef_new||_2^2 = ||coef + Z @ x||_2^2 which is a least squares.
-                    res = scipy.linalg.lstsq(Z, -self.coef)
-                    self.coef += Z @ res[0]
+            # X might be singular, try to find the minimum norm solution. We exclude the
+            # intercept from the norm in order to have a smooth limit of
+            # l2_reg_strength -> 0:
+            #   min_{w, b} ||w||_2^2  s.t.  X @ w + b = X @ weights + intercept
+            # Let Xc = X - X_mean. The constraint is equivalent to
+            #   Xc @ w = Xc @ weights  and  b = intercept + X_mean @ (weights - w)
+            # Without intercept, the same holds with X_mean = 0 and b = 0.
+            weights, _ = self.linear_loss.weight_intercept(self.coef)
+            if self.linear_loss.fit_intercept:
+                X_mean = np.asarray(X.mean(axis=0)).ravel()
             else:
-                # We directly search for
-                #   min_x ||x||_2^2  s.t. X @ x = X @ coef
-                # This is a least squares problem with A = X and b = X @ coef.
-                b = self.raw_prediction
-                n_samples, n_dof = X.shape
-                if self.linear_loss.fit_intercept:
-                    n_dof += 1
+                X_mean = np.zeros(X.shape[1], dtype=X.dtype)
 
-                    def mv(c):
-                        return X @ c[:-1] + c[-1]
-
-                    def rmv(b):
-                        return np.concatenate((X.T @ b, [np.sum(b)]), axis=0)
-                else:
-
-                    def mv(c):
-                        return X @ c
-
-                    def rmv(b):
-                        return X.T @ b
-
+            if not sparse.issparse(X):
+                eps = np.finfo(X.dtype).eps
+                # As long as Xc @ weights remains constant, we are allowed to change
+                # weights, i.e. we are free to add any element of the null space of Xc.
+                # The columns of Z are an orthonormal basis of this null space.
+                # Therefore, we get the minimum norm by projecting out the null space.
+                Z = _null_space(X - X_mean, rcond=np.sqrt(eps))
+                weights_new = weights - Z @ (Z.T @ weights)
+            else:
+                # LSMR finds the minimum norm solution of the least squares problem
+                #   min_w ||A @ w - A @ weights||_2^2  with  A = Xc
+                # The linear operator centers X implicitly, which keeps X sparse.
                 A = sparse.linalg.LinearOperator(
-                    (n_samples, n_dof), matvec=mv, rmatvec=rmv, dtype=X.dtype
+                    X.shape,
+                    matvec=lambda c: X @ c - X_mean @ c,
+                    rmatvec=lambda r: X.T @ r - X_mean * np.sum(r),
+                    dtype=X.dtype,
                 )
-                res = scipy.sparse.linalg.lsmr(A, b)
-                self.coef = res[0]
+                weights_new = sparse.linalg.lsmr(A, A @ weights)[0]
+
+            if self.linear_loss.fit_intercept:
+                # Note that weights is a view of self.coef => update intercept first.
+                self.coef[-1] += X_mean @ (weights - weights_new)
+                self.coef[:-1] = weights_new
+            else:
+                self.coef = weights_new
 
         if self.is_multinomial_no_penalty:
             # Our convention is usually the symmetric parametrization where
