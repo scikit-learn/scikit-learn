@@ -174,9 +174,9 @@ def _check_reg_targets_with_floating_dtype(
     """Ensures y_true, y_pred, and sample_weight correspond to same regression task.
 
     Extends `_check_reg_targets` by automatically selecting a suitable floating-point
-    data type. If `y_pred` has a floating point dtype, it is used, except for dtypes
-    with a lower precision than float32, which are converted to float32. Otherwise, the
-    dtype is determined by `_find_matching_floating_dtype` based on `y_pred`.
+    data type: the floating dtype of `y_pred` (as determined by
+    `_find_matching_floating_dtype`), promoted to at least float32 to avoid overflow in
+    sums over samples.
 
     Use this private method only when converting inputs to array API-compatibles.
 
