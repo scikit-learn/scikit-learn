@@ -257,8 +257,8 @@ cdef inline floating dual_gap_formulation_A(
 
 
 cdef (floating, floating) gap_enet(
-    int n_samples,
-    int n_features,
+    unsigned int n_samples,
+    unsigned int n_features,
     const floating[::1] w,
     floating alpha,  # L1 penalty
     floating beta,  # L2 penalty
@@ -775,8 +775,8 @@ cdef inline void R_plus_wj_Xj(
 
 
 cdef (floating, floating) gap_enet_sparse(
-    int n_samples,
-    int n_features,
+    unsigned int n_samples,
+    unsigned int n_features,
     const floating[::1] w,
     floating alpha,  # L1 penalty
     floating beta,  # L2 penalty
@@ -1255,7 +1255,7 @@ def enet_coordinate_descent_sparse(
 
 
 cdef (floating, floating) gap_enet_gram(
-    int n_features,
+    unsigned int n_features,
     const floating[::1] w,
     floating alpha,  # L1 penalty
     floating beta,  # L2 penalty
@@ -1699,9 +1699,9 @@ def R_and_X_colnorm2_multi_task(
 
 
 cdef (floating, floating) gap_enet_multi_task(
-    int n_samples,
-    int n_features,
-    int n_tasks,
+    unsigned int n_samples,
+    unsigned int n_features,
+    unsigned int n_tasks,
     const floating[::1, :] W,
     floating alpha,
     floating beta,
