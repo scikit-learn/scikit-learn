@@ -421,6 +421,7 @@ def test_rejected_handshake_keeps_accept_thread():
     _assert_no_leftover_threads(baseline)
 
 
+@pytest.mark.thread_unsafe  # module-level listener registries
 def test_channel_finalized_when_consumer_references_channel():
     """Listener threads do not prevent GC when `message_consumer` cycles to `Channel`.
 
