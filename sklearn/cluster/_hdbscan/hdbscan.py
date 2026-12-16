@@ -928,7 +928,7 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
 
         """
         # Number of non-noise clusters
-        n_clusters = len(set(self.labels_) - {-1, -2})
+        n_clusters = len(set(self.labels_) - {-1})
         mask = np.empty((X.shape[0],), dtype=np.bool_)
         make_centroids = self.store_centers in ("centroid", "both")
         make_medoids = self.store_centers in ("medoid", "both")
