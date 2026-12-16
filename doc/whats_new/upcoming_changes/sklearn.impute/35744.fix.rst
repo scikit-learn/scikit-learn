@@ -1,0 +1,3 @@
+- Fixed :class:`impute.SimpleImputer` incorrectly dropping sparse features
+  containing implicit zeros when using `strategy="constant"`.
+  By :user:`Alireza Bagheri <Mratter>`.
