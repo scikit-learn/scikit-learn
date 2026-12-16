@@ -355,7 +355,7 @@ PAIRWISE_METRICS = {
 
 
 def _metrics_with_param(param, metrics=ALL_METRICS):
-    """Names of the metrics with a parameter `param` that a partial has not set."""
+    """Names of the metrics with parameter `param`, except partials that set it."""
     return {
         name
         for name, metric in metrics.items()
@@ -437,14 +437,12 @@ CONTINUOUS_CLASSIFICATION_METRICS_WITH_AVERAGING = _metrics_with_param(
 )
 
 # Metrics with a "pos_label" argument. For classification metrics, `pos_label` is
-# only used with average="binary", which excludes the averaged variants.
+# only used with the default average="binary", which excludes the averaged variants.
 METRICS_WITH_POS_LABEL = _metrics_with_param("pos_label") - (
     set(CLASSIFICATION_METRICS) - METRICS_WITH_AVERAGING
 )
 
 # Metrics with a "labels" argument
-# TODO: Handle multi_class metrics that has a labels argument as well as a
-# decision function argument. e.g hinge_loss
 METRICS_WITH_LABELS = _metrics_with_param("labels")
 
 # Metrics with a "normalize" option. The one of confusion_matrix is not a boolean.
@@ -612,11 +610,13 @@ NOT_SYMMETRIC_METRICS = {
 }
 
 
-# No sample weight support. For multi_class="ovo", roc_auc_score has the parameter
-# but raises an error.
-METRICS_WITHOUT_SAMPLE_WEIGHT = (
-    set(ALL_METRICS) - _metrics_with_param("sample_weight")
-) | {"ovo_roc_auc", "weighted_ovo_roc_auc"}
+# No sample weight support. This set is deliberately not derived from the signatures:
+# a new metric without `sample_weight` should fail the tests, not be skipped silently.
+METRICS_WITHOUT_SAMPLE_WEIGHT = {
+    "max_error",
+    "ovo_roc_auc",
+    "weighted_ovo_roc_auc",
+}
 
 WEIGHT_SCALE_DEPENDENT_METRICS = {
     # 'confusion_matrix' metrics returns absolute `tps`, `fps` etc values, which
@@ -691,17 +691,29 @@ def test_supported_target_types(name):
     # line with the metrics: a metric raises exactly for the unsupported types.
     rng = check_random_state(0)
     n_samples, n_classes = 30, 3
-    y_binary = rng.randint(2, size=(2, n_samples))
-    y_multiclass = rng.randint(n_classes, size=(2, n_samples))
-    y_multilabel = rng.randint(2, size=(2, n_samples, n_classes))
+    y_binary_true, y_binary_pred = rng.randint(2, size=(2, n_samples))
+    y_multiclass_true, y_multiclass_pred = rng.randint(n_classes, size=(2, n_samples))
+    y_multilabel_true, y_multilabel_pred = rng.randint(
+        2, size=(2, n_samples, n_classes)
+    )
     y_score = rng.uniform(size=(n_samples, n_classes))
     y_proba = y_score / y_score.sum(axis=1, keepdims=True)
     multilabel_metrics = MULTILABELS_METRICS | CONTINUOUS_MULTILABEL_METRICS
     # y_true, y_pred, y_score, whether this type of target is supported
     targets = [
-        (*y_binary, y_score[:, 0], name not in METRIC_UNDEFINED_BINARY),
-        (*y_multiclass, y_proba, name not in METRIC_UNDEFINED_MULTICLASS),
-        (*y_multilabel, y_score, name in multilabel_metrics),
+        (
+            y_binary_true,
+            y_binary_pred,
+            y_score[:, 0],
+            name not in METRIC_UNDEFINED_BINARY,
+        ),
+        (
+            y_multiclass_true,
+            y_multiclass_pred,
+            y_proba,
+            name not in METRIC_UNDEFINED_MULTICLASS,
+        ),
+        (y_multilabel_true, y_multilabel_pred, y_score, name in multilabel_metrics),
     ]
     if name in REGRESSION_METRICS:
         # Multioutput. Strictly positive targets are valid for all regression metrics.
@@ -1300,12 +1312,18 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
 
             if name in METRICS_WITH_LABELS:
                 metric_str = partial(metric_str, labels=["eggs", "spam"])
-                for y1_labels in (y1_str, y1_str.astype("O")):
-                    assert_array_equal(
-                        measure_with_number,
-                        metric_str(y1_labels, y2),
-                        err_msg=f"{name} failed string vs number invariance test",
-                    )
+                assert_array_equal(
+                    measure_with_number,
+                    metric_str(y1_str, y2),
+                    err_msg=f"{name} with labels failed string vs number invariance "
+                    "test",
+                )
+                assert_array_equal(
+                    measure_with_number,
+                    metric_str(y1_str.astype("O"), y2),
+                    err_msg=f"{name} with labels failed string object vs number "
+                    "invariance test",
+                )
         else:
             # TODO those metrics doesn't support string label yet
             with pytest.raises(ValueError):
