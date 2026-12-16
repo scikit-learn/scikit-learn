@@ -1951,9 +1951,10 @@ def _parallel_pairwise(X, Y, func, n_jobs, **kwds):
     if effective_n_jobs(n_jobs) == 1:
         return func(X, Y, **kwds)
 
-    # Make sure all sparse formats are supported; the parallel call below
-    # slices Y. Full check on X and Y is done in the underlying distance
-    # functions, e.g. euclidean_distances().
+    # Make sure all sparse formats are supported, by switching to a format that
+    # can be sliced, as required by the parallel call below. Full check on X
+    # and Y is done in the underlying distance functions, e.g.
+    # euclidean_distances().
     if issparse(Y):
         Y = _ensure_sparse_format(
             Y,
