@@ -1201,15 +1201,39 @@ def test_third_party_baseestimator_no_auto_request():
             assert routing.fit.requests.get(metadata) is None
 
 
-def test_third_party_auto_request_mixin():
+@pytest.mark.parametrize(
+    "fit, expected",
+    [
+        (
+            (
+                lambda self,
+                X,
+                y,
+                sample_weight=None,
+                X_val=None,
+                y_val=None,
+                sample_weight_val=None: self
+            ),
+            {
+                "sample_weight": True,
+                "X_val": True,
+                "y_val": True,
+                "sample_weight_val": True,
+            },
+        ),
+        (
+            lambda self, X, y, X_val=None, y_val=None: self,
+            {"X_val": True, "y_val": True},
+        ),
+        (
+            lambda self, X, y, sample_weight=None: self,
+            {"sample_weight": True},
+        ),
+    ],
+)
+def test_third_party_auto_request_mixin(fit, expected):
     """AutoRequestMixin opts third-party estimators into auto-requesting `sample_weight`
     and/or validation sets."""
-
-    def fit(
-        self, X, y, sample_weight=None, X_val=None, y_val=None, sample_weight_val=None
-    ):
-        return self  # pragma: no cover
-
     ThirdPartyEstimator = type(
         "ThirdPartyEstimator",
         (AutoRequestMixin, BaseEstimator),
@@ -1219,15 +1243,17 @@ def test_third_party_auto_request_mixin():
     assert ThirdPartyEstimator._auto_request_validation_set
 
     est = ThirdPartyEstimator()
-
-    routing = get_routing_for_object(est)
-    for metadata in ["sample_weight", "X_val", "y_val", "sample_weight_val"]:
-        assert routing.fit.requests.get(metadata) is True
+    assert get_routing_for_object(est).fit.requests == expected
 
     # Third parties and their users should be able to opt out of either one of the
     # auto-requested metadata options:
     est._auto_request_validation_set = False
-    routing = get_routing_for_object(est)
-    assert routing.fit.requests.get("sample_weight") is True
-    for metadata in ["X_val", "y_val", "sample_weight_val"]:
-        assert routing.fit.requests.get(metadata) is None
+    assert get_routing_for_object(est).fit.requests == {
+        k: (True if k == "sample_weight" else None) for k in expected
+    }
+
+    est._auto_request_sample_weight = False
+    est._auto_request_validation_set = True
+    assert get_routing_for_object(est).fit.requests == {
+        k: (None if k == "sample_weight" else True) for k in expected
+    }
