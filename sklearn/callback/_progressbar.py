@@ -245,7 +245,7 @@ class RichProgressMonitor(Thread):
             while task_info := self.queue.get():
                 if (
                     not show_bars
-                    and time.perf_counter() - self.start_time > self.min_duration
+                    and time.perf_counter() - self.start_time >= self.min_duration
                 ):
                     show_bars = True
                     for task in self.progress_ctx.tasks:

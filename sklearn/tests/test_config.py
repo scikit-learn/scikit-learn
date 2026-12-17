@@ -194,5 +194,14 @@ def test_validate_default_callbacks(callback):
 
 def test_validate_default_callbacks_container():
     """Check that default_callbacks must be a tuple (or list), not a bare str."""
-    with pytest.raises(TypeError, match="default_callbacks must be a tuple"):
+    with pytest.raises(TypeError, match="callbacks must be a tuple"):
         set_config(default_callbacks="progressbar")
+
+
+def test_validate_default_callbacks_duplicate_instance():
+    """Check that duplicate callback instances are rejected."""
+    callback = RecordingCallback()
+    with pytest.raises(
+        ValueError, match="The same instance was provided multiple times"
+    ):
+        set_config(default_callbacks=(callback, callback))

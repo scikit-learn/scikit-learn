@@ -41,11 +41,11 @@ def _validate_default_callbacks(callbacks):
 
     if not isinstance(callbacks, (tuple, list)):
         raise TypeError(
-            "default_callbacks must be a tuple of callback instances or str, got "
-            f"{type(callbacks).__name__} instead."
+            "callbacks must be a tuple or list of callback instances or str, "
+            f"got {type(callbacks).__name__} instead."
         )
 
-    for cb in callbacks:
+    for i, cb in enumerate(callbacks):
         if isinstance(cb, str):
             is_valid = cb == "progressbar"
         else:
@@ -56,6 +56,12 @@ def _validate_default_callbacks(callbacks):
             raise ValueError(
                 "Default callbacks must be callback instances or str in "
                 f"['progressbar'], got {cb!r} instead."
+            )
+
+        if not isinstance(cb, str) and any(cb is other for other in callbacks[i + 1 :]):
+            raise ValueError(
+                "The same instance was provided multiple times for the callback "
+                f"{cb.__class__.__name__}. An instance can only be registered once."
             )
     return tuple(callbacks)
 
@@ -246,7 +252,7 @@ def set_config(
     default_callbacks : tuple of str or callback instances, default=None
         Default callbacks to attach to callback compatible estimators by default.
         Callback instances are shared by all estimators they are registered on. String
-        valued will generate a new callback instance with pre-defined parameters for
+        values will generate a new callback instance with pre-defined parameters for
         each estimator.
         The possible string values are:
 

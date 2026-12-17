@@ -3,5 +3,5 @@
   callback-compatible estimator. By default, a :class:`callback.ProgressBar`
   is shown for fits that last more than one second in interactive environments
   (Python shell, Jupyter notebook, ...) when `rich` is installed.
-  :class:`callback.ProgressBar` also gained the `min_duration` and `show` parameters.
+  :class:`callback.ProgressBar` also gained the `min_duration` parameter.
   By :user:`François Paugam <FrancoisPgm>`.
