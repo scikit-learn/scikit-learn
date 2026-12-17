@@ -1,0 +1,6 @@
+- :func:`metrics.r2_score` now returns the documented values for constant
+  targets whose value is not exactly representable in floating point (e.g. a
+  column of 0.1) instead of arbitrary large negative scores. This also fixes
+  large negative out-of-bag scores of random forest regressors fitted on such
+  constant targets.
+  By :user:`Amirali Ghoddousi <Daronely>`.
