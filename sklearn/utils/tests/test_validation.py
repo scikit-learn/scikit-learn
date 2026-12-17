@@ -26,13 +26,13 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.random_projection import _sparse_random_matrix
 from sklearn.svm import SVR
 from sklearn.utils import (
-    _safe_indexing,
     as_float_array,
     check_array,
     check_symmetric,
     check_X_y,
     deprecated,
     indexable,
+    safe_indexing,
 )
 from sklearn.utils._array_api import (
     _is_numpy_namespace,
@@ -1897,13 +1897,13 @@ def test_check_method_params(indices):
     for key in ["sparse-row", "sparse-row2", "scalar-int", "scalar-str", "None"]:
         assert result[key] is _params[key]
 
-    assert result["list"] == _safe_indexing(_params["list"], indices_)
-    assert_array_equal(result["array"], _safe_indexing(_params["array"], indices_))
+    assert result["list"] == safe_indexing(_params["list"], indices_)
+    assert_array_equal(result["array"], safe_indexing(_params["array"], indices_))
     assert_allclose_dense_sparse(
-        result["sparse-col"], _safe_indexing(_params["sparse-col"], indices_)
+        result["sparse-col"], safe_indexing(_params["sparse-col"], indices_)
     )
     assert_allclose_dense_sparse(
-        result["sparse-col2"], _safe_indexing(_params["sparse-col2"], indices_)
+        result["sparse-col2"], safe_indexing(_params["sparse-col2"], indices_)
     )
 
 
@@ -2077,6 +2077,8 @@ def test_get_feature_names_pandas_with_ints_no_warning(names):
     Column names with consistent dtypes will not warn, such as int or MultiIndex.
     """
     pd = pytest.importorskip("pandas")
+    if isinstance(names, list) and isinstance(names[0], list):
+        names = pd.MultiIndex.from_arrays(names)
     X = pd.DataFrame([[1, 2], [4, 5], [5, 6]], columns=names)
 
     with warnings.catch_warnings():

@@ -31,7 +31,7 @@ def _pb():
 
 
 def _sm():
-    return ScoringMonitor(scoring="r2")
+    return ScoringMonitor(scoring_train="r2")
 
 
 CALLBACK_FACTORIES = [
@@ -72,7 +72,7 @@ def test_callbacks_refit_after_pickle_in_same_process(capsys):
 
     X, y = make_regression(n_samples=30, n_features=2, random_state=0)
 
-    sm = ScoringMonitor(scoring="r2")
+    sm = ScoringMonitor(scoring_train="r2")
     estimator = MaxIterEstimator(max_iter=3).set_callbacks(ProgressBar(), sm)
     estimator.fit(X=X, y=y)
 
@@ -92,7 +92,7 @@ def test_callbacks_refit_after_pickle_in_same_process(capsys):
 
     restored_logs = restored._skl_callbacks[1].get_logs(select="all")
     assert len(restored_logs) == 2
-    assert restored_logs[0].data == original_logs[0].data
+    assert restored_logs[0].train_scores == original_logs[0].train_scores
 
 
 @config_context(default_callbacks=[])
@@ -106,7 +106,7 @@ def test_callbacks_refit_after_load_in_fresh_process(tmp_path, capsys):
 
     X, y = make_regression(n_samples=20, n_features=3, random_state=0)
 
-    sm = ScoringMonitor(scoring="r2")
+    sm = ScoringMonitor(scoring_train="r2")
     estimator = MaxIterEstimator(max_iter=3).set_callbacks(ProgressBar(), sm)
     estimator.fit(X=X, y=y)
 
@@ -135,7 +135,7 @@ def test_callbacks_refit_after_load_in_fresh_process(tmp_path, capsys):
 
         restored_logs = est._skl_callbacks[1].get_logs(select="all")
         assert len(restored_logs) == 2
-        assert restored_logs[0].data == {original_logs[0].data}
+        assert restored_logs[0].train_scores == {original_logs[0].train_scores}
         """
     )
 
