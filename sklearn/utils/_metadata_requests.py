@@ -1648,7 +1648,8 @@ class AutoRequestMixin:
     third-party estimators that only inherit from :class:`~sklearn.base.BaseEstimator`
     do not.
 
-    This Mixin adds auto-request-support for
+    This mixin adds auto-request support for:
+
     - `sample_weight` when `_auto_request_sample_weight=True`
     - `X_val`, `y_val`, `sample_weight_val` when `_auto_request_validation_set=True`
 
