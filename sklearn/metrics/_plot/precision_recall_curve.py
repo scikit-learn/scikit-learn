@@ -202,7 +202,6 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
         plot_chance_level=False,
         chance_level_kw=None,
         despine=False,
-        **kwargs,
     ):
         """Plot visualization.
 
@@ -260,13 +259,6 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
 
             .. versionadded:: 1.6
 
-        **kwargs : dict
-            Keyword arguments to be passed to matplotlib's `plot`.
-
-            .. deprecated:: 1.9
-                kwargs is deprecated and will be removed in 1.11. Pass matplotlib
-                arguments to `curve_kwargs` as a dictionary instead.
-
         Returns
         -------
         display : :class:`~sklearn.metrics.PrecisionRecallDisplay`
@@ -303,8 +295,6 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
                 "linestyle": "--",
                 "color": "blue",
             },
-            removed_version="1.11",
-            **kwargs,
         )
         self.line_ = []
         for recall_val, precision_val, curve_kwarg in zip(
@@ -407,7 +397,6 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
         plot_chance_level=False,
         chance_level_kw=None,
         despine=False,
-        **kwargs,
     ):
         """Plot precision-recall curve given an estimator and some data.
 
@@ -479,13 +468,6 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
 
             .. versionadded:: 1.6
 
-        **kwargs : dict
-            Keyword arguments to be passed to matplotlib's `plot`.
-
-            .. deprecated:: 1.9
-                kwargs is deprecated and will be removed in 1.11. Pass matplotlib
-                arguments to `curve_kwargs` as a dictionary instead.
-
         Returns
         -------
         display : :class:`~sklearn.metrics.PrecisionRecallDisplay`
@@ -545,7 +527,6 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
             plot_chance_level=plot_chance_level,
             chance_level_kw=chance_level_kw,
             despine=despine,
-            **kwargs,
         )
 
     @classmethod
@@ -563,7 +544,6 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
         plot_chance_level=False,
         chance_level_kw=None,
         despine=False,
-        **kwargs,
     ):
         """Plot precision-recall curve given binary class predictions.
 
@@ -628,13 +608,6 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
             Whether to remove the top and right spines from the plot.
 
             .. versionadded:: 1.6
-
-        **kwargs : dict
-            Keyword arguments to be passed to matplotlib's `plot`.
-
-            .. deprecated:: 1.9
-                kwargs is deprecated and will be removed in 1.11. Pass matplotlib
-                arguments to `curve_kwargs` as a dictionary instead.
 
         Returns
         -------
@@ -710,7 +683,6 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
             plot_chance_level=plot_chance_level,
             chance_level_kw=chance_level_kw,
             despine=despine,
-            **kwargs,
         )
 
     @classmethod

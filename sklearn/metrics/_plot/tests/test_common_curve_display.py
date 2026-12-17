@@ -870,11 +870,6 @@ def test_display_estimator_name_deprecation(pyplot, Display, display_kwargs):
 @pytest.mark.parametrize(
     "Display, display_kwargs",
     [
-        # TODO(1.11): Remove
-        (
-            PrecisionRecallDisplay,
-            {"precision": np.array([1, 0.5, 0]), "recall": np.array([0, 0.5, 1])},
-        ),
         # TODO(1.12): Remove
         (
             DetCurveDisplay,
