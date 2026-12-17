@@ -1320,6 +1320,18 @@ def r2_score(
         axis=0,
     )
 
+    # For an exactly constant `y_true` column the denominator above is
+    # mathematically zero, but when the constant is not exactly representable
+    # in floating point (e.g. a column of 0.1) the subtracted mean carries a
+    # tiny rounding error and the denominator becomes a tiny positive residual
+    # instead of zero, turning the score into an arbitrary large negative
+    # number. Zero the residual for such columns so that they keep the
+    # documented behavior (1.0/0.0 with force_finite=True, NaN/-Inf without),
+    # while targets with genuine variance are left untouched.
+    constant_column = xp.all(y_true == y_true[:1], axis=0)
+    if xp.any(constant_column):
+        denominator = xp.where(constant_column, denominator * 0.0, denominator)
+
     return _assemble_fraction_of_explained_deviance(
         numerator=numerator,
         denominator=denominator,

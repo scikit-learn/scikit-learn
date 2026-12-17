@@ -318,6 +318,60 @@ def test_regression_metrics_at_limits():
         d2_tweedie_score([0.0] * 2, [0.0] * 2, power=power)
 
 
+def test_r2_score_constant_target_not_exactly_representable():
+    # Non-regression test for #35372: for a constant `y_true` whose value is
+    # not exactly representable in floating point (e.g. a column of 0.1), the
+    # subtracted mean carries a tiny rounding error, so the denominator of
+    # R^2 is a tiny positive residual instead of zero, and the score becomes
+    # an arbitrary large negative number. Constant targets must instead keep
+    # the documented behavior (1.0/0.0 with force_finite=True, NaN/-Inf
+    # without), whatever the constant value.
+    rng = np.random.RandomState(0)
+    y_true = np.full(300, 0.1)
+    # Predictions two floating-point steps above the constant target.
+    y_pred = np.nextafter(np.nextafter(y_true, np.inf), np.inf)
+    y_pred[::10] = y_true[::10]
+
+    assert_allclose(r2_score(y_true, y_true), 1.0)
+    assert_allclose(r2_score(y_true, y_true, force_finite=False), np.nan)
+    assert_allclose(r2_score(y_true, y_pred), 0.0)
+    assert_allclose(r2_score(y_true, y_pred, force_finite=False), -np.inf)
+
+    # With a constant whose value is exactly representable the same results
+    # were already produced; make sure they are unchanged.
+    y_true = np.full(300, 1.0)
+    y_pred = np.nextafter(np.nextafter(y_true, np.inf), np.inf)
+    y_pred[::10] = y_true[::10]
+    assert_allclose(r2_score(y_true, y_true), 1.0)
+    assert_allclose(r2_score(y_true, y_true, force_finite=False), np.nan)
+    assert_allclose(r2_score(y_true, y_pred), 0.0)
+    assert_allclose(r2_score(y_true, y_pred, force_finite=False), -np.inf)
+
+    # Targets with genuine variance must be unaffected by the fix, whether or
+    # not the mean is exactly representable.
+    y_varied = rng.normal(0.1, 0.3, size=300)
+    y_pred = rng.normal(0.1, 0.3, size=300)
+    expected = 1 - np.sum((y_varied - y_pred) ** 2) / np.sum(
+        (y_varied - np.mean(y_varied)) ** 2
+    )
+    assert_allclose(r2_score(y_varied, y_pred), expected)
+
+    # Multioutput mixing a constant column with a varying column: the
+    # constant column is reported as 1.0 (perfect) or 0.0 (imperfect) and
+    # the varying column keeps its formula value.
+    y_true = np.column_stack([np.full(300, 0.1), np.linspace(0, 1, 300)])
+    y_pred = np.column_stack(
+        [
+            np.nextafter(np.nextafter(np.full(300, 0.1), np.inf), np.inf),
+            np.linspace(0, 1, 300),
+        ]
+    )
+    raw_scores = r2_score(y_true, y_pred, multioutput="raw_values")
+    assert_allclose(raw_scores[0], 0.0)
+    assert_allclose(raw_scores[1], 1.0)
+    assert_allclose(r2_score(y_true, y_pred), 0.5)
+
+
 def test__check_reg_targets():
     # All of length 3
     EXAMPLES = [
