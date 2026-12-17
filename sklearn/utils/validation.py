@@ -687,6 +687,7 @@ def _as_numpy_dtype(dtype):
         name = "bool" if dtype == nw.Boolean else str(dtype).lower()
         return np.dtype(name) if name in np.sctypeDict else None
 
+    # Only pandas dtypes are left, so pandas is installed.
     from pandas import CategoricalDtype, SparseDtype, StringDtype
 
     if isinstance(dtype, StringDtype):
