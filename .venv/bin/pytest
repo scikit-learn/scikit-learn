@@ -1,0 +1,6 @@
+#!/Users/ankushpal/Desktop/open/scikit-learn/.venv/bin/python3.12
+import sys
+from _pytest.config import _console_main
+if __name__ == '__main__':
+    sys.argv[0] = sys.argv[0].removesuffix('.exe')
+    sys.exit(_console_main())

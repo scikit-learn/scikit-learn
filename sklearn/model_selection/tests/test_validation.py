@@ -67,6 +67,7 @@ from sklearn.model_selection._validation import (
     _fit_and_score,
     _score,
 )
+from sklearn.dummy import DummyRegressor
 from sklearn.model_selection.tests.common import OneTimeSplitter
 from sklearn.model_selection.tests.test_search import FailingClassifier
 from sklearn.multiclass import OneVsRestClassifier
@@ -2848,3 +2849,13 @@ def test_cross_validate_array_api_mixed_inputs(
             cv=2,
             error_score="raise",
         )
+
+def test_permutation_test_score_constant_predictor_pvalue_is_one():
+    X = np.arange(10).reshape(-1, 1)
+    y = [0.5, 1.0, 0.7, 0.6, 1.3, 0.7, 0.3, 0.2, 1.0, 0.3]
+    _, _, pvalue = permutation_test_score(
+        DummyRegressor(strategy="constant", constant=0),
+        X, y, scoring="neg_mean_squared_error",
+        cv=5, n_permutations=999, random_state=0,
+    )
+    assert pvalue == 1.0
