@@ -59,7 +59,7 @@ from sklearn.utils._array_api import (
 from sklearn.utils._indexing import _array_indexing
 from sklearn.utils._param_validation import Hidden, Interval, StrOptions
 from sklearn.utils.deprecation import deprecated
-from sklearn.utils.extmath import row_norms, softmax
+from sklearn.utils.extmath import softmax
 from sklearn.utils.fixes import (
     _get_additional_lbfgs_options_dict,
     _is_gil_enabled,
@@ -182,7 +182,6 @@ class _LbfgsCallbackBridge:
         estimator,
         X,
         y,
-        metadata,
         w0,
         *,
         n_classes,
@@ -191,12 +190,13 @@ class _LbfgsCallbackBridge:
         coefs_order,
         xp,
         device,
+        callback_params,
     ):
         self._callback_ctx = callback_ctx
         self._estimator = estimator
         self._X = X
         self._y = y
-        self._metadata = metadata
+        self._callback_params = callback_params
         self.stopped_by_callback = False
         self._coef_kwargs = dict(
             n_classes=n_classes,
@@ -217,8 +217,8 @@ class _LbfgsCallbackBridge:
             estimator=self._estimator,
             X=self._X,
             y=self._y,
-            metadata=self._metadata,
             reconstruction_attributes={"coef_": coef, "intercept_": intercept},
+            metadata=self._callback_params.on_fit_task_begin,
         )
         return ctx
 
@@ -229,8 +229,8 @@ class _LbfgsCallbackBridge:
             estimator=self._estimator,
             X=self._X,
             y=self._y,
-            metadata=self._metadata,
             reconstruction_attributes={"coef_": coef, "intercept_": intercept},
+            metadata=self._callback_params.on_fit_task_end,
         ):
             self.stopped_by_callback = True
             # The subcontext has been ended, there is nothing left for close.
@@ -298,10 +298,10 @@ def _logistic_regression_path(
     intercept_scaling=1.0,
     random_state=None,
     check_input=True,
-    max_squared_sum=None,
     sample_weight=None,
     n_threads=1,
     callback_ctx=None,
+    callback_params=None,
     estimator=None,
 ):
     """Compute a Logistic Regression model for a list of regularization
@@ -397,11 +397,6 @@ def _logistic_regression_path(
     check_input : bool, default=True
         If False, the input arrays X and y (and sample_weight) will not be checked.
 
-    max_squared_sum : float, default=None
-        Maximum squared sum of X over samples. Used only in SAG solver.
-        If None, it will be computed, going through all the samples.
-        The value should be precomputed to speed up cross validation.
-
     sample_weight : array-like of shape (n_samples,), default=None
         Array of weights that are assigned to individual samples.
         If not provided, then each sample is given unit weight.
@@ -412,6 +407,9 @@ def _logistic_regression_path(
     callback_ctx : CallbackContext or None, default=None
         The callback context of the fit task calling this function. If set to None, the
         callbacks will not be invoked.
+
+    callback_params : Bunch or None, default=None
+        The metadata routed towards the callbacks.
 
     estimator : estimator instance or None, default=None
         The estimator instance in which fit this function is called, forwarded to the
@@ -630,9 +628,6 @@ def _logistic_regression_path(
     coefs = list()
     n_iter = xp.zeros(len(alphas), dtype=xp.int32, device=device)
     coefs_order = "C" if not _is_numpy_namespace(xp) else "K"
-    callback_metadata = (
-        {"sample_weight": sample_weight} if sample_weight is not None else None
-    )
     for i, (alpha, C) in enumerate(zip(alphas, Cs)):
         if use_alpha:
             l2_reg_strength = alpha / sw_sum
@@ -654,8 +649,8 @@ def _logistic_regression_path(
                     estimator,
                     X,
                     y,
-                    callback_metadata,
                     w0,
+                    callback_params=callback_params,
                     n_classes=n_classes,
                     is_binary=is_binary,
                     fit_intercept=fit_intercept,
@@ -798,7 +793,6 @@ def _logistic_regression_path(
                 verbose,
                 random_state,
                 False,
-                max_squared_sum,
                 warm_start_sag,
                 is_saga=(solver == "saga"),
             )
@@ -864,7 +858,6 @@ def _log_reg_scoring_path(
     dual,
     intercept_scaling,
     random_state,
-    max_squared_sum,
     sample_weight,
     score_params,
 ):
@@ -957,11 +950,6 @@ def _log_reg_scoring_path(
         Used when ``solver`` == 'sag', 'saga' or 'liblinear' to shuffle the
         data. See :term:`Glossary <random_state>` for details.
 
-    max_squared_sum : float
-        Maximum squared sum of X over samples. Used only in SAG solver.
-        If None, it will be computed, going through all the samples.
-        The value should be precomputed to speed up cross validation.
-
     sample_weight : array-like of shape (n_samples,)
         Array of weights that are assigned to individual samples.
         If not provided, then each sample is given unit weight.
@@ -1035,7 +1023,6 @@ def _log_reg_scoring_path(
         intercept_scaling=intercept_scaling,
         random_state=random_state,
         check_input=False,
-        max_squared_sum=max_squared_sum,
         sample_weight=sw_train,
         callback_ctx=None,
         estimator=None,
@@ -1526,7 +1513,7 @@ class LogisticRegression(
         return super().set_callbacks(*callbacks)
 
     @_fit_context(prefer_skip_nested_validation=True)
-    def fit(self, X, y, sample_weight=None):
+    def fit(self, X, y, sample_weight=None, **params):
         """
         Fit the model according to the given training data.
 
@@ -1543,6 +1530,9 @@ class LogisticRegression(
             Array of weights that are assigned to individual samples.
             If not provided, then each sample is given unit weight.
 
+        **params : dict
+            Parameters safely routed to the callbacks if `enable_metadata_routing=True`.
+
         Returns
         -------
         self
@@ -1552,6 +1542,8 @@ class LogisticRegression(
         -----
         The SAGA solver supports both float64 and float32 bit arrays.
         """
+        _raise_for_params(params, self, "fit")
+
         depr_msg = (
             "'C' was deprecated in version 1.10 and will be removed in 1.14. "
             "Use alpha instead. "
@@ -1670,11 +1662,19 @@ class LogisticRegression(
         # callback logic.
         max_subtasks = max(self.max_iter, 1) + 1
         callback_ctx = self._init_callback_context(max_subtasks=max_subtasks)
-        callback_metadata = (
-            {"sample_weight": sample_weight} if sample_weight is not None else None
-        )
+        if _routing_enabled():
+            routed_params = process_routing(
+                self, "fit", sample_weight=sample_weight, **params
+            )
+        else:
+            routed_params = _manual_routing(
+                {"callback": self._get_manual_callback_params(sample_weight)}
+            )
         callback_ctx.call_on_fit_task_begin(
-            estimator=self, X=X, y=y, metadata=callback_metadata
+            estimator=self,
+            X=X,
+            y=y,
+            metadata=routed_params.callback.on_fit_task_begin,
         )
 
         if self.solver_ == "liblinear":
@@ -1691,11 +1691,6 @@ class LogisticRegression(
                     "value > 1e30 results in a frozen fit. Please choose another "
                     "solver or rescale the input X."
                 )
-
-        if self.solver_ in ["sag", "saga"]:
-            max_squared_sum = row_norms(X, squared=True).max()
-        else:
-            max_squared_sum = None
 
         if self.warm_start:
             warm_start_coef = getattr(self, "coef_", None)
@@ -1730,10 +1725,10 @@ class LogisticRegression(
             random_state=self.random_state,
             coef=warm_start_coef,
             intercept_scaling=intercept_scaling,
-            max_squared_sum=max_squared_sum,
             sample_weight=sample_weight,
             n_threads=n_threads,
             callback_ctx=callback_ctx,
+            callback_params=routed_params.callback,
             estimator=self,
         )
 
@@ -1758,8 +1753,8 @@ class LogisticRegression(
             estimator=self,
             X=X,
             y=y,
-            metadata=callback_metadata,
             reconstruction_attributes={},
+            metadata=routed_params.callback.on_fit_task_end,
         )
 
         return self
@@ -2500,11 +2495,6 @@ class LogisticRegressionCV(LogisticRegression, LinearClassifierMixin, BaseEstima
                 )
             X = sparse.csr_array(X)
 
-        if self.solver_ in ["sag", "saga"]:
-            max_squared_sum = row_norms(X, squared=True).max()
-        else:
-            max_squared_sum = None
-
         if _routing_enabled():
             routed_params = process_routing(
                 self,
@@ -2553,7 +2543,6 @@ class LogisticRegressionCV(LogisticRegression, LinearClassifierMixin, BaseEstima
                 scoring=scoring,
                 intercept_scaling=intercept_scaling,
                 random_state=self.random_state,
-                max_squared_sum=max_squared_sum,
                 sample_weight=sample_weight,
                 score_params=routed_params.scorer.score,
             )
@@ -2669,7 +2658,6 @@ class LogisticRegressionCV(LogisticRegression, LinearClassifierMixin, BaseEstima
                 verbose=max(0, self.verbose - 1),
                 random_state=self.random_state,
                 check_input=False,
-                max_squared_sum=max_squared_sum,
                 sample_weight=sample_weight,
             )
             w = w[0, ...]

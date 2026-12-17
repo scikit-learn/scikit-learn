@@ -5,15 +5,15 @@ channels:
   - conda-forge
 dependencies:
   - python=3.12
-  - numpy=1.26.0  # min
+  - numpy=1.26.3  # min
   - blas
-  - scipy=1.11.4  # min
+  - scipy=1.12.0  # min
   - cython=3.1.2  # min
   - joblib
   - narwhals
   - threadpoolctl
   - matplotlib=3.8.0  # min
-  - pandas=2.1.3  # min
+  - pandas=2.2.0  # min
   - rich=14.1.0  # min
   - pyamg=5.1.0  # min
   - pytest
@@ -31,7 +31,7 @@ dependencies:
   - sphinx-copybutton=0.5.2  # min
   - numpydoc=1.2.0  # min
   - plotly=5.24.0  # min
-  - polars=1.12.0  # min
+  - polars=1.16.0  # min
   - pooch=1.8.0  # min
   - sphinxext-opengraph=0.9.1  # min
   - sphinx-remove-toctrees=1.0.0.post1  # min
