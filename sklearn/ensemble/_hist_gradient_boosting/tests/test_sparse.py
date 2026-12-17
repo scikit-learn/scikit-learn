@@ -422,3 +422,26 @@ def test_sparse_splitter_and_histogram_accept_int64_indices():
         random_state=0,
     ).fit(X, y)
     np.testing.assert_allclose(model.predict_proba(X), model.predict_proba(X.toarray()))
+
+
+def test_sparse_partition_with_negative_bins():
+    # The bins below the zero bin have a different sparse encoding. A second
+    # split exposes incorrect sample assignments made by the first split.
+    X = np.repeat([-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0], 10).reshape(-1, 1)
+    y = np.repeat([4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0], 10)
+    params = dict(
+        max_iter=1,
+        max_leaf_nodes=3,
+        min_samples_leaf=1,
+        learning_rate=1,
+        early_stopping=False,
+        random_state=0,
+    )
+    dense = HistGradientBoostingRegressor(**params).fit(X, y)
+    sparse_X = sparse.csr_matrix(X)
+    sparse_model = HistGradientBoostingRegressor(**params).fit(sparse_X, y)
+    np.testing.assert_allclose(sparse_model.predict(sparse_X), dense.predict(X))
+    assert_array_equal(
+        sparse_model._predictors[0][0].nodes["count"],
+        dense._predictors[0][0].nodes["count"],
+    )
