@@ -19,6 +19,7 @@ from sklearn.datasets import (
     make_multilabel_classification,
     make_regression,
 )
+from sklearn.ensemble import BaggingClassifier
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import PoissonRegressor
 from sklearn.metrics import roc_auc_score
@@ -1082,6 +1083,78 @@ def test_mlp_sample_weight_with_early_stopping():
 
     m2 = MLPRegressor(**params).fit(X, y, sample_weight=None)
     assert_allclose(m1.predict(X), m2.predict(X))
+
+
+def test_mlp_sample_weight_zero_rows():
+    # Non-regression test for #35381: a minibatch that holds only
+    # zero-weight rows has a zero weight sum, and the per-batch loss used to
+    # divide by it (ZeroDivisionError from np.average). With shuffle off and
+    # the weighted rows at the end, the first minibatch is guaranteed to
+    # hold only zero-weight rows.
+    X, y = make_classification(
+        n_samples=300, n_features=6, n_informative=4, random_state=0
+    )
+    sample_weight = np.zeros(300)
+    sample_weight[-5:] = 1.0
+    mlp = MLPClassifier(
+        hidden_layer_sizes=(4,),
+        solver="adam",
+        max_iter=3,
+        batch_size=200,
+        shuffle=False,
+        random_state=0,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        mlp.fit(X, y, sample_weight=sample_weight)
+    assert mlp.n_iter_ == 3
+
+
+@pytest.mark.parametrize("MLPEstimator", [MLPClassifier, MLPRegressor])
+def test_mlp_sample_weight_zero_rows_equivalent_to_subset(MLPEstimator):
+    # Dropping the zero-weight rows must not change the fit: the rows kept
+    # after the drop are exactly the rows the subset fit sees.
+    if MLPEstimator is MLPClassifier:
+        X, y = make_classification(
+            n_samples=120, n_features=6, n_informative=4, random_state=0
+        )
+    else:
+        X, y = make_regression(
+            n_samples=120, n_features=6, n_informative=2, random_state=0
+        )
+    sample_weight = np.ones(120)
+    sample_weight[:10] = 0.0
+    params = dict(
+        hidden_layer_sizes=(4,),
+        solver="adam",
+        max_iter=5,
+        random_state=0,
+    )
+    mlp_zeroed = MLPEstimator(**params).fit(X, y, sample_weight=sample_weight)
+    mlp_subset = MLPEstimator(**params).fit(X[10:], y[10:])
+    for coef_zeroed, coef_subset in zip(mlp_zeroed.coefs_, mlp_subset.coefs_):
+        assert_allclose(coef_zeroed, coef_subset)
+    for intercept_zeroed, intercept_subset in zip(
+        mlp_zeroed.intercepts_, mlp_subset.intercepts_
+    ):
+        assert_allclose(intercept_zeroed, intercept_subset)
+
+
+def test_mlp_sample_weight_zero_rows_bagging():
+    # The reported entry point for #35381: BaggingClassifier with a small
+    # max_samples weights only the drawn rows (bincount of the drawn
+    # indices, zero elsewhere) and used to raise ZeroDivisionError from the
+    # MLP estimator.
+    bag = BaggingClassifier(
+        estimator=MLPClassifier(hidden_layer_sizes=(4,), max_iter=5, random_state=0),
+        n_estimators=2,
+        max_samples=10,
+        random_state=0,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        bag.fit(X_digits_binary, y_digits_binary)
+    assert bag.score(X_digits_binary, y_digits_binary) > 0.0
 
 
 def test_mlp_vs_poisson_glm_equivalent(global_random_seed):

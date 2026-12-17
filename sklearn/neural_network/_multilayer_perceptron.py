@@ -476,6 +476,17 @@ class BaseMultilayerPerceptron(BaseEstimator, ABC):
         n_samples, n_features = X.shape
         if sample_weight is not None:
             sample_weight = _check_sample_weight(sample_weight, X)
+            # Rows with zero weight contribute nothing to the loss, but a
+            # minibatch holding only zero-weight rows has a zero weight sum,
+            # which the per-batch loss divides by (ZeroDivisionError from
+            # np.average). Bagging with a small max_samples reaches this: it
+            # weights only the drawn rows and passes zeros for the rest. Drop
+            # the zero-weight rows instead of special-casing every batch.
+            if np.any(sample_weight == 0):
+                keep = sample_weight != 0
+                X = X[keep]
+                y = y[keep]
+                sample_weight = sample_weight[keep]
 
         # Ensure y is 2D
         if y.ndim == 1:

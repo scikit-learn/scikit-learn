@@ -1,0 +1,5 @@
+- :class:`neural_network.MLPClassifier` and :class:`neural_network.MLPRegressor` no
+  longer raise a ``ZeroDivisionError`` when a minibatch contains only zero-weight
+  rows, e.g. when fit as the estimator of a :class:`ensemble.BaggingClassifier`
+  with a small ``max_samples``. Zero-weight rows are now dropped before training.
+  By :user:`iTz-AmiR <Daronely>`.
