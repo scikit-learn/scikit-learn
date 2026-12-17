@@ -37,7 +37,7 @@ def _get_threadlocal_config():
 
 def _validate_default_callbacks(callbacks):
     """Utility to validate the callbacks to be set as default callbacks."""
-    from sklearn.callback._base import _BaseCallback
+    from sklearn.callback._base import BaseCallback
 
     if not isinstance(callbacks, (tuple, list)):
         raise TypeError(
@@ -50,7 +50,7 @@ def _validate_default_callbacks(callbacks):
             is_valid = cb == "progressbar"
         else:
             # isinstance for a Protocol returns True for classes too.
-            is_valid = isinstance(cb, _BaseCallback) and not isinstance(cb, type)
+            is_valid = isinstance(cb, BaseCallback) and not isinstance(cb, type)
 
         if not is_valid:
             raise ValueError(
