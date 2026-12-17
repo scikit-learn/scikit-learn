@@ -1086,10 +1086,11 @@ class _BaseRidge(LinearModel, metaclass=ABCMeta):
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
-        # With `positive=True`, "auto" resolves to "lbfgs", which does not support
-        # array API inputs.
+        # When `positive` constrains any coefficient, "auto" resolves to "lbfgs",
+        # which does not support array API inputs.
         supported_solver = self.solver in ("auto", "svd", "cholesky")
-        tags.array_api_support = supported_solver and not self.positive
+        positive = bool(np.any(self.positive))
+        tags.array_api_support = supported_solver and not positive
         tags.input_tags.sparse = (self.solver != "svd") and (
             self.solver != "cholesky" or not self.fit_intercept
         )
