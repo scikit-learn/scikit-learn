@@ -73,11 +73,11 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
         # process-local — the callback runs in slightly degraded mode but does not
         # crash.
         renderer = _RichProgressRenderer(auto_refresh=not _IS_WASM)
-        renderer.start()
         self._channels[context.root_uuid] = Channel(
             message_consumer=renderer.handle_message
         )
         _run_renderers[context.root_uuid] = renderer
+        renderer.start()
 
     def on_fit_task_begin(self, estimator, context):
         """Method called at the beginning of each fit task of the estimator.
@@ -140,12 +140,16 @@ class ProgressBar(AutoPropagatedCallbackMixin, FitCallback):
         if context.root_uuid in self._disabled_runs:
             self._disabled_runs.remove(context.root_uuid)
         else:
-            # Fit is finished. Close the channel, flush the final state, and stop the
-            # renderer.
-            self._channels.pop(context.root_uuid).close()
-            renderer = _run_renderers.pop(context.root_uuid)
-            renderer.refresh()
-            renderer.stop()
+            # Fit is finished, or `setup` failed part way through. Close the channel,
+            # flush the final state, and stop the renderer. Entries may be missing if
+            # `setup` failed before registering them.
+            channel = self._channels.pop(context.root_uuid, None)
+            if channel is not None:
+                channel.close()
+            renderer = _run_renderers.pop(context.root_uuid, None)
+            if renderer is not None:
+                renderer.refresh()
+                renderer.stop()
 
 
 @lru_cache(maxsize=1)
@@ -261,7 +265,7 @@ class _RichProgressRenderer:
         console = (
             Console(force_jupyter=False, color_system="truecolor")
             if self._use_ipython_display
-            else None
+            else Console()
         )
         self.progress_ctx = _Progress(
             TextColumn("[progress.description]{task.description}"),
