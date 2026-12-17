@@ -512,7 +512,9 @@ class SparseCoefMixin:
         """
         msg = "Estimator, %(name)s, must be fitted before sparsifying."
         check_is_fitted(self, msg=msg)
-        self.coef_ = _align_api_if_sparse(sp.csr_array(self.coef_))
+        # Make a 1d coef_ 2d. With a 1d sparse coef_, predict fails for sparse X.
+        coef = self.coef_ if sp.issparse(self.coef_) else np.atleast_2d(self.coef_)
+        self.coef_ = _align_api_if_sparse(sp.csr_array(coef))
         return self
 
 
