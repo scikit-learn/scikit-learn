@@ -1711,9 +1711,9 @@ def permutation_test_score(
         )
         for _ in range(n_permutations)
     )
-    
+
     permutation_scores = np.array(permutation_scores)
-    
+
     # Scores equal up to floating-point round-off are ties, and ties count as
     # "as good or better" in the p-value definition (Ojala & Garriga, Test 1).
     scale = max(np.max(np.abs(permutation_scores)), abs(score))
