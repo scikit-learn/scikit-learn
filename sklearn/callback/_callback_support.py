@@ -188,7 +188,7 @@ class CallbackSupportMixin:
             default_callbacks = [
                 cb
                 for cb in default_callbacks
-                if not isinstance(cb, AutoPropagatedCallback)
+                if not isinstance(cb, AutoPropagatedCallbackMixin)
             ]
         # Default callbacks come first so that the explicitly registered ones take
         # precedence when the order matters, e.g. for the progress bar.
