@@ -617,7 +617,8 @@ def test_check_array_dataframe_dtypes(
 ):
     """Check that the dtype is treated the same for all dataframe libraries.
 
-    Non-regression test for gh-33294.
+    The dtype of the input is preserved if possible. Only integers and booleans with
+    missing values need a conversion to float64.
     """
     if constructor is _pyarrow:
         pytest.importorskip("pyarrow")
