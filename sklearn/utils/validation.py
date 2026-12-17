@@ -671,58 +671,61 @@ def _check_estimator_name(estimator):
     return None
 
 
-def _pandas_dtype_needs_early_conversion(pd_dtype):
-    """Return True if pandas extension pd_dtype need to be converted early."""
-    # Check these early for pandas versions without extension dtypes
-    from pandas import SparseDtype
-    from pandas.api.types import (
-        is_bool_dtype,
-        is_float_dtype,
-        is_integer_dtype,
-    )
+def _as_numpy_dtype(dtype):
+    """Return the NumPy dtype corresponding to a pandas or narwhals dtype.
 
-    if is_bool_dtype(pd_dtype):
-        # bool and extension booleans need early conversion because __array__
-        # converts mixed dtype dataframes into object dtypes
-        return True
+    Return None if there is no such dtype, e.g. for non-numeric categories.
+    """
+    if isinstance(dtype, np.dtype):
+        return dtype
 
-    if isinstance(pd_dtype, SparseDtype):
-        # Sparse arrays will be converted later in `check_array`
-        return False
+    if hasattr(dtype, "is_numeric"):  # narwhals
+        if dtype.is_temporal() and dtype != nw.Time:
+            return np.dtype("m8" if dtype == nw.Duration else "M8")
+        if dtype == nw.Decimal:
+            return np.dtype(object)
+        name = "bool" if dtype == nw.Boolean else str(dtype).lower()
+        return np.dtype(name) if name in np.sctypeDict else None
+
+    from pandas import CategoricalDtype, SparseDtype, StringDtype
+
+    if isinstance(dtype, StringDtype):
+        return np.dtype(object)
+    if isinstance(dtype, CategoricalDtype):
+        dtype = _as_numpy_dtype(dtype.categories.dtype)
+        return dtype if dtype is not None and dtype.kind in "biuf" else None
+    if isinstance(dtype, SparseDtype):
+        return dtype.subtype
+    # Nullable and pyarrow backed dtypes
+    dtype = getattr(dtype, "numpy_dtype", None)
+    return None if dtype is None or dtype.kind == "U" else dtype
+
+
+def _get_dataframe_dtype(array_nw, dtypes):
+    """Return the common NumPy dtype of a narwhals DataFrame or Series.
+
+    `dtypes` are the pandas or narwhals dtypes of the columns. Return None if there is
+    no corresponding NumPy dtype.
+    """
+    np_dtypes = {_as_numpy_dtype(dtype) for dtype in dtypes}
+    if np.dtype(object) in np_dtypes:
+        return np.dtype(object)
+    if None in np_dtypes or not np_dtypes:
+        return None
 
     try:
-        from pandas.api.types import is_extension_array_dtype
-    except ImportError:
-        return False
+        np_dtype = np.result_type(*np_dtypes)
+    except TypeError:  # mix of numeric and temporal dtypes
+        return np.dtype(object)
 
-    if isinstance(pd_dtype, SparseDtype) or not is_extension_array_dtype(pd_dtype):
-        # Sparse arrays will be converted later in `check_array`
-        # Only handle extension arrays for integer and floats
-        return False
-    elif is_float_dtype(pd_dtype):
-        # Float ndarrays can normally support nans. They need to be converted
-        # first to map pd.NA to np.nan
-        return True
-    elif is_integer_dtype(pd_dtype):
-        # XXX: Warn when converting from a high integer to a float
-        return True
-
-    return False
-
-
-def _is_pandas_string_dtype(dtype):
-    """Return True if dtype is a pandas StringDtype."""
-    try:
-        from pandas import StringDtype
-
-        return isinstance(dtype, StringDtype)
-    except ImportError:
-        return False
-
-
-def _is_extension_array_dtype(array):
-    # Pandas extension arrays have a dtype with an na_value
-    return hasattr(array, "dtype") and hasattr(array.dtype, "na_value")
+    if np_dtype.kind in "biu" and not all(isinstance(d, np.dtype) for d in dtypes):
+        # Missing values need a floating point dtype.
+        null_count = array_nw.null_count()
+        if len(array_nw.shape) == 2:
+            null_count = null_count.to_numpy().sum()
+        if null_count > 0:
+            return np.dtype(np.float64)
+    return np_dtype
 
 
 def check_array(
@@ -871,73 +874,47 @@ def check_array(
         # not a data type (e.g. a column named dtype in a pandas DataFrame)
         dtype_orig = None
 
-    # check if the object contains several dtypes (typically a pandas
-    # DataFrame), and store them. If not, store None.
-    dtypes_orig = None
-    pandas_requires_conversion = False
     # track if we have a Series-like object to raise a better error message
     type_if_series = None
-    # For dataframes, use narwhals
-    if _nw_is_into_df_or_series(array):
-        array_df = nw.from_native(array, allow_series=True)
-    else:
-        array_df = None
-
-    # pandas.DataFrame may have sparse columns
     is_pandas_fully_sparse_df = False
-    if (
-        array_df is not None
-        and array_df.implementation.is_pandas()
-        and len(array_df.shape) >= 2
-    ):
-        # Throw warning if some columns are sparse. If all columns are sparse, then
-        # array.sparse exists and sparsity will be preserved (later).
-        from pandas import SparseDtype
+    pandas_requires_conversion = False
 
-        def is_pd_sparse(dtype):
-            return isinstance(dtype, SparseDtype)
+    if not _nw_is_into_df_or_series(array) and hasattr(dtype_orig, "na_value"):
+        # array is a pandas extension array.
+        import pandas as pd
 
-        # Note that array may be a narwhals.DataFrame backed by a pandas.DataFrame.
-        array = df_pandas = array_df.to_native()
-        if hasattr(df_pandas, "sparse") and df_pandas.dtypes.apply(is_pd_sparse).all():
-            # All columns of the pandas.DataFrame are sparse. Note that the `sparse`
-            # attribute is not a guaranteed detection for all sparse columns.
-            is_pandas_fully_sparse_df = True
-        elif df_pandas.dtypes.apply(is_pd_sparse).any():
-            warnings.warn(
-                "pandas.DataFrame with sparse columns found."
-                "It will be converted to a dense numpy array."
-            )
-
-        dtypes_orig = list(df_pandas.dtypes)
-        pandas_requires_conversion = any(
-            _pandas_dtype_needs_early_conversion(i) for i in dtypes_orig
-        )
-        has_pandas_string = any(_is_pandas_string_dtype(d) for d in dtypes_orig)
-        if all(isinstance(dtype_iter, np.dtype) for dtype_iter in dtypes_orig):
-            dtype_orig = np.result_type(*dtypes_orig)
-        elif has_pandas_string:
-            # Force object if any of the dtypes is a StringDtype.
-            dtype_orig = object
-        elif pandas_requires_conversion and any(d == object for d in dtypes_orig):
-            # Force object if any of the dtypes is an object
-            dtype_orig = object
-
-    elif (_is_extension_array_dtype(array) or hasattr(array, "iloc")) and hasattr(
-        array, "dtype"
-    ):
-        # array is a pandas series or a pandas array.
         type_if_series = type(array)
-        pandas_requires_conversion = _pandas_dtype_needs_early_conversion(array.dtype)
-        if isinstance(array.dtype, np.dtype):
-            dtype_orig = array.dtype
-        elif _is_pandas_string_dtype(array.dtype):
-            # pandas 3 uses StringDtype for string columns instead of object.
-            # Treat as object so that dtype_numeric detection works correctly.
-            dtype_orig = object
+        array = pd.Series(array)
+
+    is_df_or_series = _nw_is_into_df_or_series(array)
+    if is_df_or_series:
+        array_nw = nw.from_native(array, allow_series=True)
+        is_df = len(array_nw.shape) == 2
+        if array_nw.implementation.is_pandas():
+            from pandas import SparseDtype
+
+            # Note that array may be a narwhals.DataFrame backed by a pandas.DataFrame.
+            array = array_nw.to_native()
+            dtypes_orig = set(array.dtypes) if is_df else {array.dtype}
+            if not is_df and type_if_series is None:
+                type_if_series = type(array)
+
+            # If all columns are sparse, sparsity will be preserved (later).
+            is_sparse = [isinstance(d, SparseDtype) for d in dtypes_orig]
+            is_pandas_fully_sparse_df = is_df and any(is_sparse) and all(is_sparse)
+            if is_df and any(is_sparse) and not is_pandas_fully_sparse_df:
+                warnings.warn(
+                    "pandas.DataFrame with sparse columns found."
+                    "It will be converted to a dense numpy array."
+                )
+            # - __array__ converts bool mixed with other dtypes to object.
+            # - Nullable dtypes need to map pd.NA to np.nan.
+            pandas_requires_conversion = any(
+                d == bool or hasattr(d, "numpy_dtype") for d in dtypes_orig
+            )
         else:
-            # Set to None to let array.astype work out the best dtype
-            dtype_orig = None
+            dtypes_orig = set(array_nw.schema.values()) if is_df else {array_nw.dtype}
+        dtype_orig = _get_dataframe_dtype(array_nw, dtypes_orig)
 
     if dtype_numeric:
         if dtype_orig is not None and (
@@ -958,14 +935,11 @@ def check_array(
             # list of accepted types.
             dtype = dtype[0]
 
-    if pandas_requires_conversion:
-        # pandas dataframe requires conversion earlier to handle extension dtypes with
-        # nans
-        # Use the original dtype for conversion if dtype is None
-        new_dtype = dtype_orig if dtype is None else dtype
-        array = array.astype(new_dtype)
-        # Since we converted here, we do not need to convert again later
-        dtype = None
+    if is_df_or_series and dtype is None and getattr(dtype_orig, "kind", "O") in "biuf":
+        dtype = dtype_orig
+
+    if pandas_requires_conversion and dtype is not None:
+        array = array.astype(dtype)
 
     if ensure_all_finite not in (True, False, "allow-nan"):
         raise ValueError(
@@ -983,7 +957,7 @@ def check_array(
     # When all dataframe columns are sparse, convert to a sparse array
     if is_pandas_fully_sparse_df:
         # DataFrame.sparse only supports `to_coo`
-        array = df_pandas.sparse.to_coo()
+        array = array.sparse.to_coo()
 
     if sp.issparse(array):
         _ensure_no_complex_data(array)
