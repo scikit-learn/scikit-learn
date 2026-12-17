@@ -110,6 +110,7 @@ class CallbackContext:
         new_ctx._callbacks = getattr(estimator, "_skl_callbacks", [])
         new_ctx._default_callbacks = list(
             getattr(estimator, "_skl_default_callbacks", [])
+        )
         new_ctx._callbacks_routing = (
             get_routing_for_object(new_ctx._callbacks)
             if new_ctx._callbacks and _routing_enabled()
