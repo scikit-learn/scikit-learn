@@ -1,5 +1,6 @@
 import copyreg
 import io
+import math
 import pickle
 import re
 import sys
@@ -14,6 +15,7 @@ from joblib.numpy_pickle import NumpyPickler
 from numpy.testing import assert_allclose, assert_array_equal
 
 import sklearn.ensemble._hist_gradient_boosting.gradient_boosting as hgb_module
+from sklearn import config_context
 from sklearn._loss.loss import (
     AbsoluteError,
     HalfBinomialLoss,
@@ -41,6 +43,7 @@ from sklearn.utils import check_random_state, shuffle
 from sklearn.utils._openmp_helpers import _openmp_effective_n_threads
 from sklearn.utils._testing import _convert_container
 from sklearn.utils.fixes import _IS_32BIT
+from sklearn.utils.metadata_routing import get_routing_for_object
 
 n_threads = _openmp_effective_n_threads()
 
@@ -1016,10 +1019,7 @@ def test_staged_predict(HistGradientBoosting, X, y):
     "Est", (HistGradientBoostingRegressor, HistGradientBoostingClassifier)
 )
 @pytest.mark.parametrize("bool_categorical_parameter", [True, False])
-@pytest.mark.parametrize("missing_value", [np.nan, -1])
-def test_unknown_categories_nan(
-    insert_missing, Est, bool_categorical_parameter, missing_value
-):
+def test_unknown_categories_nan(insert_missing, Est, bool_categorical_parameter):
     # Make sure no error is raised at predict if a category wasn't seen during
     # fit. We also make sure they're treated as nans.
 
@@ -1039,7 +1039,7 @@ def test_unknown_categories_nan(
     if insert_missing:
         mask = rng.binomial(1, 0.01, size=X.shape).astype(bool)
         assert mask.sum() > 0
-        X[mask] = missing_value
+        X[mask] = np.nan
 
     est = Est(max_iter=20, categorical_features=categorical_features).fit(X, y)
     assert_array_equal(est.is_categorical_, [False, True])
@@ -1048,7 +1048,7 @@ def test_unknown_categories_nan(
     # unknown categories will be treated as nans
     X_test = np.zeros((10, X.shape[1]), dtype=float)
     X_test[:5, 1] = 30
-    X_test[5:, 1] = missing_value
+    X_test[5:, 1] = np.nan
     assert len(np.unique(est.predict(X_test))) == 1
 
 
@@ -1429,10 +1429,12 @@ def test_class_weights():
     )
 
 
-def test_unknown_category_that_are_negative():
-    """Check that unknown categories that are negative does not error.
+def test_unknown_category_at_predict_time_is_treated_as_missing():
+    """Check that categories unseen at fit time do not error, and are treated
+    like a missing category regardless of their sign.
 
-    Non-regression test for #24274.
+    We used to have a special treatment for negative value:
+    see https://github.com/scikit-learn/scikit-learn/pull/34663/
     """
     rng = np.random.RandomState(42)
     n_samples = 1000
@@ -1446,12 +1448,14 @@ def test_unknown_category_that_are_negative():
         max_iter=10,
     ).fit(X, y)
 
-    # Check that negative values from the second column are treated like a
-    # missing category
+    # Categories unseen at fit time (whether negative or positive) are
+    # treated like a missing category.
     X_test_neg = np.asarray([[1, -2], [3, -4]])
+    X_test_pos = np.asarray([[1, 99], [3, 77]])
     X_test_nan = np.asarray([[1, np.nan], [3, np.nan]])
 
     assert_allclose(hist.predict(X_test_neg), hist.predict(X_test_nan))
+    assert_allclose(hist.predict(X_test_pos), hist.predict(X_test_nan))
 
 
 @pytest.mark.parametrize(
@@ -1545,6 +1549,20 @@ def test_X_val_raises_with_early_stopping_false():
     ):
         HistGradientBoostingRegressor(early_stopping=False).fit(
             X, y, X_val=X_val, y_val=y_val
+        )
+
+
+@pytest.mark.parametrize(
+    "HistGradientBoosting",
+    (HistGradientBoostingClassifier, HistGradientBoostingRegressor),
+)
+def test_X_val_auto_request_hgb(HistGradientBoosting):
+    """Test that HGB* correctly sets auto-requests on the validation set."""
+    with config_context(enable_metadata_auto_requests=True):
+        hist = HistGradientBoosting()
+        assert all(
+            get_routing_for_object(hist).fit.requests[k] is True
+            for k in ("X_val", "y_val", "sample_weight_val")
         )
 
 
@@ -1762,3 +1780,147 @@ def test_pandas_nullable_dtype():
 
     clf = HistGradientBoostingClassifier()
     clf.fit(X, y)
+
+
+def _get_heuristic_n_threads(max_n_threads, n_samples, n_features):
+    return hgb_module.BaseHistGradientBoosting._get_heuristic_optimal_n_threads(
+        max_n_threads, n_samples, n_features
+    )
+
+
+@pytest.mark.parametrize(
+    "max_n_threads, n_samples, n_features",
+    [
+        (1, 1, 1),
+        (1, 10**7, 1000),
+        (64, 1, 1),
+        (8, 10, 2),
+        (8, 10**7, 2),
+        (32, 10**5, 500),
+    ],
+)
+def test_get_heuristic_optimal_n_threads_bounds(max_n_threads, n_samples, n_features):
+    # The heuristic should never recommend using fewer than 1 thread, nor more
+    # than the threads actually available.
+    n_threads = _get_heuristic_n_threads(max_n_threads, n_samples, n_features)
+    assert isinstance(n_threads, int)
+    assert 1 <= n_threads <= max_n_threads
+
+
+def test_get_heuristic_optimal_n_threads_max_n_threads_one():
+    # However large the workload, there is nothing to parallelize over when
+    # only one thread is available.
+    for n_samples, n_features in [(1, 1), (10**7, 1), (1, 1000), (10**7, 1000)]:
+        assert _get_heuristic_n_threads(1, n_samples, n_features) == 1
+
+
+@pytest.mark.parametrize(
+    "max_n_threads, n_samples, n_features", [(64, 1, 1), (32, 100, 5), (16, 1000, 1)]
+)
+def test_get_heuristic_optimal_n_threads_tiny_workload(
+    max_n_threads, n_samples, n_features
+):
+    # On such small workloads, thread management overhead would dominate,
+    # whatever the thread budget and the OpenMP wait policy.
+    assert _get_heuristic_n_threads(max_n_threads, n_samples, n_features) == 1
+
+
+@pytest.mark.parametrize(
+    "n_samples, n_features",
+    [(10**4, 9), (10**5, 17), (10**5, 100), (10**6, 9), (10**6, 100)],
+)
+def test_get_heuristic_optimal_n_threads_monotonic_in_max_n_threads(
+    n_samples, n_features
+):
+    # Making more threads available should never make the heuristic
+    # recommend fewer threads.
+    n_threads_by_max_n_threads = [
+        _get_heuristic_n_threads(max_n_threads, n_samples, n_features)
+        for max_n_threads in range(1, 129)
+    ]
+    assert n_threads_by_max_n_threads == sorted(n_threads_by_max_n_threads)
+
+
+@pytest.mark.parametrize("max_n_threads", [3, 10, 17, 32, 64])
+@pytest.mark.parametrize("active", [True, False])
+def test_feature_thread_count_preserves_static_chunk_size(
+    max_n_threads, active, monkeypatch
+):
+    # Features are split into equal chunks, one per thread. The heuristic picks
+    # the fewest threads that keep the largest chunk as small as with the allowed
+    # number of threads. This is not monotonic in n_features: 10 features need 10
+    # threads (1 per thread), while 11 features need only 6 (2 per thread).
+    # n_samples is chosen so that only the feature term matters: with active
+    # wait, few enough samples that the samples term stays below it; with
+    # passive wait, enough samples to allow the most threads.
+    monkeypatch.setattr(hgb_module, "_openmp_uses_active_wait", lambda: active)
+    n_samples = 5_000 if active else 50_000_000
+    allowed = min(max_n_threads, 4 if active else 16)
+
+    for n_features in range(5, 41):
+        n_threads = _get_heuristic_n_threads(max_n_threads, n_samples, n_features)
+        max_chunk = math.ceil(n_features / allowed)
+        assert math.ceil(n_features / n_threads) == max_chunk
+        if n_threads > 1:
+            assert math.ceil(n_features / (n_threads - 1)) > max_chunk
+
+    if max_n_threads == 10 and not active:
+        assert _get_heuristic_n_threads(max_n_threads, n_samples, 10) == 10
+        assert _get_heuristic_n_threads(max_n_threads, n_samples, 11) == 6
+
+
+@pytest.mark.parametrize("active", [True, False])
+@pytest.mark.parametrize("n_features", [2, 10, 100])
+def test_get_heuristic_optimal_n_threads_monotonic_in_n_samples(
+    active, n_features, monkeypatch
+):
+    # More samples to parallelize over should never make the heuristic
+    # recommend fewer threads, and the largest problems use several threads.
+    monkeypatch.setattr(hgb_module, "_openmp_uses_active_wait", lambda: active)
+    n_threads_by_n_samples = [
+        _get_heuristic_n_threads(128, n_samples=2**k, n_features=n_features)
+        for k in range(32)
+    ]
+    assert n_threads_by_n_samples == sorted(n_threads_by_n_samples)
+    assert n_threads_by_n_samples[-1] > 1
+
+
+@pytest.mark.parametrize("n_samples", [10**5, 10**6, 10**7, 10**8])
+@pytest.mark.parametrize("n_features", [10, 100])
+def test_get_heuristic_optimal_n_threads_fewer_with_passive_wait(
+    n_samples, n_features, monkeypatch
+):
+    # Waking up sleeping threads costs more than signaling spinning ones.
+    n_threads = {}
+    for active in (True, False):
+        monkeypatch.setattr(hgb_module, "_openmp_uses_active_wait", lambda: active)
+        n_threads[active] = _get_heuristic_n_threads(128, n_samples, n_features)
+    assert n_threads[False] <= n_threads[True]
+
+
+@pytest.mark.parametrize(
+    "Estimator, y_func",
+    [
+        (HistGradientBoostingRegressor, lambda X: np.sin(X[:, 0])),
+        (HistGradientBoostingClassifier, lambda X: np.arange(len(X)) % 2),
+    ],
+)
+def test_early_stopping_auto_with_explicit_validation_data(Estimator, y_func):
+    # Non-regression test for
+    # https://github.com/scikit-learn/scikit-learn/issues/35032
+    # early_stopping="auto" should enable early stopping when X_val and y_val
+    # are passed to fit, even when n_samples <= 10_000.
+    X = np.arange(40.0).reshape(-1, 1)
+    y = y_func(X)
+    X_train, y_train, X_val, y_val = X[:30], y[:30], X[30:], y[30:]
+
+    params = dict(early_stopping="auto", max_iter=3, min_samples_leaf=5, random_state=0)
+
+    # Without explicit validation data, "auto" stays off on small datasets.
+    est = Estimator(**params).fit(X_train, y_train)
+    assert not est.do_early_stopping_
+
+    # With explicit validation data, "auto" turns early stopping on.
+    est = Estimator(**params).fit(X_train, y_train, X_val=X_val, y_val=y_val)
+    assert est.do_early_stopping_
+    assert est.validation_score_.shape == (est.n_iter_ + 1,)

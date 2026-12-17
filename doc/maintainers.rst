@@ -42,6 +42,10 @@
     <p>Julien Jerphanion</p>
     </div>
     <div>
+    <a href='https://github.com/cakedev0'><img src='https://avatars.githubusercontent.com/u/25986961?v=4' class='avatar' /></a> <br />
+    <p>Arthur Lacote</p>
+    </div>
+    <div>
     <a href='https://github.com/glemaitre'><img src='https://avatars.githubusercontent.com/u/7454015?v=4' class='avatar' /></a> <br />
     <p>Guillaume Lemaitre</p>
     </div>

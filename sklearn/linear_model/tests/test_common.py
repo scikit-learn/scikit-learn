@@ -30,8 +30,6 @@ from sklearn.linear_model import (
     MultiTaskLassoCV,
     OrthogonalMatchingPursuit,
     OrthogonalMatchingPursuitCV,
-    PassiveAggressiveClassifier,
-    PassiveAggressiveRegressor,
     Perceptron,
     PoissonRegressor,
     Ridge,
@@ -65,18 +63,11 @@ from sklearn.utils.fixes import CSR_CONTAINERS
         LassoLarsCV(),
         LassoLarsIC(),
         LinearRegression(),
-        # TODO: FIx SAGA which fails badly with sample_weights.
-        # This is a known limitation, see:
-        # https://github.com/scikit-learn/scikit-learn/issues/21305
-        pytest.param(
-            LogisticRegression(l1_ratio=0.5, solver="saga", tol=1e-15),
-            marks=pytest.mark.xfail(reason="Missing importance sampling scheme"),
-        ),
+        LogisticRegression(l1_ratio=0.5, tol=1e-9),
         LogisticRegressionCV(
+            alphas=10,
             tol=1e-6,
-            use_legacy_attributes=False,
             scoring="neg_log_loss",  # TODO(1.11): remove because it is default now
-            l1_ratios=(0,),  # TODO(1.10): remove because it is default now
         ),
         MultiTaskElasticNet(),
         MultiTaskElasticNetCV(),
@@ -110,6 +101,8 @@ def test_balance_property(model, with_sample_weight, global_random_seed):
     # M.V. Wuthrich and M. Merz, "Statistical Foundations of Actuarial Learning and its
     # Applications" (June 3, 2022). http://doi.org/10.2139/ssrn.3822407
     model = clone(model)  # Avoid side effects from shared instances.
+    if "random_state" in model.get_params():
+        model.set_params(random_state=global_random_seed)
     if (
         with_sample_weight
         and "sample_weight" not in inspect.signature(model.fit).parameters.keys()
@@ -119,8 +112,6 @@ def test_balance_property(model, with_sample_weight, global_random_seed):
     rel = 2e-4  # test precision
     if isinstance(model, SGDRegressor):
         rel = 1e-1
-    elif hasattr(model, "solver") and model.solver == "saga":
-        rel = 1e-2
 
     rng = np.random.RandomState(global_random_seed)
     n_train, n_features, n_targets = 100, 10, None
@@ -187,7 +178,6 @@ def test_balance_property(model, with_sample_weight, global_random_seed):
         LinearRegression,
         OrthogonalMatchingPursuit,
         OrthogonalMatchingPursuitCV,
-        PassiveAggressiveRegressor,
         PoissonRegressor,
         Ridge,
         RidgeCV,
@@ -220,13 +210,11 @@ def test_linear_model_regressor_coef_shape(Regressor, ndim):
         (
             LogisticRegressionCV,
             {
+                "alphas": 10,
                 "solver": "newton-cholesky",
-                "use_legacy_attributes": False,
-                "l1_ratios": (0,),  # TODO(1.10): remove
                 "scoring": "neg_log_loss",  # TODO(1.11): remove
             },
         ),
-        (PassiveAggressiveClassifier, {}),
         (Perceptron, {}),
         (RidgeClassifier, {}),
         (RidgeClassifierCV, {}),
