@@ -1,0 +1,5 @@
+- The `**kwargs` parameter of :meth:`metrics.PrecisionRecallDisplay.plot`,
+  :meth:`metrics.PrecisionRecallDisplay.from_estimator` and
+  :meth:`metrics.PrecisionRecallDisplay.from_predictions` has been removed.
+  Use `curve_kwargs` instead.
+  By :user:`Ashutosh Devpura <AshutoshDevpura>`.
