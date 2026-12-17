@@ -1762,17 +1762,23 @@ class _MetadataRequester:
             # all the issues and make sure class definition does not fail.
             pass
 
-        # Set the `_auto_request_*` attributes on scikit-learn estimators that inherit
-        # from `BaseEstimator` (unless they already define it). Note that third-party
-        # classes do not set this attribute (even if they inherit from `BaseEstimator`)
-        # but they can opt in by inheriting from `AutoRequestMixin`.
-        if cls.__module__.startswith("sklearn.") and any(
-            base.__name__ == "BaseEstimator" for base in cls.__mro__[1:]
-        ):
-            if "_auto_request_sample_weight" not in cls.__dict__:
-                cls._auto_request_sample_weight = True
-            if "_auto_request_validation_set" not in cls.__dict__:
-                cls._auto_request_validation_set = True
+        if cls.__module__.startswith("sklearn."):
+            try:
+                from sklearn.base import BaseEstimator
+            except ImportError:
+                # The import fails during the definition of class BaseEstimator, which
+                # should not set the `_auto_request_*` attributes. Third-party classes
+                # should opt in by inheriting from `AutoRequestMixin`.
+                pass
+            else:
+                if issubclass(cls, BaseEstimator):
+                    # Set the `_auto_request_*` attributes on scikit-learn estimators
+                    # that inherit from `BaseEstimator` (unless they already define
+                    # them):
+                    if "_auto_request_sample_weight" not in cls.__dict__:
+                        cls._auto_request_sample_weight = True
+                    if "_auto_request_validation_set" not in cls.__dict__:
+                        cls._auto_request_validation_set = True
 
         super().__init_subclass__(**kwargs)
 
