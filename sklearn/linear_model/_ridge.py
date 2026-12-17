@@ -1089,7 +1089,7 @@ class _BaseRidge(LinearModel, metaclass=ABCMeta):
         # When `positive` constrains any coefficient, "auto" resolves to "lbfgs",
         # which does not support array API inputs.
         supported_solver = self.solver in ("auto", "svd", "cholesky")
-        positive = bool(np.any(self.positive))
+        positive = bool(np.any(np.asarray(self.positive, dtype=bool)))
         tags.array_api_support = supported_solver and not positive
         tags.input_tags.sparse = (self.solver != "svd") and (
             self.solver != "cholesky" or not self.fit_intercept
