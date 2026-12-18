@@ -22,6 +22,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.utils import safe_indexing
 from sklearn.utils._response import _get_response_values_binary
 from sklearn.utils._testing import assert_allclose
+from sklearn.utils.tests.test_plotting import _simulate_mouse_event
 
 
 def _check_figure_axes_and_labels(display, pos_label):
@@ -712,3 +713,23 @@ def test_correct_prevalence_pos_label_with_array_types(
     )
 
     assert display.prevalence_pos_label == expected_prevalence_pos_label
+
+
+def test_precision_recall_display_line_tooltip(pyplot):
+    """Test the line tooltip on a precision-recall curve."""
+    # Highest score is a negative sample, so the last point (recall=0, precision=1)
+    # doesn't coincide with the corner of the previous step
+    y_true = np.array([0, 0, 1, 1, 1, 0])
+    y_score = np.array([0.1, 0.4, 0.35, 0.8, 0.2, 0.9])
+    display = PrecisionRecallDisplay.from_predictions(y_true, y_score)
+
+    # simulate a mouse event on the first point
+    _simulate_mouse_event(display, display.recall[0], display.precision[0])
+    assert display.line_tooltip_.get_visible()
+    text = display.line_tooltip_.get_text()
+    assert all(name in text for name in ("R", "P", "threshold"))
+
+    # no tooltip on the last point, whose threshold is `np.nan`
+    assert np.isnan(display.thresholds[-1])
+    _simulate_mouse_event(display, display.recall[-1], display.precision[-1])
+    assert not display.line_tooltip_.get_visible()
