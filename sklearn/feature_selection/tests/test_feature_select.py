@@ -845,8 +845,12 @@ def test_f_classif_constant_feature():
 
     X, y = make_classification(n_samples=10, n_features=5)
     X[:, 0] = 2.0
-    with pytest.warns(UserWarning):
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
         f_classif(X, y)
+    # Only our own warning and no numpy RuntimeWarning for 0 / 0.
+    assert [w.category for w in record] == [UserWarning]
+    assert "Features [0] are constant" in str(record[0].message)
 
 
 def test_no_feature_selected():

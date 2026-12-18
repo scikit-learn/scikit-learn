@@ -108,7 +108,9 @@ def f_oneway(*args):
     constant_features_idx = np.where(msw == 0.0)[0]
     if np.nonzero(msb)[0].size != msb.size and constant_features_idx.size:
         warnings.warn("Features %s are constant." % constant_features_idx, UserWarning)
-    f = msb / msw
+    # 0 / 0 = nan for constant features, see warning above.
+    with np.errstate(invalid="ignore"):
+        f = msb / msw
     # flatten matrix to vector in sparse case
     f = np.asarray(f).ravel()
     prob = special.fdtrc(dfbn, dfwn, f)
