@@ -675,9 +675,10 @@ def test_select_fdr_regression(alpha, n_informative):
             noise=10,
         )
 
-        with warnings.catch_warnings(record=True):
+        with warnings.catch_warnings():
             # Warnings can be raised when no features are selected
             # (low alpha or very noisy data)
+            warnings.simplefilter("ignore", UserWarning)
             univariate_filter = SelectFdr(f_regression, alpha=alpha)
             X_r = univariate_filter.fit(X, y).transform(X)
             X_r2 = (
@@ -830,7 +831,7 @@ def test_nans():
 
 
 def test_invalid_k():
-    X = [[0, 1, 0], [0, -1, -1], [0, 0.5, 0.5]]
+    X = [[1, 1, 0], [0, -1, -1], [0.5, 0.5, 0.5]]
     y = [1, 0, 1]
 
     msg = "k=4 is greater than n_features=3. All the features will be returned."
