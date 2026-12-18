@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import gc
+import pickle
 import re
 
 import numpy as np
@@ -575,6 +576,10 @@ def test_scoring_monitor_no_callback_support(backend):
 def test_scoring_monitor_listener_closed_on_gc():
     """Check that listener is closed when callback is garbage collected."""
     callback = ScoringMonitor(scoring_train="r2")
+    assert callback._channel._listener_address is None
+
+    # Listener is opened lazily on pickling.
+    pickle.dumps(callback)
     listener_address = callback._channel._listener_address
     assert listener_address in _listeners
 

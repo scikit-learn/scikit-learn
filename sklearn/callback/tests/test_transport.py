@@ -84,12 +84,12 @@ def test_no_leftover_connection_threads_after_worker_copy_is_dropped():
     on the listening side exit.
     """
     channel = Channel(lambda message: None)
+    copy = pickle.loads(pickle.dumps(channel))
 
-    # Snapshot after initializing the channel so the listener's accept thread is
+    # Snapshot after pickling the channel so the listener's accept thread is
     # part of the baseline.
     baseline = _snapshot_transport_threads()
 
-    copy = pickle.loads(pickle.dumps(channel))
     copy.send(None)
 
     assert _new_transport_threads(baseline)
@@ -111,11 +111,11 @@ def test_disconnect_frees_connection_while_copy_is_alive():
     handler thread right away, without relying on the unpickled copy being collected.
     """
     channel = Channel(lambda message: None)
-    # Snapshot after initializing the channel so the listener's accept thread is
+    copy = pickle.loads(pickle.dumps(channel))
+    # Snapshot after pickling the channel so the listener's accept thread is
     # part of the baseline.
     baseline = _snapshot_transport_threads()
 
-    copy = pickle.loads(pickle.dumps(channel))
     copy.send(None)
     assert _new_transport_threads(baseline)
 
@@ -136,9 +136,8 @@ def test_concurrent_send_and_disconnect_on_worker_copy():
     """
     received = []
     channel = Channel(received.append)
-    baseline = _snapshot_transport_threads()
-
     copy = pickle.loads(pickle.dumps(channel))
+    baseline = _snapshot_transport_threads()
     n_threads = 4
     n_tasks = 5
     n_steps = 10
@@ -303,6 +302,7 @@ def test_close_listener_stops_accept_thread():
     """
     baseline = _snapshot_transport_threads()
     channel = Channel(lambda message: None)
+    pickle.dumps(channel)
     _assert_accept_thread_running(baseline)
 
     channel.close()
@@ -321,6 +321,7 @@ def test_close_listener_whose_accept_thread_is_already_gone():
     """
     baseline = _snapshot_transport_threads()
     channel = Channel(lambda message: None)
+    pickle.dumps(channel)
     _assert_accept_thread_running(baseline)
 
     # Connecting without the authkey makes `accept` fail, which is how the accept thread
@@ -347,6 +348,7 @@ def test_handle_thread_is_named_and_exits():
 
     baseline = _snapshot_transport_threads()
     channel = Channel(consumer)
+    pickle.dumps(channel)
 
     def send_one():
         client = Client(channel._listener_address, authkey=channel._authkey)
@@ -388,6 +390,7 @@ def test_rejected_handshake_keeps_accept_thread():
     baseline = _snapshot_transport_threads()
     channel = Channel(received.append)
     try:
+        pickle.dumps(channel)
         _assert_accept_thread_running(baseline)
 
         client = Client(channel._listener_address)  # no authkey: handshake is manual
@@ -455,6 +458,7 @@ def test_channel_finalized_when_consumer_references_channel():
     baseline = _snapshot_transport_threads()
     received = []
     channel = Channel(received.append)
+    pickle.dumps(channel)
     address = channel._listener_address
     # Create a reference cycle: received -> channel -> _message_consumer -> received
     received.append(channel)
@@ -478,10 +482,10 @@ def test_channel_finalized_while_worker_connected():
     baseline = _snapshot_transport_threads()
     received = []
     channel = Channel(received.append)
-    address = channel._listener_address
     received.append(channel)  # Cycle ref that would keep the channel alive
 
     copy = pickle.loads(pickle.dumps(channel))
+    address = channel._listener_address
     try:
         copy.send("hi")
         assert received == [channel, "hi"]
@@ -497,5 +501,36 @@ def test_channel_finalized_while_worker_connected():
             copy.send("after_gc")
     finally:
         copy.disconnect()
+
+    _assert_no_leftover_threads(baseline)
+
+
+@pytest.mark.thread_unsafe  # module-level listener registries
+def test_listener_opened_lazily_on_pickle():
+    """A channel only opens a listener and accept thread when pickled."""
+    baseline = _snapshot_transport_threads()
+    received = []
+    channel = Channel(received.append)
+
+    # In-process use allocates neither a listener nor a transport thread.
+    assert channel._listener_address is None
+    assert channel.is_reusable() is False
+    channel.send("in-process")
+    assert received == ["in-process"]
+    assert not _new_transport_threads(baseline)
+
+    # Pickling opens a single listener and reuses it across subsequent pickles.
+    channel = Channel(received.append)
+    try:
+        pickle.dumps(channel)
+        address = channel._listener_address
+        assert address is not None
+        assert address in _listeners
+        _assert_accept_thread_running(baseline)
+
+        pickle.dumps(channel)
+        assert channel._listener_address == address
+    finally:
+        channel.close()
 
     _assert_no_leftover_threads(baseline)

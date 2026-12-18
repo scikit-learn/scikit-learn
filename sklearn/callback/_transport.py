@@ -38,8 +38,9 @@ _TRANSPORT_THREAD_NAME_PREFIX = "sklearn_callback_transport_"
 class Channel:
     """A two-way endpoint for the messages of a callback.
 
-    The process that creates a channel opens a listener that receives the messages and
-    hands them to `message_consumer`.
+    The process that creates a channel opens a listener lazily on first pickling; that
+    listener receives messages from workers and hands them to `message_consumer`.
+    In-process calls never need a listener and go straight to `message_consumer`.
 
     The copy of the channel that a worker unpickles opens its own connection on the
     first `send` and reuses it for the following ones.
@@ -64,10 +65,8 @@ class Channel:
         # related to the listener and client, and only rely on the in-process fast path.
         if not _IS_WASM:
             self._lock = Lock()
-            # Pass a weak reference to `self` so that the finalizer below can close the
-            # listener.
-            self._listener_address, self._authkey = open_listener(weakref.ref(self))
-            weakref.finalize(self, close_listener, self._listener_address)
+            self._listener_address = None
+            self._authkey = None
 
     def __getstate__(self):
         # Exclude the message consumer, the connection and the lock. Without a consumer,
@@ -78,6 +77,19 @@ class Channel:
         # own: its owner must replace it on unpickling.
         if _IS_WASM:
             return {}
+        if self._message_consumer is not None:
+            # Lazily open the listener only when the owning channel is actually pickled
+            # (e.g. to be shipped to a worker process). Channels used solely in-process
+            # or unpickled back in the main process without being re-pickled never
+            # allocate a socket or an accept thread.
+            with self._lock:
+                if self._listener_address is None:
+                    # Pass a weak reference to `self` so that the finalizer below can
+                    # close the listener.
+                    self._listener_address, self._authkey = open_listener(
+                        weakref.ref(self)
+                    )
+                    weakref.finalize(self, close_listener, self._listener_address)
         return {
             "_listener_address": self._listener_address,
             "_authkey": self._authkey,
@@ -164,7 +176,10 @@ class Channel:
         """
         if not _IS_WASM:
             self.disconnect()
-            if self._message_consumer is not None:
+            if (
+                self._message_consumer is not None
+                and self._listener_address is not None
+            ):
                 close_listener(self._listener_address)
 
     def is_reusable(self):
@@ -184,7 +199,7 @@ class Channel:
         - We are in WASM, where there is no listener and no message consumer is
           pickled, so the copy cannot deliver messages.
         """
-        if _IS_WASM:
+        if _IS_WASM or self._listener_address is None:
             return False
         if self._listener_address in _listeners:
             return False
