@@ -799,8 +799,8 @@ def test_draw_indices_using_sample_weight(
     y = np.repeat([0, 1], 50)
     # all indices except 4 and 5 have zero weight
     sample_weight = np.zeros(100)
-    sample_weight[4] = 1
-    sample_weight[5] = 2
+    sample_weight[4] = 10
+    sample_weight[5] = 20
     if accept_sample_weight:
         base_estimator = EstimatorAcceptingSampleWeight()
     else:
@@ -845,10 +845,10 @@ def test_draw_indices_using_sample_weight(
 def test_oob_score_removed_on_warm_start():
     X, y = make_hastie_10_2(n_samples=100, random_state=1)
 
-    clf = BaggingClassifier(n_estimators=5, oob_score=True)
+    clf = BaggingClassifier(n_estimators=50, oob_score=True)
     clf.fit(X, y)
 
-    clf.set_params(warm_start=True, oob_score=False, n_estimators=10)
+    clf.set_params(warm_start=True, oob_score=False, n_estimators=60)
     clf.fit(X, y)
 
     with pytest.raises(AttributeError):
@@ -1024,6 +1024,8 @@ def test_bagging_regressor_with_missing_inputs():
             bagging_regressor.fit(X, y)
 
 
+# predict_log_proba of the decision trees computes log(0) for pure leaves
+@pytest.mark.filterwarnings("ignore:divide by zero encountered in log:RuntimeWarning")
 def test_bagging_classifier_with_missing_inputs():
     # Check that BaggingClassifier can accept X with missing/infinite data
     X = np.array(
@@ -1133,7 +1135,15 @@ def test_bagging_with_metadata_routing(model):
             "predict_log_proba",
             "predict_proba",
         ),
-        (ConsumingClassifierWithOnlyPredict, "predict_log_proba", "predict"),
+        pytest.param(
+            ConsumingClassifierWithOnlyPredict,
+            "predict_log_proba",
+            "predict",
+            # log of the vote frequencies, which are zero for some classes
+            marks=pytest.mark.filterwarnings(
+                "ignore:divide by zero encountered in log:RuntimeWarning"
+            ),
+        ),
     ],
 )
 @config_context(enable_metadata_routing=True)
