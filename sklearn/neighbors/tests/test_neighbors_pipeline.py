@@ -6,6 +6,7 @@ neighbors.
 """
 
 import numpy as np
+import pytest
 
 from sklearn.base import clone
 from sklearn.cluster import DBSCAN, SpectralClustering
@@ -23,6 +24,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.utils._testing import assert_array_almost_equal
 
 
+# The connectivity graph of KNeighborsTransformer is not symmetric.
+@pytest.mark.filterwarnings("ignore:Array is not symmetric")
 def test_spectral_clustering():
     # Test chaining KNeighborsTransformer and SpectralClustering
     n_neighbors = 5
@@ -43,6 +46,8 @@ def test_spectral_clustering():
     assert_array_almost_equal(labels_chain, labels_compact)
 
 
+# The connectivity graph of KNeighborsTransformer is not symmetric.
+@pytest.mark.filterwarnings("ignore:Array is not symmetric")
 def test_spectral_embedding():
     # Test chaining KNeighborsTransformer and SpectralEmbedding
     n_neighbors = 5
