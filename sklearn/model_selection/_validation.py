@@ -1712,7 +1712,13 @@ def permutation_test_score(
         for _ in range(n_permutations)
     )
     permutation_scores = np.array(permutation_scores)
-    pvalue = (np.sum(permutation_scores >= score) + 1.0) / (n_permutations + 1)
+    # Use a small relative tolerance so scores equal up to floating-point rounding
+    # (e.g. from summing identical values in a different order) count as >= score.
+    n_ge = np.sum(
+        (permutation_scores >= score)
+        | np.isclose(permutation_scores, score, rtol=1e-14, atol=0)
+    )
+    pvalue = (n_ge + 1.0) / (n_permutations + 1)
     return score, permutation_scores, pvalue
 
 

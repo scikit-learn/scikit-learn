@@ -929,6 +929,25 @@ def test_permutation_test_score_warns_when_y_constant_within_groups():
     assert pvalue == 1.0
 
 
+def test_permutation_test_score_rounding_error():
+    """Check that floating-point rounding does not undercount ties in p-value."""
+    from sklearn.dummy import DummyRegressor
+
+    X = np.arange(10).reshape(-1, 1)
+    y = [0.5, 1.0, 0.7, 0.6, 1.3, 0.7, 0.3, 0.2, 1.0, 0.3]
+
+    _, _, pvalue = permutation_test_score(
+        DummyRegressor(strategy="constant", constant=0),
+        X,
+        y,
+        scoring="neg_mean_squared_error",
+        cv=5,
+        n_permutations=50,
+        random_state=0,
+    )
+    assert pvalue == pytest.approx(1.0)
+
+
 def test_cross_val_score_allow_nans():
     # Check that cross_val_score allows input data with NaNs
     X = np.arange(200, dtype=np.float64).reshape(10, -1)
