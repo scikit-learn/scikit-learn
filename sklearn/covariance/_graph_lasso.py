@@ -115,12 +115,12 @@ def _graphical_lasso(
         # be robust to the max_iter=0 edge case, see:
         # https://github.com/scikit-learn/scikit-learn/issues/4134
         d_gap = np.inf
-        d_gap_old = np.inf
         # factor to tighten the tolerance of the inner solver (mode="cd")
         cd_tol_factor = 1.0
         # set a sub_covariance buffer
         sub_covariance = np.copy(covariance_[1:, 1:], order="C")
         for i in range(max_iter):
+            n_cd_iter = 0  # number of CD iterations, summed over all columns
             for idx in range(n_features):
                 # To keep the contiguous matrix `sub_covariance` equal to
                 # covariance_[indices != idx].T[indices != idx]
@@ -164,7 +164,7 @@ def _graphical_lasso(
                             y_norm2 = row @ row
                             cd_tol = enet_tol
                         cd_tol *= cd_tol_factor
-                        coefs, _, _, _ = cd_fast.enet_coordinate_descent_gram(
+                        coefs, _, _, n_iter = cd_fast.enet_coordinate_descent_gram(
                             w=coefs,
                             alpha=alpha,
                             beta=0,
@@ -183,6 +183,7 @@ def _graphical_lasso(
                             positive=False,
                             do_screening=True,
                         )
+                        n_cd_iter += n_iter
                     else:  # mode == "lars"
                         _, _, coefs = lars_path_gram(
                             Xy=row,
@@ -218,12 +219,11 @@ def _graphical_lasso(
             costs.append((cost, d_gap))
             if np.abs(d_gap) < tol:
                 break
-            if np.abs(d_gap) > 0.5 * np.abs(d_gap_old):
-                # The dual gap, which is not yet small enough, did not even
-                # halve. This happens if the inner solver stops (too) early
-                # for most columns. We therefore tighten its tolerance.
+            if mode == "cd" and n_cd_iter == 0:
+                # CD accepted its warm start for every column: its tolerance is
+                # met while the dual gap is not yet small enough. As further
+                # iterations would do the same, we tighten the tolerance of CD.
                 cd_tol_factor *= 0.1
-            d_gap_old = d_gap
             if not np.isfinite(cost) and i > 0:
                 raise FloatingPointError(
                     "Non SPD result: the system is too ill-conditioned for this solver"
