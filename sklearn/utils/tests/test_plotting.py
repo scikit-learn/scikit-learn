@@ -1,3 +1,6 @@
+import gc
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -686,6 +689,23 @@ def test_line_tooltip_displayed_values(pyplot):
     # Plot was 2 * x_val/y_val, tooltip is thus 1/2 plot point
     assert display.line_tooltip_.get_text() == "x: 0.50, y: 0.50"
     assert display.line_tooltip_.xy == (1, 1)
+
+
+def test_line_tooltip_unreferenced_display(pyplot):
+    """Check that the tooltip works when the display is not referenced by the user.
+
+    We `mpl_connect` the canvas to a callback that is a partial
+    `(partial(self._hover...)`, which has a strong reference to self - thus callback
+    still works, after GC, even if the display object is not assigned to a variable by
+    user.
+    """
+    from sklearn.utils._plotting import LineTooltip
+
+    ax = _TestCurveDisplay().plot().ax_
+    gc.collect()
+
+    _simulate_mouse_event(SimpleNamespace(ax_=ax, figure_=ax.figure), 0.5, 0.5)
+    assert ax.findobj(LineTooltip)[0].get_visible()
 
 
 @pytest.mark.parametrize("y_max", [1, 10])
