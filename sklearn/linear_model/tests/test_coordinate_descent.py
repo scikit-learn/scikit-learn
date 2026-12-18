@@ -371,8 +371,9 @@ def test_enet_toy():
 )  # max_iter=3 stops early with a clearly positive gap, max_iter=1000 converges.
 @pytest.mark.parametrize("X_type", ["dense", "sparse", "gram"])
 @pytest.mark.parametrize(
-    "l1_ratio", [1.0, 0.5, 0.0]
-)  # l1_ratio=1 is the Lasso, and 0 is ridge.
+    "l1_ratio",
+    [1.0, 0.5, 0.0],  # l1_ratio=1 is the Lasso, and 0 is ridge.
+)
 def test_enet_dual_gap(l1_ratio, X_type, max_iter):
     """Check that dual_gap_ matches primal - dual of the objective."""
     X, y, _, _ = build_dataset(n_samples=10, n_features=30)
@@ -387,17 +388,15 @@ def test_enet_dual_gap(l1_ratio, X_type, max_iter):
     )
     clf.fit(sparse.csc_array(X) if X_type == "sparse" else X, y)
 
-    clf_gap = clf.dual_gap_
-
-    # The dual gap is non-negative by weak duality. Since #35716, the solvers
-    # compute it as a sum of non-negative terms, so this holds in floating point too.
-    assert clf_gap >= 0
+    # The dual gap is non-negative by weak duality. We test that this holds also
+    # numerically with floating point arithmetic.
+    assert clf.dual_gap_ >= 0
 
     # The coordinate descent solvers minimize n_samples times the objective of
     # ElasticNet, i.e. with:
-    # * l1_reg = alpha * l1_ratio * n_samples
-    # * l2_reg = alpha * (1 - l1_ratio) * n_samples
-    # * primal = 1/2 ||y - Xw||^2 + l1_reg ||w||_1 + l2_reg/2 ||w||^2
+    #     l1_reg = alpha * l1_ratio * n_samples
+    #     l2_reg = alpha * (1 - l1_ratio) * n_samples
+    #     primal = 1/2 ||y - Xw||^2 + l1_reg ||w||_1 + l2_reg/2 ||w||^2
     w = clf.coef_
     l1_reg = alpha * l1_ratio * n_samples
     l2_reg = alpha * (1 - l1_ratio) * n_samples
