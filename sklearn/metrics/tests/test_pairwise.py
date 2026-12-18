@@ -753,6 +753,8 @@ def _reduce_func(dist, start):
     return dist[:, :100]
 
 
+# Such a small working_memory cannot be adhered to.
+@pytest.mark.filterwarnings("ignore:Could not adhere to working_memory config")
 def test_pairwise_distances_chunked_reduce(global_dtype):
     rng = np.random.RandomState(0)
     X = rng.random_sample((400, 4)).astype(global_dtype, copy=False)
@@ -770,6 +772,8 @@ def test_pairwise_distances_chunked_reduce(global_dtype):
     assert_allclose(np.vstack(S_chunks), S, atol=1e-7)
 
 
+# Such a small working_memory cannot be adhered to.
+@pytest.mark.filterwarnings("ignore:Could not adhere to working_memory config")
 def test_pairwise_distances_chunked_reduce_none(global_dtype):
     # check that the reduce func is allowed to return None
     rng = np.random.RandomState(0)
