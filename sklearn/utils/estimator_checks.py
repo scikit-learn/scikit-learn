@@ -3909,6 +3909,10 @@ def check_sparsify_coefficients(name, estimator_orig):
     pred = est.predict(X)
     assert_array_equal(pred, pred_orig)
 
+    # test sparsify with sparse inputs
+    if get_tags(est).input_tags.sparse:
+        assert_allclose(est.predict(sparse.csr_array(X)), pred_orig)
+
     # pickle and unpickle with sparse coef_
     est = pickle.loads(pickle.dumps(est))
     assert sparse.issparse(est.coef_)

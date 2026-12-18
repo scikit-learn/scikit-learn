@@ -2077,6 +2077,8 @@ def test_get_feature_names_pandas_with_ints_no_warning(names):
     Column names with consistent dtypes will not warn, such as int or MultiIndex.
     """
     pd = pytest.importorskip("pandas")
+    if isinstance(names, list) and isinstance(names[0], list):
+        names = pd.MultiIndex.from_arrays(names)
     X = pd.DataFrame([[1, 2], [4, 5], [5, 6]], columns=names)
 
     with warnings.catch_warnings():
