@@ -235,10 +235,11 @@ class _TreeInputValidationMixin(_CategoricalEncodingMixin):
                         "is necessary for Poisson regression."
                     )
 
+        # The sum is only used to detect nan, an overflow does not matter.
+        with np.errstate(over="ignore", invalid="ignore"):
+            missing_values_in_feature_mask = np.isnan(np.asarray(X.sum(axis=0)).ravel())
         fit_kwargs = {
-            "missing_values_in_feature_mask": np.isnan(
-                np.asarray(X.sum(axis=0)).ravel()
-            ),
+            "missing_values_in_feature_mask": missing_values_in_feature_mask,
             "categorical_counts": self._get_n_categories(),
         }
         return X, y, sample_weight, fit_kwargs

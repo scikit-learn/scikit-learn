@@ -8,6 +8,7 @@ import io
 import pickle
 import re
 import struct
+import warnings
 from itertools import chain, pairwise, product
 
 import joblib
@@ -1910,6 +1911,17 @@ def test_criterion_copy():
             assert typename == typename_
             assert n_outputs == n_outputs_
             assert n_samples == n_samples_
+
+
+@pytest.mark.parametrize("sparse_container", [None] + CSC_CONTAINERS)
+def test_large_float32_values_no_warning(sparse_container):
+    """Check that features whose sum overflows float32 do not raise a warning."""
+    X = np.full((4, 1), np.finfo(np.float32).max, dtype=np.float32)
+    if sparse_container is not None:
+        X = sparse_container(X)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        DecisionTreeRegressor(random_state=0).fit(X, [0, 0, 1, 1])
 
 
 @pytest.mark.parametrize("sparse_container", [None] + CSC_CONTAINERS)
