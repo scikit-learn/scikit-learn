@@ -419,3 +419,62 @@ def test_rejected_handshake_keeps_accept_thread():
         channel.close()
 
     _assert_no_leftover_threads(baseline)
+
+
+@pytest.mark.thread_unsafe  # module-level listener registries
+def test_channel_finalized_when_consumer_references_channel():
+    """Listener threads do not prevent GC when `message_consumer` cycles to `Channel`.
+
+    Regression test: if the consumer's state transitively references the owning
+    `Channel` (e.g. `RecordingCallback.record` storing an estimator whose
+    `_skl_callbacks` holds the callback), holding a strong reference to
+    `message_consumer` in the listener threads would root the cycle in
+    `threading._active` and leak the accept thread forever.
+    """
+    baseline = _snapshot_transport_threads()
+    received = []
+    channel = Channel(received.append)
+    address = channel._listener_address
+    # Create a reference cycle: received -> channel -> _message_consumer -> received
+    received.append(channel)
+
+    _assert_accept_thread_running(baseline)
+
+    del channel, received
+    gc.collect()
+
+    assert address not in _listeners
+    _assert_no_leftover_threads(baseline)
+
+
+@pytest.mark.thread_unsafe  # module-level listener registries
+def test_channel_finalized_while_worker_connected():
+    """A connected handler thread blocked in `recv` does not keep `Channel` alive.
+
+    Also covers the `channel is None` branch when the worker sends again after
+    the owning channel has been collected.
+    """
+    baseline = _snapshot_transport_threads()
+    received = []
+    channel = Channel(received.append)
+    address = channel._listener_address
+    received.append(channel)  # Cycle ref that would keep the channel alive
+
+    copy = pickle.loads(pickle.dumps(channel))
+    try:
+        copy.send("hi")
+        assert received == [channel, "hi"]
+
+        del channel, received
+        gc.collect()
+
+        assert address not in _listeners
+
+        # Sending again wakes the handler thread, which sees `channel is None`
+        # and closes the connection without acknowledging.
+        with pytest.raises((EOFError, OSError)):
+            copy.send("after_gc")
+    finally:
+        copy.disconnect()
+
+    _assert_no_leftover_threads(baseline)
