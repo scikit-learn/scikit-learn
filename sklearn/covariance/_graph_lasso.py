@@ -181,7 +181,9 @@ def _graphical_lasso(
                             rng=check_random_state(None),
                             random=False,
                             positive=False,
-                            do_screening=True,
+                            # Gap safe screening is only safe with the exact
+                            # y_norm2, but ours can be too small.
+                            do_screening=False,
                         )
                         n_cd_iter += n_iter
                     else:  # mode == "lars"
