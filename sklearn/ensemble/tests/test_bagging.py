@@ -6,6 +6,7 @@ Testing for the bagging ensemble module (sklearn.ensemble.bagging).
 # SPDX-License-Identifier: BSD-3-Clause
 
 import re
+import warnings
 from itertools import cycle, product
 
 import joblib
@@ -406,6 +407,22 @@ def test_oob_score_classification():
                 random_state=rng,
             )
             clf.fit(X_train, y_train)
+
+
+def test_oob_score_classification_without_oob_samples():
+    """Check the warnings for inputs that are never out-of-bag.
+
+    Only the dedicated UserWarning should be raised and no numpy RuntimeWarning
+    from the division by zero. The OOB decision function of such inputs is NaN.
+    """
+    clf = BaggingClassifier(n_estimators=1, oob_score=True, random_state=0)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        clf.fit(iris.data, iris.target)
+
+    assert [w.category for w in record] == [UserWarning]
+    assert "Some inputs do not have OOB scores" in str(record[0].message)
+    assert np.isnan(clf.oob_decision_function_).any()
 
 
 def test_oob_score_regression():
