@@ -172,6 +172,11 @@ class LinearSVCNoScore(LinearSVC):
 X = np.array([[-1, -1], [-2, -1], [1, 1], [2, 1]])
 y = np.array([1, 1, 2, 2])
 
+# RandomizedSearchCV warns if the parameter grid is smaller than n_iter.
+ignore_small_param_grid_warning = pytest.mark.filterwarnings(
+    "ignore:The total space of parameters"
+)
+
 
 def assert_grid_iter_equals_getitem(grid):
     assert list(grid) == [grid[i] for i in range(len(grid))]
@@ -275,6 +280,7 @@ def test_grid_search_pipeline_steps():
     assert not hasattr(param_grid["regressor"][1], "coef_")
 
 
+@ignore_small_param_grid_warning
 @pytest.mark.parametrize("SearchCV", [GridSearchCV, RandomizedSearchCV])
 def test_SearchCV_with_fit_params(SearchCV):
     X = np.arange(100).reshape(10, 10)
@@ -377,6 +383,7 @@ def test_grid_search_groups():
         gs.fit(X, y)
 
 
+@pytest.mark.filterwarnings("ignore:Liblinear failed to converge")
 def test_classes__property():
     # Test that classes_ property matches best_estimator_.classes_
     X = np.arange(100).reshape(10, 10)
@@ -726,6 +733,7 @@ def test_refit_callable_invalid_type():
         clf.fit(X, y)
 
 
+@ignore_small_param_grid_warning
 @pytest.mark.parametrize("out_bound_value", [-1, 2])
 @pytest.mark.parametrize("search_cv", [RandomizedSearchCV, GridSearchCV])
 def test_refit_callable_out_bound(out_bound_value, search_cv):
@@ -1222,7 +1230,7 @@ def test_random_search_cv_results_multimetric():
     X, y = make_classification(n_samples=50, n_features=4, random_state=42)
 
     n_splits = 3
-    n_search_iter = 30
+    n_search_iter = 3
 
     params = dict(alpha=np.logspace(4, -1, 3))
     for refit in (True, False):
@@ -1313,6 +1321,7 @@ def compare_refit_methods_when_refit_with_acc(search_multi, search_acc, refit):
         RandomizedSearchCV(
             estimator=DecisionTreeClassifier(),
             param_distributions={"max_depth": [5, 10]},
+            n_iter=2,
         ),
         GridSearchCV(
             estimator=DecisionTreeClassifier(), param_grid={"max_depth": [5, 10]}
@@ -1343,6 +1352,10 @@ def test_unsupported_sample_weight_scorer():
         "Fake scoring function that does not support sample_weight"
         return 0.5
 
+    def fake_scorer_func(estimator, X, y):
+        "Fake scorer function that does not support sample_weight"
+        return 0.5
+
     fake_scorer = make_scorer(fake_score_func)
 
     X, y = make_classification(n_samples=10, n_features=4, random_state=42)
@@ -1351,7 +1364,7 @@ def test_unsupported_sample_weight_scorer():
         estimator=LogisticRegression(), param_grid={"alpha": [1, 0.1]}
     )
     # function
-    search_cv.set_params(scoring=fake_score_func)
+    search_cv.set_params(scoring=fake_scorer_func)
     with pytest.warns(UserWarning, match="does not support sample_weight"):
         search_cv.fit(X, y, sample_weight=sw)
     # scorer
@@ -1452,6 +1465,7 @@ def test_search_cv_sample_weight_equivalence(estimator):
             estimator=LocalOutlierFactor(novelty=True),
             param_distributions={"n_neighbors": [5, 10]},
             scoring="precision",
+            n_iter=2,
         ),
         GridSearchCV(
             estimator=LocalOutlierFactor(novelty=True),
@@ -1532,7 +1546,7 @@ def test_search_cv_results_none_param():
     X, y = [[1], [2], [3], [4], [5]], [0, 0, 0, 0, 1]
     estimators = (DecisionTreeRegressor(), DecisionTreeClassifier())
     est_parameters = {"random_state": [0, None]}
-    cv = KFold()
+    cv = KFold(n_splits=2)
 
     for est in estimators:
         grid_search = GridSearchCV(
@@ -1727,6 +1741,8 @@ class FailingClassifier(BaseEstimator):
         return 0.0
 
 
+# The fits fail on purpose, which sets the test scores to nan.
+@pytest.mark.filterwarnings("ignore:One or more of the test scores are non-finite")
 def test_grid_search_failing_classifier():
     # GridSearchCV with on_error != 'raise'
     # Ensures that a warning is raised and score reset where appropriate.
@@ -1891,6 +1907,8 @@ def test_parameters_sampler_replacement():
     assert len(samples) == 7
 
 
+# predict_log_proba computes log(0) for classes with zero probability.
+@pytest.mark.filterwarnings("ignore:divide by zero encountered in log:RuntimeWarning")
 def test_stochastic_gradient_loss_param():
     # Make sure the predict_proba works when loss is specified
     # as one of the parameters in the param_grid.
@@ -2127,7 +2145,9 @@ def test_empty_cv_iterator_error():
     # cv is empty now
 
     train_size = 100
-    ridge = RandomizedSearchCV(Ridge(), {"alpha": [1e-3, 1e-2, 1e-1]}, cv=cv, n_jobs=4)
+    ridge = RandomizedSearchCV(
+        Ridge(), {"alpha": [1e-3, 1e-2, 1e-1]}, n_iter=3, cv=cv, n_jobs=4
+    )
 
     # assert that this raises an error
     with pytest.raises(
@@ -2154,7 +2174,9 @@ def test_random_search_bad_cv():
     cv = BrokenKFold(n_splits=3)
 
     train_size = 100
-    ridge = RandomizedSearchCV(Ridge(), {"alpha": [1e-3, 1e-2, 1e-1]}, cv=cv, n_jobs=4)
+    ridge = RandomizedSearchCV(
+        Ridge(), {"alpha": [1e-3, 1e-2, 1e-1]}, n_iter=3, cv=cv, n_jobs=4
+    )
 
     # assert that this raises an error
     with pytest.raises(
@@ -2615,6 +2637,7 @@ def test_search_cv_verbose_3(capsys, return_train_score):
     assert len(match) == 3
 
 
+@ignore_small_param_grid_warning
 @pytest.mark.parametrize(
     "SearchCV, param_search",
     [
@@ -2664,7 +2687,7 @@ def test_search_with_2d_array():
         random_state=0,
         n_jobs=2,
         verbose=1,
-        cv=3,
+        cv=2,
     )
     data_train = ["one", "two", "three", "four", "five"]
     data_target = [0, 0, 1, 0, 1]
@@ -2707,6 +2730,7 @@ def test_search_html_repr():
 # ======================
 
 
+@ignore_small_param_grid_warning
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize(
     "SearchCV, param_search",
@@ -2747,6 +2771,7 @@ def test_multi_metric_search_forwards_metadata(SearchCV, param_search):
         )
 
 
+@ignore_small_param_grid_warning
 @pytest.mark.parametrize(
     "SearchCV, param_search",
     [
@@ -3046,6 +3071,8 @@ def _searchcv_callback_test_cases(estimator, scoring):
     ]
 
 
+# NoCallbackEstimator does not support callbacks.
+@pytest.mark.filterwarnings("ignore:The auto-propagated callbacks attached to")
 @pytest.mark.parametrize("refit", [True, False])
 @pytest.mark.parametrize(
     "search",
@@ -3237,7 +3264,7 @@ def test_search_callbacks_receive_sample_weight():
     """
     callback = SampleWeightCallback()
     search = GridSearchCV(
-        MaxIterEstimator(), {"max_iter": [1, 2, 3]}, cv=2, scoring="accuracy"
+        MaxIterEstimator(), {"max_iter": [1, 2, 3]}, cv=2, scoring="r2"
     ).set_callbacks(callback)
     sample_weight = np.random.RandomState(0).randint(0, 5, size=y.shape[0])
     search.fit(X, y, sample_weight=sample_weight)
