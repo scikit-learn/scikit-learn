@@ -298,6 +298,8 @@ def test_get_response_decision_function(return_response_method_used):
         assert results[2] == "decision_function"
 
 
+# predict_log_proba computes log(0) for classes with zero probability.
+@pytest.mark.filterwarnings("ignore:divide by zero encountered in log:RuntimeWarning")
 @pytest.mark.parametrize(
     "estimator, response_method",
     [
