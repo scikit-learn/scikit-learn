@@ -324,7 +324,7 @@ def test_cd_multinomial(sparse_X, alpha, max_iter):
             n_classes * n_features, n_classes * n_features, order="C"
         ),
         q=(H @ wflat - G).reshape(n_classes, -1, order="F").ravel(order="C"),
-        y=b.ravel(),  # used in dual gap
+        y_norm2=np.sum(b**2),  # used in dual gap
         max_iter=max_iter,
         tol=1e-20,
         rng=np.random.RandomState(0),
@@ -411,7 +411,7 @@ def test_cd_multinomial(sparse_X, alpha, max_iter):
         beta=beta,
         Q=H_centered,  # only 1 feature, so no reshaping
         q=q_centered,
-        y=b.ravel(),  # used in dual gap
+        y_norm2=np.sum(b**2),  # used in dual gap
         max_iter=max_iter,
         tol=1e-20,
         rng=np.random.RandomState(0),

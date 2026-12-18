@@ -163,7 +163,7 @@ def test_cython_solver_equivalence(sparse_csc_type):
             alpha=alpha,
             Q=X_centered.T @ X_centered,
             q=X_centered.T @ y,
-            y=y,
+            y_norm2=y @ y,
             **params,
             do_screening=do_screening,
         )
@@ -210,7 +210,7 @@ def test_cython_solver_early_stopping(cd, global_random_seed):
             cd_fast.enet_coordinate_descent_gram,
             Q=X_centered.T @ X_centered,
             q=X_centered.T @ y,
-            y=y,
+            y_norm2=y @ y,
             **params,
         )
     elif cd == "enet_multi":
@@ -419,7 +419,7 @@ def test_enet_ridge_dual_gap_non_negative(solver):
             )
         elif solver == "gram":
             _, gap, _, _ = cd_fast.enet_coordinate_descent_gram(
-                w=w, Q=np.ascontiguousarray(X.T @ X), q=X.T @ y, y=y, **params
+                w=w, Q=np.ascontiguousarray(X.T @ X), q=X.T @ y, y_norm2=y @ y, **params
             )
         else:
             # Use 2 different targets, y and -2 * y.

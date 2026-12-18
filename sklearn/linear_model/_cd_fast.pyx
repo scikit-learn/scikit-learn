@@ -1347,7 +1347,7 @@ def enet_coordinate_descent_gram(
     floating beta,
     const floating[:, ::1] Q,
     const floating[::1] q,
-    const floating[:] y,
+    floating y_norm2,
     unsigned int max_iter,
     floating tol,
     object rng,
@@ -1363,11 +1363,15 @@ def enet_coordinate_descent_gram(
         We minimize
 
         (1/2) * w^T Q w - q^T w + alpha norm(w, 1) + (beta/2) * norm(w, 2)^2
-        +1/2 * y^T y
+        +1/2 * y_norm2
 
         which amount to the Elastic-Net problem when:
         Q = X^T X (Gram matrix)
         q = X^T y
+        y_norm2 = y^T y
+
+        Note that `y_norm2` has no influence on the coordinate updates. It only enters
+        the dual gap and the scaling of the tolerance `tol`.
 
     Further Parameters
     ------------------
@@ -1391,7 +1395,7 @@ def enet_coordinate_descent_gram(
     gap : float
         Achieved dual gap.
     tol : float
-        Equals input `tol` times `np.dot(y, y)`. The tolerance used for the dual gap.
+        Equals input `tol` times `y_norm2`. The tolerance used for the dual gap.
     n_iter : int
         Number of coordinate descent iterations.
     """
@@ -1405,7 +1409,6 @@ def enet_coordinate_descent_gram(
     cdef unsigned int n_features = Q.shape[0]
 
     cdef floating[::1] XtA = np.zeros(n_features, dtype=dtype)
-    cdef floating y_norm2 = np.dot(y, y)
 
     cdef floating d_j
     cdef floating radius
