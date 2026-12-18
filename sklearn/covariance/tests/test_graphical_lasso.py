@@ -313,6 +313,29 @@ def test_graphical_lasso_cd_no_stalling(seed):
     assert n_iter <= 10
 
 
+@pytest.mark.filterwarnings("error::sklearn.exceptions.ConvergenceWarning")
+def test_graphical_lasso_cd_no_inner_convergence_warning():
+    """Check that mode="cd" does not warn if only the inner solver hits max_iter.
+
+    For these data, coordinate descent does not reach its tolerance within its
+    maximum number of iterations for several columns, while the graphical lasso
+    itself converges.
+    """
+    emp_cov, alpha = _make_emp_cov(
+        n_features=20, n_samples=100, alpha_ratio=0.01, random_state=10
+    )
+    _, _, costs, n_iter = graphical_lasso(
+        emp_cov,
+        alpha=alpha,
+        mode="cd",
+        max_iter=20,
+        return_costs=True,
+        return_n_iter=True,
+    )
+    assert n_iter < 20
+    assert abs(costs[-1][1]) < 1e-4
+
+
 def test_graphical_lasso_cv(global_random_seed):
     # Sample data from a sparse multivariate normal
     dim = 5
