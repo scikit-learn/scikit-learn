@@ -145,6 +145,8 @@ def _yield_xw_x_sampleweight():
     )
 
 
+# One case has a feature without any observed values.
+@pytest.mark.filterwarnings("ignore:invalid value encountered in divide:RuntimeWarning")
 @pytest.mark.parametrize(["Xw", "X", "sample_weight"], _yield_xw_x_sampleweight())
 @pytest.mark.parametrize("array_constructor", ["array", "sparse_csr", "sparse_csc"])
 def test_standard_scaler_sample_weight(Xw, X, sample_weight, array_constructor):
@@ -1638,6 +1640,8 @@ def test_quantile_transform_and_inverse():
         assert_array_almost_equal(X, X_trans_inv, decimal=9)
 
 
+# The first feature has no observed values.
+@pytest.mark.filterwarnings("ignore:All-NaN slice encountered:RuntimeWarning")
 def test_quantile_transform_nan():
     X = np.array([[np.nan, 0, 0, 1], [np.nan, np.nan, 0, 0.5], [np.nan, 1, 1, 0]])
 
