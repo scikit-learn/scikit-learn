@@ -21,7 +21,7 @@ from sklearn.feature_selection._base import SelectorMixin, _get_feature_importan
 from sklearn.metrics import get_scorer
 from sklearn.model_selection import check_cv
 from sklearn.model_selection._validation import _score
-from sklearn.utils import _safe_indexing, metadata_routing
+from sklearn.utils import metadata_routing, safe_indexing
 from sklearn.utils._dataframe import is_df_or_series
 from sklearn.utils._metadata_requests import (
     MetadataRouter,
@@ -61,7 +61,7 @@ def _rfe_single_fit(rfe, estimator, X, y, train, test, scorer, routed_params):
         y_train,
         lambda estimator, features: _score(
             estimator,
-            _safe_indexing(X_test, features, axis=1),
+            safe_indexing(X_test, features, axis=1),
             y_test,
             scorer,
             score_params=score_params,
@@ -328,7 +328,7 @@ class RFE(SelectorMixin, MetaEstimatorMixin, BaseEstimator):
             if self.verbose > 0:
                 print(f"Fitting estimator with {np.sum(support_)} features.")
 
-            estimator.fit(_safe_indexing(X, features, axis=1), y, **fit_params)
+            estimator.fit(safe_indexing(X, features, axis=1), y, **fit_params)
 
             # Compute step values on the previous selection iteration because
             # 'estimator' must use features that have not been eliminated yet
@@ -358,7 +358,7 @@ class RFE(SelectorMixin, MetaEstimatorMixin, BaseEstimator):
         # Set final attributes
         features = np.arange(n_features)[support_]
         self.estimator_ = clone(self.estimator)
-        self.estimator_.fit(_safe_indexing(X, features, axis=1), y, **fit_params)
+        self.estimator_.fit(safe_indexing(X, features, axis=1), y, **fit_params)
 
         # Compute step values when only n_features_to_select features left
         if step_score:
@@ -683,17 +683,16 @@ class RFECV(RFE):
 
             .. versionadded:: 1.5
 
-        split(k)_ranking : ndarray of shape (n_subsets_of_features,)
-            The cross-validation rankings across (k)th fold.
+        split(k)_ranking : ndarray of shape (n_subsets_of_features, n_features)
+            The feature ranking for each subset on the (k)th fold.
             Selected (i.e., estimated best) features are assigned rank 1.
             Illustration in
             :ref:`sphx_glr_auto_examples_feature_selection_plot_rfe_with_cross_validation.py`
 
             .. versionadded:: 1.7
 
-        split(k)_support : ndarray of shape (n_subsets_of_features,)
-            The cross-validation supports across (k)th fold. The support
-            is the mask of selected features.
+        split(k)_support : ndarray of shape (n_subsets_of_features, n_features)
+            The mask of selected features for each subset on the (k)th fold.
 
             .. versionadded:: 1.7
 
@@ -726,7 +725,7 @@ class RFECV(RFE):
 
     Notes
     -----
-    The size of all values in ``cv_results_`` is equal to
+    The length of the first axis of each value in ``cv_results_`` is equal to
     ``ceil((n_features - min_features_to_select) / step) + 1``,
     where step is the number of features removed at each iteration.
 
