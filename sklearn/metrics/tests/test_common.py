@@ -99,6 +99,7 @@ from sklearn.utils._array_api import (
     get_namespace,
     get_namespace_and_device,
     move_to,
+    np_compat,
     yield_mixed_namespace_input_permutations,
     yield_namespace_device_dtype_combinations,
 )
@@ -1694,7 +1695,8 @@ def test_regression_metrics_float16_predictions(
     """
     if array_namespace == "numpy":
         # Doesn't need array API dispatch: also run when SCIPY_ARRAY_API is not set.
-        xp, device = np, None
+        # The array_api_compat wrapper accepts `device` with NumPy < 2.0.
+        xp, device = np_compat, None
     else:
         xp, device = _array_api_for_tests(array_namespace, device_name)
         if not hasattr(xp, "float16"):
