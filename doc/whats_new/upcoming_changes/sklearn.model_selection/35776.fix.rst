@@ -1,0 +1,5 @@
+- :func:`model_selection.permutation_test_score` now accounts for floating-point
+  rounding when comparing permutation scores to the observed score using
+  `np.isclose(..., rtol=1e-14, atol=0)`, preventing ULP-level summation
+  differences from excluding ties in the p-value calculation.
+  By :user:`Arun Khatua <arun-khatua>`.
