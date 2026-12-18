@@ -1376,9 +1376,14 @@ class GradientBoostingClassifier(ClassifierMixin, BaseGradientBoosting):
         .. versionadded:: 1.3
 
     train_score_ : ndarray of shape (n_estimators,)
-        The i-th score ``train_score_[i]`` is the loss of the
-        model at iteration ``i`` on the in-bag sample.
-        If ``subsample == 1`` this is the loss on the training data.
+        The loss after each boosting iteration, evaluated on the in-bag
+        samples for that iteration. If ``subsample == 1.0``, the loss is
+        evaluated on the full training set.
+
+        For ``loss="log_loss"``, the stored values are twice the log loss
+        for binary classification and equal to the log loss for multiclass
+        classification. Divide the binary training scores by two to compare
+        them with scores computed by :func:`~sklearn.metrics.log_loss`.
 
     init_ : estimator
         The estimator that provides the initial predictions. Set via the ``init``
