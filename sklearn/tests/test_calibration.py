@@ -317,6 +317,9 @@ def test_calibration_zero_probability():
     assert_allclose(probas, 1.0 / clf.n_classes_)
 
 
+@pytest.mark.filterwarnings(
+    "ignore:Since FrozenEstimator does not appear to accept sample_weight"
+)
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 @pytest.mark.parametrize("method", ["sigmoid", "isotonic", "temperature"])
 def test_calibration_frozen(csr_container, method):
@@ -778,6 +781,7 @@ def test_calibration_prob_sum(method, ensemble):
     assert_allclose(clf_prob.predict_proba(X).sum(axis=1), 1.0)
 
 
+@pytest.mark.filterwarnings("ignore:Number of classes in training fold")
 @pytest.mark.parametrize("ensemble", [True, False])
 def test_calibration_less_classes(ensemble):
     # Test to check calibration works fine when train set in a test-train
@@ -1424,6 +1428,9 @@ def test_sigmoid_calibration_max_abs_prediction_threshold(global_random_seed):
     assert_allclose(b2, b3, atol=atol)
 
 
+@pytest.mark.filterwarnings(
+    "ignore:Since FrozenEstimator does not appear to accept sample_weight"
+)
 @pytest.mark.parametrize("use_sample_weight", [True, False])
 @pytest.mark.parametrize("method", ["sigmoid", "isotonic", "temperature"])
 def test_float32_predict_proba(data, use_sample_weight, method):
