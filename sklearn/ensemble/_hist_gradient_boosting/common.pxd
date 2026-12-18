@@ -11,6 +11,22 @@ ctypedef float64_t Y_DTYPE_C
 ctypedef float32_t G_H_DTYPE_C
 
 
+# Software prefetching of the memory at address x for reading.
+cdef extern from *:
+    """
+    #if defined(__GNUC__) || defined(__clang__)
+        /* x86: prefetcht0, ARM64: prfm pldl1keep */
+        #define SKLEARN_PREFETCH(x) __builtin_prefetch((x), 0, 3)
+    #elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+        #include <xmmintrin.h>
+        #define SKLEARN_PREFETCH(x) _mm_prefetch((const char*)(x), _MM_HINT_T0)
+    #else
+        #define SKLEARN_PREFETCH(x)
+    #endif
+    """
+    void prefetch "SKLEARN_PREFETCH"(const void* x) noexcept nogil
+
+
 cdef packed struct hist_struct:
     # Same as histogram dtype but we need a struct to declare views. It needs
     # to be packed since by default numpy dtypes aren't aligned
