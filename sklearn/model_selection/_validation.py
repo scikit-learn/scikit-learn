@@ -1713,7 +1713,7 @@ def permutation_test_score(
         for _ in range(n_permutations)
     )
     permutation_scores = np.array(permutation_scores)
-    tol = 100 * np.finfo(score.dtype).eps * np.abs(score)
+    tol = 10 * np.finfo(score.dtype).eps * np.abs(score)
     pvalue = (np.sum(permutation_scores >= score - tol) + 1.0) / (n_permutations + 1)
     return score, permutation_scores, pvalue
 
