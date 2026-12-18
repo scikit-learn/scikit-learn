@@ -177,6 +177,7 @@ def test_manhattan_metric(csr_container):
     assert_array_equal(dense_centroid, [[-1, -1], [1, 1]])
 
 
+@pytest.mark.filterwarnings("ignore:self.within_class_std_dev_ has at least")
 def test_features_zero_var():
     # Test that features with 0 variance throw error
 
@@ -225,6 +226,7 @@ def test_method_not_available_with_manhattan(response_method):
         getattr(clf, response_method)(T)
 
 
+@pytest.mark.filterwarnings("ignore:self.within_class_std_dev_ has at least")
 @pytest.mark.parametrize("array_constructor", [np.array] + CSR_CONTAINERS)
 def test_error_zero_variances(array_constructor):
     """Check that we raise an error when the variance for all features is zero."""
