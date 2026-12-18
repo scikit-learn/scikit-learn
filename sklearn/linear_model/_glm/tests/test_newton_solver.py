@@ -492,3 +492,80 @@ def test_cd_multinomial_screening(sparse_X, fit_intercept):
         )
     assert w[True][k, j] == 0
     assert_allclose(w[True], w[False], atol=1e-12)
+
+
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("alpha, beta", [(1e-2, 0.0), (1e-2, 1e-2), (0.0, 1e-2)])
+@pytest.mark.parametrize("seed", [21, 48, 50, 58])
+def test_cd_multinomial_dual_gap_extreme_proba(fit_intercept, alpha, beta, seed):
+    """Test the dual gap of enet_coordinate_descent_multinomial for extreme proba.
+
+    With coefficients far away from the optimum, many predicted probabilities are
+    close to 0 or 1. The entries of sqrt(D) of the LDL decomposition are then tiny,
+    the entries of b = A coef - (L sqrt(D))^-1 g huge, and recovering the residual R
+    from the tracked L sqrt(D) R is very ill-conditioned. The dual gap must still be
+    non-negative and accurate.
+
+    Non-regression test: for the given seeds and beta=0, the dual gap used to be
+    negative.
+    """
+    rng = np.random.RandomState(seed)
+    n_samples, n_features, n_classes = 200, 10, 4
+    X = np.asfortranarray(rng.standard_normal((n_samples, n_features)))
+    y = rng.randint(n_classes, size=n_samples).astype(np.float64)
+    coef = rng.standard_normal((n_classes, n_features + fit_intercept))
+    coef = np.asfortranarray(coef)
+    lin_loss = LinearModelLoss(
+        HalfMultinomialLoss(n_classes=n_classes), fit_intercept=fit_intercept
+    )
+    raw = np.asfortranarray(lin_loss.weight_intercept_raw(coef, X)[2])
+    grad_pointwise, proba = lin_loss.base_loss.gradient_proba(
+        y_true=y, raw_prediction=raw
+    )
+    grad_pointwise /= n_samples
+    proba = np.asfortranarray(proba)
+
+    tol = 1e-10
+    W, gap, scaled_tol, _ = enet_coordinate_descent_multinomial(
+        W=coef.copy(order="F"),
+        alpha=alpha,
+        beta=beta,
+        X=X,
+        sample_weight=None,
+        raw_prediction=raw,
+        grad_pointwise=grad_pointwise.copy(),
+        proba=proba.copy(order="F"),
+        fit_intercept=fit_intercept,
+        max_iter=1000,
+        tol=tol,
+        do_screening=False,
+        early_stopping=False,
+    )
+    assert gap >= 0
+
+    # Reference value of the dual gap, computed from the full gradient G and hessian H
+    # of the loss at coef. With d = W - coef (intercepts included), we have
+    #   A'R = -(G + H d)
+    #   ||R||^2 = ||R_0||^2 + d'Hd + 2 G'd    with R_0 = -(L sqrt(D))^-1 g
+    G, H, _ = lin_loss.gradient_hessian(coef.ravel(order="F"), X, y)
+    d = (np.asarray(W) - coef).ravel(order="F")
+    R_0 = np.asfortranarray(-grad_pointwise * np.sqrt(n_samples))
+    Multinomial_LDL_Decomposition(proba=proba.copy(order="F")).inverse_L_sqrt_D_matmul(
+        R_0
+    )
+    R_norm2 = np.sum(R_0**2) + d @ H @ d + 2 * G @ d
+    w = np.asarray(W)[:, :n_features].ravel(order="F")
+    XtA = -(G + H @ d)[: n_classes * n_features] - beta * w
+    if alpha == 0:
+        gap_ref = XtA @ XtA / (2 * beta)
+    else:
+        scale = min(1.0, alpha / np.max(np.abs(XtA)))
+        gap_ref = (
+            0.5 * (1 - scale) ** 2 * (R_norm2 + beta * w @ w)
+            + alpha * np.sum(np.abs(w))
+            - scale * w @ XtA
+        )
+    y_norm2 = scaled_tol / tol
+    eps = np.finfo(np.float64).eps
+    assert gap == pytest.approx(gap_ref, rel=1e-6, abs=1000 * eps * y_norm2)
