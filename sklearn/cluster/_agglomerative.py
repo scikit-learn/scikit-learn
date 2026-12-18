@@ -460,7 +460,7 @@ def linkage_tree(
         limited use, and the 'parents' output should rather be used.
         This option is valid only when specifying a connectivity matrix.
 
-    linkage : {"average", "complete", "single"}, default="complete"
+    linkage : {"average", "complete", "single", "ward"}, default="complete"
         Which linkage criteria to use. The linkage criterion determines which
         distance to use between sets of observation.
             - "average" uses the average of the distances of each observation of
@@ -469,10 +469,14 @@ def linkage_tree(
               all observations of the two sets.
             - "single" uses the minimum of the distances between all
               observations of the two sets.
+            - "ward" minimizes the variance of the clusters being merged.
+              It is only supported with `affinity="precomputed"` and no
+              connectivity matrix; use :func:`ward_tree` otherwise.
 
     affinity : str or callable, default='euclidean'
-        Which metric to use. Can be 'euclidean', 'manhattan', or any
-        distance known to paired distance (see metric.pairwise).
+        Which metric to use. Can be 'euclidean', 'manhattan', 'precomputed',
+        or any distance known to paired distance (see metric.pairwise).
+        If 'precomputed', `X` is a distance matrix.
 
     return_distance : bool, default=False
         Whether or not to return the distances between the clusters.
@@ -516,6 +520,10 @@ def linkage_tree(
         "complete": _hierarchical.max_merge,
         "average": _hierarchical.average_merge,
         "single": None,
+        # Ward is handled by scipy in the unstructured case below, and is
+        # only supported here for precomputed distances: ward_tree handles
+        # feature matrices, with or without a connectivity matrix.
+        "ward": None,
     }  # Single linkage is handled differently
     try:
         join_func = linkage_choices[linkage]
@@ -524,6 +532,13 @@ def linkage_tree(
             "Unknown linkage option, linkage should be one of %s, but %s was given"
             % (linkage_choices.keys(), linkage)
         ) from e
+
+    if linkage == "ward" and (affinity != "precomputed" or connectivity is not None):
+        raise ValueError(
+            "linkage='ward' is only supported in linkage_tree with "
+            "affinity='precomputed' and no connectivity matrix. "
+            "Use ward_tree for feature matrices."
+        )
 
     if affinity == "cosine" and np.any(~np.any(X, axis=1)):
         raise ValueError("Cosine affinity cannot be used when X contains zero vectors")
@@ -794,7 +809,9 @@ class AgglomerativeClustering(ClusterMixin, BaseEstimator):
     metric : str or callable, default="euclidean"
         Metric used to compute the linkage. Can be "euclidean", "l1", "l2",
         "manhattan", "cosine", or "precomputed". If linkage is "ward", only
-        "euclidean" and "l2" are accepted. If "precomputed", a distance matrix is needed
+        "euclidean", "l2", and "precomputed" are accepted, and "precomputed"
+        requires `connectivity=None` and a matrix of euclidean distances.
+        If "precomputed", a distance matrix is needed
         as input for the fit method. If connectivity is None, linkage is
         "single" and metric is not "precomputed" any valid pairwise distance
         metric can be assigned.
@@ -1007,10 +1024,26 @@ class AgglomerativeClustering(ClusterMixin, BaseEstimator):
                 "compute_full_tree must be True if distance_threshold is set."
             )
 
-        if self.linkage == "ward" and self.metric not in ("euclidean", "l2"):
+        if self.linkage == "ward" and self.metric not in (
+            "euclidean",
+            "l2",
+            "precomputed",
+        ):
             raise ValueError(
                 f"{self.metric} was provided as metric. Ward can only "
-                "work with euclidean distances (i.e. 'euclidean' and 'l2')."
+                "work with euclidean distances (i.e. 'euclidean', 'l2', or "
+                "'precomputed' euclidean distances)."
+            )
+
+        if (
+            self.linkage == "ward"
+            and self.metric == "precomputed"
+            and self.connectivity is not None
+        ):
+            raise ValueError(
+                "metric='precomputed' with linkage='ward' is only supported "
+                "when connectivity is None, as the structured Ward algorithm "
+                "needs the feature matrix to compute cluster moments."
             )
 
         tree_builder = _TREE_BUILDERS[self.linkage]
@@ -1044,6 +1077,13 @@ class AgglomerativeClustering(ClusterMixin, BaseEstimator):
         if self.linkage != "ward":
             kwargs["linkage"] = self.linkage
             kwargs["affinity"] = self.metric
+        elif self.metric == "precomputed":
+            # ward_tree works on feature matrices; precomputed distances go
+            # through linkage_tree, which delegates to scipy. Connectivity
+            # is None here, as checked above.
+            tree_builder = linkage_tree
+            kwargs["linkage"] = "ward"
+            kwargs["affinity"] = "precomputed"
 
         distance_threshold = self.distance_threshold
 
@@ -1128,7 +1168,8 @@ class FeatureAgglomeration(
     metric : str or callable, default="euclidean"
         Metric used to compute the linkage. Can be "euclidean", "l1", "l2",
         "manhattan", "cosine", or "precomputed". If linkage is "ward", only
-        "euclidean" and "l2" are accepted. If "precomputed", a distance matrix is needed
+        "euclidean", "l2", and "precomputed" are accepted, and "precomputed"
+        requires `connectivity=None`. If "precomputed", a distance matrix is needed
         as input for the fit method.
 
         .. versionadded:: 1.2
