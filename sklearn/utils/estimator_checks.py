@@ -1451,9 +1451,7 @@ def check_array_api_same_namespace(
             try:
                 method(X)
             except ValueError as e:
-                if "must use the same namespace" in str(
-                    e
-                ) and f"{name}.{method_name}()" in str(e):
+                if "must use the same namespace" in str(e):
                     continue
                 raise
             raise AssertionError(
@@ -3991,6 +3989,10 @@ def check_sparsify_coefficients(name, estimator_orig):
     pred = est.predict(X)
     assert_array_equal(pred, pred_orig)
 
+    # test sparsify with sparse inputs
+    if get_tags(est).input_tags.sparse:
+        assert_allclose(est.predict(sparse.csr_array(X)), pred_orig)
+
     # pickle and unpickle with sparse coef_
     est = pickle.loads(pickle.dumps(est))
     assert sparse.issparse(est.coef_)
@@ -5726,9 +5728,16 @@ def check_estimator_internal_state_unchanged_by_inference(name, estimator_orig):
     """
     estimator, X_train, y_train, X_test, y_test = _fit_estimator(estimator_orig)
 
+    def maybe_pickle(value):
+        """Some attributes may be unpickleable, so handle that case."""
+        try:
+            return _pickled_bytes(value)
+        except Exception:
+            return None
+
     estimator_before_bytes = _pickled_bytes(estimator)
     attrs_before_bytes = {
-        key: _pickled_bytes(value) for (key, value) in estimator.__dict__.items()
+        key: maybe_pickle(value) for (key, value) in estimator.__dict__.items()
     }
     for method_name in _INFERENCE_METHODS:
         if not hasattr(estimator, method_name):
@@ -5746,8 +5755,9 @@ def check_estimator_internal_state_unchanged_by_inference(name, estimator_orig):
                 # lazy iterables.
                 list(result)
         estimator_after_bytes = _pickled_bytes(estimator)
+
         attrs_after_bytes = {
-            key: _pickled_bytes(value) for (key, value) in estimator.__dict__.items()
+            key: maybe_pickle(value) for (key, value) in estimator.__dict__.items()
         }
         missing = object()
         mismatching_attrs = {

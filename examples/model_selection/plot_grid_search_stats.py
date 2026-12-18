@@ -555,7 +555,7 @@ pairwise_comp_df
 #        In Advances in neural information processing systems.
 # .. [3] Bouckaert, R. R., & Frank, E. (2004). `Evaluating the replicability
 #        of significance tests for comparing learning algorithms
-#        <https://www.cms.waikato.ac.nz/~ml/publications/2004/bouckaert-frank.pdf>`_.
+#        <https://ml.cms.waikato.ac.nz/publications/2004/bouckaert-frank.pdf>`_.
 #        In Pacific-Asia Conference on Knowledge Discovery and Data Mining.
 # .. [4] Benavoli, A., Corani, G., Demšar, J., & Zaffalon, M. (2017). `Time
 #        for a change: a tutorial for comparing multiple classifiers through

@@ -225,16 +225,6 @@ cython_gen_cpp = generator(cython_program,
   depfile: '@BASENAME@.cpp.dep'
 )
 
-extensions = ['_isotonic']
-
-py.extension_module(
-  '_isotonic',
-  cython_gen.process('_isotonic.pyx'),
-  cython_args: cython_args,
-  install: true,
-  subdir: 'sklearn',
-)
-
 # Need for Cython cimports across subpackages to work, i.e. avoid errors like
 # relative cimport from non-package directory is not allowed
 sklearn_root_cython_tree = [

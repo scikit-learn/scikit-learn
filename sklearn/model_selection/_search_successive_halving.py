@@ -14,7 +14,7 @@ from sklearn.model_selection import ParameterGrid, ParameterSampler
 from sklearn.model_selection._search import BaseSearchCV
 from sklearn.model_selection._split import _yields_constant_splits
 from sklearn.utils import resample
-from sklearn.utils._array_api import xpx
+from sklearn.utils._array_api import get_namespace, xpx
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.multiclass import check_classification_targets
 from sklearn.utils.validation import _num_samples, validate_data
@@ -189,7 +189,8 @@ class BaseSuccessiveHalving(BaseSearchCV):
                 if is_classifier(self.estimator):
                     y = validate_data(self, X="no_validation", y=y)
                     check_classification_targets(y)
-                    n_classes = np.unique(y).shape[0]
+                    xp_y, _ = get_namespace(y)
+                    n_classes = xp_y.unique_values(y).shape[0]
                     self.min_resources_ *= n_classes
             else:
                 self.min_resources_ = 1
@@ -414,13 +415,6 @@ class BaseSuccessiveHalving(BaseSearchCV):
     @abstractmethod
     def _generate_candidate_params(self):
         pass
-
-    def __sklearn_tags__(self):
-        # TODO: remove this when we add array API support to
-        # `BaseSuccessiveHalving`
-        tags = super().__sklearn_tags__()
-        tags.array_api_support = False
-        return tags
 
 
 class HalvingGridSearchCV(BaseSuccessiveHalving):

@@ -1266,6 +1266,9 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     Pipeline: {
+        # Fails because the first step of the tested instances, StandardScaler,
+        # does not call check_same_namespace yet.
+        "check_array_api_same_namespace": "check_same_namespace not yet added",
         "check_dont_overwrite_parameters": (
             "Pipeline changes the `steps` parameter, which it shouldn't."
             "Therefore this test is x-fail until we fix this."

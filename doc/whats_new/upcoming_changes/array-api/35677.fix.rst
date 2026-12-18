@@ -1,0 +1,5 @@
+- :class:`model_selection.HalvingGridSearchCV` and
+  :class:`model_selection.HalvingRandomSearchCV` now expose the `array_api_support`
+  tag of their sub-estimator and accept array API compatible inputs when it
+  supports them, including when it is a classifier.
+  By :user:`Olivier Grisel <ogrisel>`.
