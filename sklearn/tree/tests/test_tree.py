@@ -375,6 +375,8 @@ def test_diabetes_underfit(Tree, criterion, metric, global_random_seed):
     assert 0 < loss7 < loss4 < loss1, (loss7, loss4, loss1)
 
 
+# predict_log_proba computes log(0) for classes with zero probability.
+@pytest.mark.filterwarnings("ignore:divide by zero encountered in log:RuntimeWarning")
 def test_probability():
     # Predict probabilities using DecisionTreeClassifier.
 
@@ -951,6 +953,8 @@ def test_pickle():
             )
 
 
+# predict_log_proba computes log(0) for classes with zero probability.
+@pytest.mark.filterwarnings("ignore:divide by zero encountered in log:RuntimeWarning")
 # TODO(1.11): remove the deprecated friedman_mse criterion parametrization
 @pytest.mark.filterwarnings("ignore:.*friedman_mse.*:FutureWarning")
 @pytest.mark.parametrize(
@@ -1359,6 +1363,8 @@ def test_with_only_one_non_constant_features():
         assert_array_equal(est.predict(X), np.full((4,), 0.5))
 
 
+# The cast to float32 overflows before the error is raised.
+@pytest.mark.filterwarnings("ignore:overflow encountered in cast:RuntimeWarning")
 def test_big_input():
     # Test if the warning for too large inputs is appropriate.
     X = np.repeat(10**40.0, 4).astype(np.float64).reshape(-1, 1)
@@ -1436,6 +1442,8 @@ def check_sparse_input(tree, dataset, max_depth=None):
                 )
 
 
+# predict_log_proba computes log(0) for classes with zero probability.
+@pytest.mark.filterwarnings("ignore:divide by zero encountered in log:RuntimeWarning")
 @pytest.mark.parametrize("tree_type", SPARSE_TREES)
 @pytest.mark.parametrize(
     "dataset",
@@ -1928,7 +1936,8 @@ def test_large_float32_values_no_warning(sparse_container):
 def test_empty_leaf_infinite_threshold(sparse_container):
     # try to make empty leaf by using near infinite value.
     data = np.random.RandomState(0).randn(100, 11) * 2e38
-    data = xpx.nan_to_num(data.astype("float32"))
+    with np.errstate(over="ignore"):
+        data = xpx.nan_to_num(data.astype("float32"))
     X = data[:, :-1]
     if sparse_container is not None:
         X = sparse_container(X)
