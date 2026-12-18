@@ -377,9 +377,9 @@ def test_split_indices_single_threaded_matches_multi_threaded(is_categorical):
     if is_categorical:
         goes_left = (split_info.left_cat_bitset[bins // 32] >> (bins % 32)) & 1 == 1
     else:
-        goes_left = bins <= split_info.bin_idx
-        if split_info.missing_go_to_left:
-            goes_left |= bins == missing_values_bin_idx
+        goes_left = (bins <= split_info.bin_idx) | (
+            bool(split_info.missing_go_to_left) & (bins == missing_values_bin_idx)
+        )
     assert 0 < goes_left.sum() < n_samples
 
     for start, stop in [(1_000, 4_000), (10_000, 150_000), (0, n_samples)]:
