@@ -117,6 +117,12 @@ def test_get_check_estimator_ids(val, expected):
     assert _get_check_estimator_ids(val) == expected
 
 
+# numpy warnings raised by some estimators on the degenerate data of some checks, e.g.
+# predict_log_proba computes log(0) for classes with zero probability.
+@pytest.mark.filterwarnings("ignore:divide by zero encountered in log:RuntimeWarning")
+@pytest.mark.filterwarnings(
+    "ignore:(invalid value|divide by zero) encountered in divide:RuntimeWarning"
+)
 @pytest.mark.no_check_spmatrix  # pickle breaks check_spmatrix
 @parametrize_with_checks(
     list(_tested_estimators()), expected_failed_checks=_get_expected_failed_checks
@@ -294,6 +300,8 @@ def test_pandas_column_name_consistency(estimator_orig):
     ):
         with ignore_warnings(category=(FutureWarning)):
             with warnings.catch_warnings(record=True) as record:
+                warnings.simplefilter("always", UserWarning)
+                warnings.simplefilter("always", RuntimeWarning)
                 check_dataframe_column_names_consistency(
                     estimator.__class__.__name__, estimator
                 )
@@ -327,7 +335,7 @@ GET_FEATURES_OUT_ESTIMATORS = [
     "transformer", GET_FEATURES_OUT_ESTIMATORS, ids=_get_check_estimator_ids
 )
 def test_transformers_get_feature_names_out(transformer):
-    with ignore_warnings(category=(FutureWarning)):
+    with ignore_warnings(category=(ConvergenceWarning, FutureWarning, UserWarning)):
         check_transformer_get_feature_names_out(
             transformer.__class__.__name__, transformer
         )
@@ -394,7 +402,7 @@ def test_set_output_transform(estimator_orig):
     for estimator in _yield_instances_for_check(
         check_set_output_transform, estimator_orig
     ):
-        with ignore_warnings(category=(FutureWarning)):
+        with ignore_warnings(category=(ConvergenceWarning, FutureWarning, UserWarning)):
             check_set_output_transform(estimator.__class__.__name__, estimator)
 
 
@@ -429,7 +437,7 @@ def test_set_output_transform_configured(estimator_orig, check_func):
         )
 
     for estimator in _yield_instances_for_check(check_func, estimator_orig):
-        with ignore_warnings(category=(FutureWarning)):
+        with ignore_warnings(category=(ConvergenceWarning, FutureWarning, UserWarning)):
             check_func(estimator.__class__.__name__, estimator)
 
 
@@ -457,7 +465,8 @@ def test_check_inplace_ensure_writeable(estimator):
     if name == "KernelPCA":
         estimator.set_params(kernel="precomputed")
 
-    check_inplace_ensure_writeable(name, estimator)
+    with ignore_warnings(category=ConvergenceWarning):
+        check_inplace_ensure_writeable(name, estimator)
 
 
 ESTIMATORS_ACCEPTING_SAMPLE_WEIGHTS = [
@@ -683,6 +692,8 @@ NO_CALLBACK_SUPPORT = {
 }
 
 
+# PCA within Halving*SearchCV is fit on very few samples.
+@pytest.mark.filterwarnings("ignore:invalid value encountered in divide:RuntimeWarning")
 @pytest.mark.parametrize(
     "estimator", list(_tested_estimators()), ids=_get_check_estimator_ids
 )
