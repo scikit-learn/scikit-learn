@@ -695,6 +695,8 @@ def test_pca_score_consistency_solvers(svd_solver):
     assert_allclose(pca_full.score(X), pca_other.score(X), rtol=5e-6)
 
 
+# The covariance is singular when noise_variance_ is 0.
+@pytest.mark.filterwarnings("ignore::scipy.linalg.LinAlgWarning")
 # arpack raises ValueError for n_components == min(n_samples,  n_features)
 @pytest.mark.parametrize("svd_solver", ["full", "randomized"])
 def test_pca_zero_noise_variance_edge_cases(svd_solver):

@@ -311,6 +311,8 @@ def test_kernel_pca_precomputed_non_symmetric(solver):
     assert_array_equal(kpca.eigenvalues_, kpca_c.eigenvalues_)
 
 
+# The Perceptron is fit with only a few iterations.
+@pytest.mark.filterwarnings("ignore:Maximum number of iteration reached")
 def test_gridsearch_pipeline():
     """Check that kPCA works as expected in a grid search pipeline
 
@@ -326,6 +328,8 @@ def test_gridsearch_pipeline():
     assert grid_search.best_score_ == 1
 
 
+# The Perceptron is fit with only a few iterations.
+@pytest.mark.filterwarnings("ignore:Maximum number of iteration reached")
 def test_gridsearch_pipeline_precomputed():
     """Check that kPCA works as expected in a grid search pipeline (2)
 
@@ -342,6 +346,8 @@ def test_gridsearch_pipeline_precomputed():
     assert grid_search.best_score_ == 1
 
 
+# The Perceptron is fit with only a few iterations.
+@pytest.mark.filterwarnings("ignore:Maximum number of iteration reached")
 def test_nested_circles():
     """Check that kPCA projects in a space where nested circles are separable
 

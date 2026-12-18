@@ -103,6 +103,7 @@ def test_initialize_variants():
         assert_almost_equal(evl[ref != 0], ref[ref != 0])
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 # ignore UserWarning raised when both solver='mu' and init='nndsvd'
 @pytest.mark.filterwarnings(
     r"ignore:The multiplicative update \('mu'\) solver cannot update zeros present in"
@@ -130,6 +131,7 @@ def test_nmf_fit_nn_output(Estimator, solver, init, alpha_W, alpha_H):
     assert not ((model.components_ < 0).any() or (transf < 0).any())
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize(
     ["Estimator", "solver"],
     [[NMF, {"solver": "cd"}], [NMF, {"solver": "mu"}], [MiniBatchNMF, {}]],
@@ -196,6 +198,7 @@ def test_nmf_true_reconstruction():
     assert_allclose(X, X_calc, atol=1)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("solver", ["cd", "mu"])
 def test_nmf_transform(solver):
     # Test that fit_transform is equivalent to fit.transform for NMF
@@ -344,6 +347,12 @@ def test_nmf_sparse_transform(Estimator, solver, csc_container):
     assert_allclose(A_fit_tr, A_tr, atol=1e-1)
 
 
+# ignore UserWarning raised when both solver='mu' and init='nndsvd'
+@pytest.mark.filterwarnings(
+    r"ignore:The multiplicative update \('mu'\) solver cannot update zeros present in"
+    r" the initialization"
+)
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("init", ["random", "nndsvd"])
 @pytest.mark.parametrize("solver", ("cd", "mu"))
 @pytest.mark.parametrize("alpha_W", (0.0, 1.0))
@@ -577,6 +586,8 @@ def test_nmf_multiplicative_update_sparse(csr_container):
         assert_allclose(H1, H3, atol=1e-4)
 
 
+# With beta_loss < 0 and X close to zero, WH can contain zeros.
+@pytest.mark.filterwarnings("ignore:divide by zero encountered in power:RuntimeWarning")
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_nmf_negative_beta_loss(csr_container):
     # Test that an error is raised if beta_loss < 0 and X contains zeros.
@@ -628,6 +639,7 @@ def test_minibatch_nmf_negative_beta_loss(beta_loss):
         nmf.fit(X)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize(
     ["Estimator", "solver"],
     [[NMF, {"solver": "cd"}], [NMF, {"solver": "mu"}], [MiniBatchNMF, {}]],
@@ -770,6 +782,7 @@ def test_nmf_underflow():
     assert_almost_equal(res, ref)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize(
     "dtype_in, dtype_out",
     [
@@ -918,6 +931,7 @@ def test_minibatch_nmf_verbose():
         sys.stdout = old_stdout
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("Estimator", [NMF, MiniBatchNMF])
 def test_nmf_n_components_auto(Estimator):
     # Check that n_components is correctly inferred
@@ -1010,6 +1024,12 @@ def test_nmf_custom_init_shape_error():
         nmf.fit(X, H=H, W=rng.random_sample((6, 3)))
 
 
+# ignore UserWarning raised when both solver='mu' and init='nndsvd'
+@pytest.mark.filterwarnings(
+    r"ignore:The multiplicative update \('mu'\) solver cannot update zeros present in"
+    r" the initialization"
+)
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("init", (None, "nndsvd", "nndsvda", "nndsvdar", "random"))
 @pytest.mark.parametrize("shape", ((30, 10), (10, 30)), ids=("tall", "wide"))
 @pytest.mark.parametrize("solver", ("cd", "mu"))
