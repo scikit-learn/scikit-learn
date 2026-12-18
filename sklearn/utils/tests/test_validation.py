@@ -3,6 +3,7 @@
 import numbers
 import re
 import warnings
+from decimal import Decimal
 from itertools import product
 from operator import itemgetter
 from tempfile import NamedTemporaryFile
@@ -622,6 +623,9 @@ def test_check_array_dataframe_dtypes(
     """
     if constructor is _pyarrow:
         pytest.importorskip("pyarrow")
+    if constructor is _pandas_pyarrow and input_dtype != "Float32":
+        # pandas 2.2.0 fails to convert missing integers and booleans to float.
+        pytest.importorskip("pandas", minversion="2.2.1")
     one, zero = (True, False) if input_dtype == "Boolean" else (1, 0)
     X = constructor([one, zero, one], input_dtype)
     X_missing = constructor([one, zero, None], input_dtype)
@@ -636,6 +640,36 @@ def test_check_array_dataframe_dtypes(
 
     expected = np.float32 if input_dtype == "Float32" else np.float64
     assert check_array(X, dtype=[np.float64, np.float32]).dtype == expected
+
+
+def test_check_array_dataframe_decimal():
+    """Check that decimals are converted to float64 for dtype="numeric"."""
+    pl = pytest.importorskip("polars")
+    X = pl.DataFrame({"a": [Decimal("1.5"), Decimal("2.5")]})
+    X_checked = check_array(X, dtype="numeric")
+    assert X_checked.dtype == np.float64
+    assert_array_equal(X_checked, [[1.5], [2.5]])
+
+
+@pytest.mark.parametrize("constructor_name", ["pandas", "polars"])
+def test_check_array_dataframe_dates(constructor_name):
+    """Check that dates are passed through for dtype=None."""
+    dates = np.array(["2020-01-01", "2020-01-02"], dtype="datetime64[ms]")
+    X = _convert_container(dates.reshape(-1, 1), constructor_name)
+    X_checked = check_array(X, dtype=None)
+    assert X_checked.dtype.kind == "M"
+    assert_array_equal(X_checked, dates.reshape(-1, 1))
+
+
+def test_check_array_pandas_numbers_and_dates():
+    """Check that numbers mixed with dates give an object array for dtype=None."""
+    pd = pytest.importorskip("pandas")
+    dates = pd.to_datetime(["2020-01-01", "2020-01-02"])
+    X = pd.DataFrame({"a": [1.0, 2.0], "b": dates})
+    X_checked = check_array(X, dtype=None)
+    assert X_checked.dtype == object
+    assert_array_equal(X_checked[:, 0], [1.0, 2.0])
+    assert X_checked[:, 1].tolist() == dates.tolist()
 
 
 def test_check_array_panadas_na_support_series():
