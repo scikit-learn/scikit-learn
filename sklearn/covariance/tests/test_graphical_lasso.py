@@ -1,7 +1,6 @@
 """Test the graphical_lasso module."""
 
 import sys
-import warnings
 from io import StringIO
 from types import SimpleNamespace
 
@@ -19,7 +18,6 @@ from sklearn.covariance import (
     graphical_lasso,
 )
 from sklearn.datasets import make_sparse_spd_matrix
-from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import _cd_fast as cd_fast
 from sklearn.model_selection import GroupKFold
 from sklearn.utils import check_random_state
@@ -233,6 +231,7 @@ def test_graphical_lasso_cd_scale_equivariance(scale, global_random_seed):
     )
 
 
+@pytest.mark.filterwarnings("error::sklearn.exceptions.ConvergenceWarning")
 def test_graphical_lasso_cd_convergence_iris():
     """Check that mode="cd" converges fast with default tolerances.
 
@@ -241,11 +240,9 @@ def test_graphical_lasso_cd_convergence_iris():
     gap was still larger than `tol`.
     """
     emp_cov = empirical_covariance(datasets.load_iris().data)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", ConvergenceWarning)
-        _, _, costs, n_iter = graphical_lasso(
-            emp_cov, alpha=0.1, mode="cd", return_costs=True, return_n_iter=True
-        )
+    _, _, costs, n_iter = graphical_lasso(
+        emp_cov, alpha=0.1, mode="cd", return_costs=True, return_n_iter=True
+    )
     assert n_iter <= 5
     assert abs(costs[-1][1]) < 1e-4
 
@@ -294,6 +291,7 @@ def test_graphical_lasso_lars_solves_lasso(global_random_seed):
     assert_allclose(prec_lars, prec_cd, rtol=rtol, atol=rtol * np.abs(prec_cd).max())
 
 
+@pytest.mark.filterwarnings("error::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("seed", [22, 75])
 def test_graphical_lasso_cd_no_stalling(seed):
     """Check that mode="cd" does not stall at a dual gap slightly above tol.
@@ -305,11 +303,7 @@ def test_graphical_lasso_cd_no_stalling(seed):
     emp_cov, alpha = _make_emp_cov(
         n_features=20, n_samples=100, alpha_ratio=0.3, random_state=seed
     )
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", ConvergenceWarning)
-        _, _, n_iter = graphical_lasso(
-            emp_cov, alpha=alpha, mode="cd", return_n_iter=True
-        )
+    _, _, n_iter = graphical_lasso(emp_cov, alpha=alpha, mode="cd", return_n_iter=True)
     assert n_iter <= 10
 
 
