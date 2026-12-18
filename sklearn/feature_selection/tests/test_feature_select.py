@@ -35,10 +35,19 @@ from sklearn.utils._testing import (
     assert_array_equal,
     ignore_warnings,
 )
-from sklearn.utils.fixes import CSR_CONTAINERS
+from sklearn.utils.fixes import COO_CONTAINERS, CSR_CONTAINERS
 
 ##############################################################################
 # Test the score functions
+
+
+@pytest.mark.parametrize("container", [np.asarray, *CSR_CONTAINERS])
+def test_f_classif_large_offset(container):
+    X = np.array([4, 6, 8, 7, 3, 0, 7, 5])[:, None] + 1e8
+    y = np.repeat([0, 1], 4)
+    expected = stats.f_oneway(X[:4], X[4:])
+    assert_allclose(f_classif(container(X), y), expected)
+    assert not SelectFpr(alpha=0.05).fit(container(X), y).get_support()[0]
 
 
 def test_f_oneway_vs_scipy_stats():
@@ -50,6 +59,23 @@ def test_f_oneway_vs_scipy_stats():
     f2, pv2 = f_oneway(X1, X2)
     assert np.allclose(f, f2)
     assert np.allclose(pv, pv2)
+
+
+@pytest.mark.parametrize("container", [np.asarray, *CSR_CONTAINERS, *COO_CONTAINERS])
+def test_f_oneway_broadcast_groups(container):
+    # Compare each column with the same 1D sample, in either group order.
+    X = np.array([[1, 4], [2, 6], [3, 8]])
+    y = np.array([1, 2, 3, 4])
+    expected = np.array([stats.f_oneway(column, y) for column in X.T]).T
+    assert_allclose(f_oneway(container(X), y), expected)
+    assert_allclose(f_oneway(y, container(X)), expected)
+    assert_allclose(f_oneway(y[:, None], container(X)), expected)
+
+
+def test_f_oneway_1d():
+    x = np.array([1, 2, 3])
+    y = np.array([2, 4, 6, 8])
+    assert_allclose(f_oneway(x, y), np.asarray(stats.f_oneway(x, y))[:, None])
 
 
 def test_f_oneway_ints():

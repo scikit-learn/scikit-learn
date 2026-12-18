@@ -13,9 +13,10 @@ from scipy.sparse import issparse
 from sklearn.base import BaseEstimator, _fit_context
 from sklearn.feature_selection._base import SelectorMixin
 from sklearn.preprocessing import LabelBinarizer
-from sklearn.utils import as_float_array, check_array, check_X_y, safe_mask, safe_sqr
+from sklearn.utils import as_float_array, check_array, check_X_y, safe_mask
 from sklearn.utils._param_validation import Interval, StrOptions, validate_params
 from sklearn.utils.extmath import row_norms, safe_sparse_dot
+from sklearn.utils.sparsefuncs import mean_variance_axis
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 
@@ -36,8 +37,7 @@ def _clean_nans(scores):
 
 
 # The following function is a rewriting of scipy.stats.f_oneway
-# Contrary to the scipy.stats.f_oneway implementation it does not
-# copy the data while keeping the inputs unchanged.
+# Compute group statistics separately to support sparse inputs.
 def f_oneway(*args):
     """Perform a 1-way ANOVA.
 
@@ -88,26 +88,39 @@ def f_oneway(*args):
     .. [2] Heiman, G.W.  Research Methods in Statistics. 2002.
     """
     n_classes = len(args)
-    args = [as_float_array(a) for a in args]
-    n_samples_per_class = np.array([a.shape[0] for a in args])
-    n_samples = np.sum(n_samples_per_class)
-    ss_alldata = sum(safe_sqr(a).sum(axis=0) for a in args)
-    sums_args = [np.asarray(a.sum(axis=0)) for a in args]
-    square_of_sums_alldata = sum(sums_args) ** 2
-    square_of_sums_args = [s**2 for s in sums_args]
-    sstot = ss_alldata - square_of_sums_alldata / float(n_samples)
-    ssbn = 0.0
-    for k, _ in enumerate(args):
-        ssbn += square_of_sums_args[k] / n_samples_per_class[k]
-    ssbn -= square_of_sums_alldata / float(n_samples)
-    sswn = sstot - ssbn
+    # Compute within- and between-class variation directly. Subtracting raw
+    # second moments loses the signal for features with large offsets.
+    means = []
+    counts = []
+    sswn = 0.0
+    for a in args:
+        if issparse(a):
+            if a.format not in ("csr", "csc"):
+                a = a.tocsr()
+            a = a.astype(np.float64, copy=False)
+            mean, var = mean_variance_axis(a, axis=0)
+        else:
+            a = np.asarray(a, dtype=np.float64)
+            if a.ndim == 1:
+                a = a[:, None]
+            mean, var = a.mean(axis=0), a.var(axis=0)
+        means.append(mean)
+        counts.append(a.shape[0])
+        sswn = sswn + a.shape[0] * var
+
+    # A single feature in one group can be shared across the other groups'
+    # columns. Broadcast only the summaries, not the observations.
+    means = np.stack(np.broadcast_arrays(*means))
+    means -= means[0].copy()
+    grand_mean = np.average(means, axis=0, weights=counts)
+    ssbn = np.tensordot(counts, (means - grand_mean) ** 2, axes=1)
     dfbn = n_classes - 1
-    dfwn = n_samples - n_classes
+    dfwn = sum(counts) - n_classes
     msb = ssbn / float(dfbn)
     msw = sswn / float(dfwn)
     constant_features_idx = np.where(msw == 0.0)[0]
     if np.nonzero(msb)[0].size != msb.size and constant_features_idx.size:
-        warnings.warn("Features %s are constant." % constant_features_idx, UserWarning)
+        warnings.warn(f"Features {constant_features_idx} are constant.", UserWarning)
     f = msb / msw
     # flatten matrix to vector in sparse case
     f = np.asarray(f).ravel()
