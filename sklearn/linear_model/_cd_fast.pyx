@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 from libc.math cimport fabs, sqrt
-from libc.stdlib cimport free, malloc
 from libc.string cimport memset
 import numpy as np
 
@@ -17,7 +16,7 @@ from sklearn.utils._cython_blas cimport (
     _axpy, _dot, _asum, _gemv, _nrm2, _copy, _scal
 )
 from sklearn.utils._cython_blas cimport ColMajor, Trans, NoTrans
-from sklearn.utils._typedefs cimport float64_t, int32_t, uint8_t, uint32_t
+from sklearn.utils._typedefs cimport int32_t, uint8_t, uint32_t
 from sklearn.utils._random cimport our_rand_r
 
 from sklearn.linear_model._linear_loss import Multinomial_LDL_Decomposition
@@ -187,10 +186,11 @@ cdef inline floating gap_safe_radius(
 ) noexcept nogil:
     """Compute the radius of the gap safe sphere: sqrt(2 * gap) / alpha.
 
-    The dual gap is computed as the difference of primal and dual objectives. In
-    floating point arithmetic, it is therefore only accurate up to an error of the
-    order of eps * y_norm2. Close to the optimum, e.g. with a very good warm start,
-    this error dominates and the computed gap might even be exactly zero or negative.
+    The dual gap is computed from the residual R, which is tracked over many
+    coordinate updates. In floating point arithmetic, it is therefore only accurate
+    up to an error of the order of eps * y_norm2. Close to the optimum, e.g. with a
+    very good warm start, this error dominates and the computed gap might even be
+    exactly zero.
     A too small (or nan) radius would then wrongly screen out features with non-zero
     coefficients. Therefore, we add an upper bound of this error to the absolute
     value of the gap.
@@ -209,12 +209,30 @@ cdef inline floating dual_gap_formulation_A(
     floating w_l1_norm,
     floating w_l2_norm2,
     floating R_norm2,  # R @ R
-    floating Ry,  # R @ y
+    floating w_XtA,  # w @ XtA with XtA = X.T @ R - beta * w
     floating dual_norm_XtA,
     bint gap_smaller_eps,
 ) noexcept nogil:
-    """Compute dual gap according to formulation A."""
-    cdef floating gap, primal, dual
+    """Compute dual gap according to formulation A.
+
+    With the dual feasible point theta = scale * R, primal and dual objective are
+
+        primal = 1/2 * (R_norm2 + beta * w_l2_norm2) + alpha * w_l1_norm
+        dual = -1/2 * scale^2 * (R_norm2 + beta * w_l2_norm2) + scale * R @ y
+
+    Computing gap = primal - dual literally subtracts two numbers of the order of
+    y @ y. This is only accurate up to eps * y @ y, at best, and the result can even
+    be negative. We instead insert y = R + X @ w, i.e.
+    R @ y = R_norm2 + beta * w_l2_norm2 + w @ XtA, and obtain
+
+        gap = 1/2 * (1 - scale)^2 * (R_norm2 + beta * w_l2_norm2)
+              + alpha * w_l1_norm - scale * w @ XtA
+
+    Both terms are non-negative, the 2nd one because of
+    scale * |w @ XtA| <= scale * dual_norm_XtA * w_l1_norm <= alpha * w_l1_norm.
+    For the multi task case, replace w_l1_norm by the L21 norm of W.
+    """
+    cdef floating gap, primal
     cdef floating scale  # Scaling factor to achieve dual feasible point.
 
     if floating is float:
@@ -228,21 +246,23 @@ cdef inline floating dual_gap_formulation_A(
         scale = alpha / dual_norm_XtA
     else:
         scale = 1.0
-    dual = -0.5 * (scale ** 2) * (R_norm2 + beta * w_l2_norm2) + scale * Ry
-    gap = primal - dual
+    gap = (
+        0.5 * (1 - scale) ** 2 * (R_norm2 + beta * w_l2_norm2)
+        # The 2nd term can only be negative because of rounding errors.
+        + fmax(alpha * w_l1_norm - scale * w_XtA, 0)
+    )
     if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
         gap = 0.0
     return gap
 
 
 cdef (floating, floating) gap_enet(
-    int n_samples,
-    int n_features,
+    unsigned int n_samples,
+    unsigned int n_features,
     const floating[::1] w,
     floating alpha,  # L1 penalty
     floating beta,  # L2 penalty
     const floating[::1, :] X,
-    const floating[::1] y,
     const floating[::1] R,  # current residuals = y - X @ w
     floating[::1] XtA,  # XtA = X.T @ R - beta * w is calculated inplace
     bint positive,
@@ -255,14 +275,13 @@ cdef (floating, floating) gap_enet(
     alpha = beta = 0:     OLS first order condition (=gradient)
 
     gap_smaller_eps: If 1 (True), set the dual gap to zero when the gap is around
-        machine precision compared to primal. As gap = primal - dual, we might get
-        gap != 0 in floating point arithmetic, while exact arithmetic would yield
-        gap = 0.
+        machine precision compared to primal. We might get gap != 0 in floating
+        point arithmetic, while exact arithmetic would yield gap = 0.
     """
-    cdef floating gap, primal, dual
+    cdef floating gap, primal
     cdef floating dual_norm_XtA
     cdef floating R_norm2
-    cdef floating Ry
+    cdef floating w_XtA
     cdef floating w_l1_norm
     cdef floating w_l2_norm2 = 0.0
 
@@ -276,17 +295,14 @@ cdef (floating, floating) gap_enet(
         w_l2_norm2 = _dot(n_features, &w[0], 1, &w[0], 1)
     # R_norm2 = R @ R
     R_norm2 = _dot(n_samples, &R[0], 1, &R[0], 1)
-    # Ry = R @ y
-    if not (alpha == 0 and beta == 0):
-        Ry = _dot(n_samples, &R[0], 1, &y[0], 1)
+    # XtA = X.T @ R - beta * w
+    _copy(n_features, &w[0], 1, &XtA[0], 1)
+    _gemv(ColMajor, Trans, n_samples, n_features, 1.0, &X[0, 0],
+          n_samples, &R[0], 1,
+          -beta, &XtA[0], 1)
 
     if alpha == 0:
-        # XtA = X.T @ R
-        _gemv(
-            ColMajor, Trans, n_samples, n_features, 1.0, &X[0, 0],
-            n_samples, &R[0], 1, 0, &XtA[0], 1,
-        )
-        # ||X'R||_2^2
+        # ||X'R - beta * w||_2^2
         dual_norm_XtA = _dot(n_features, &XtA[0], 1, &XtA[0], 1)
         if beta == 0:
             # This is OLS, no dual gap available. Resort to first order condition
@@ -296,18 +312,13 @@ cdef (floating, floating) gap_enet(
             gap = dual_norm_XtA
             return gap, dual_norm_XtA
         # This is Ridge regression, we use formulation B for the dual gap.
+        # With y = R + X w, gap = primal - dual simplifies to a single square:
+        #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
         primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
-        dual = -0.5 * R_norm2 + Ry - 1 / (2 * beta) * dual_norm_XtA
-        gap = primal - dual
+        gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
         return gap, dual_norm_XtA
-
-    # XtA = X.T @ R - beta * w
-    _copy(n_features, &w[0], 1, &XtA[0], 1)
-    _gemv(ColMajor, Trans, n_samples, n_features, 1.0, &X[0, 0],
-          n_samples, &R[0], 1,
-          -beta, &XtA[0], 1)
 
     # dual_norm_XtA
     if positive:
@@ -318,13 +329,16 @@ cdef (floating, floating) gap_enet(
     # w_l1_norm = np.sum(np.abs(w))
     w_l1_norm = _asum(n_features, &w[0], 1)
 
+    # w_XtA = w @ XtA
+    w_XtA = _dot(n_features, &w[0], 1, &XtA[0], 1)
+
     gap = dual_gap_formulation_A(
         alpha=alpha,
         beta=beta,
         w_l1_norm=w_l1_norm,
         w_l2_norm2=w_l2_norm2,
         R_norm2=R_norm2,
-        Ry=Ry,
+        w_XtA=w_XtA,
         dual_norm_XtA=dual_norm_XtA,
         gap_smaller_eps=gap_smaller_eps,
     )
@@ -383,7 +397,7 @@ def enet_coordinate_descent(
 
     The final stopping criterion is based on the duality gap
 
-        tol ||y||_2^2 <= G(w, v)
+        G(w, v) <= tol ||y||_2^2
 
     The tolerance here is multiplied by ||y||_2^2 to have an inequality that scales the
     same on both sides and because one has G(0, 0) = 1/2 ||y||_2^2.
@@ -500,7 +514,7 @@ def enet_coordinate_descent(
         # Check convergence before entering the main loop.
         # We want to avoid stopping too early and set gap_smaller_eps=False.
         gap, dual_norm_XtA = gap_enet(
-            n_samples, n_features, w, alpha, beta, X, y, R, XtA, positive,
+            n_samples, n_features, w, alpha, beta, X, R, XtA, positive,
             gap_smaller_eps=False,
         )
         if early_stopping and gap <= tol:
@@ -578,7 +592,7 @@ def enet_coordinate_descent(
                 # only because of floating point arithmetic, and therefore set
                 # gap_smaller_eps=True.
                 gap, dual_norm_XtA = gap_enet(
-                    n_samples, n_features, w, alpha, beta, X, y, R, XtA, positive,
+                    n_samples, n_features, w, alpha, beta, X, R, XtA, positive,
                     gap_smaller_eps=True,
                 )
                 if gap <= tol:
@@ -618,6 +632,23 @@ def enet_coordinate_descent(
                 warnings.warn(message, ConvergenceWarning)
 
     return np.asarray(w), gap, tol, n_iter + 1
+
+
+cdef inline bint is_constant_sparse_column(
+    const floating[::1] X_data,
+    int32_t startptr,
+    int32_t endptr,
+    int32_t n_samples,
+) noexcept nogil:
+    """Return whether X_data[startptr:endptr] is a full column of a single value."""
+    cdef int32_t i_ind
+
+    if endptr - startptr != n_samples:
+        return False
+    for i_ind in range(startptr + 1, endptr):
+        if X_data[i_ind] != X_data[startptr]:
+            return False
+    return True
 
 
 def R_and_X_colnorm2_sparse(
@@ -708,6 +739,11 @@ def R_and_X_colnorm2_sparse(
                 for i in range(n_samples):
                     R[i] += sample_weight[i] * X_mean_j * w_j
             norm2_cols_X[j] = normalize_sum
+        # A centered constant column has a tiny norm instead of 0 because of rounding
+        # errors. Coordinate descent only skips a norm of exactly 0: otherwise, it
+        # divides rounding errors by each other and diverges.
+        if center and is_constant_sparse_column(X_data, startptr, endptr, n_samples):
+            norm2_cols_X[j] = 0.0
         startptr = endptr
 
     return R, norm2_cols_X
@@ -750,15 +786,14 @@ cdef inline void R_plus_wj_Xj(
 
 
 cdef (floating, floating) gap_enet_sparse(
-    int n_samples,
-    int n_features,
+    unsigned int n_samples,
+    unsigned int n_features,
     const floating[::1] w,
     floating alpha,  # L1 penalty
     floating beta,  # L2 penalty
     const floating[::1] X_data,
     const int32_t[::1] X_indices,
     const int32_t[::1] X_indptr,
-    const floating[::1] y,
     const floating[::1] sample_weight,
     bint no_sample_weights,
     const floating[::1] X_mean,
@@ -775,13 +810,14 @@ cdef (floating, floating) gap_enet_sparse(
     alpha = 0 & beta > 0: formulation B of the duality gap
     alpha = beta = 0:     OLS first order condition (=gradient)
     """
-    cdef floating gap, primal, dual
+    cdef floating gap, primal
     cdef floating dual_norm_XtA
     cdef floating R_norm2
-    cdef floating Ry
+    cdef floating w_XtA
     cdef floating w_l1_norm
     cdef floating w_l2_norm2 = 0.0
-    cdef int32_t i, i_ind, j
+    cdef unsigned int i, j
+    cdef int32_t i_ind
 
     if floating is float:
         eps = FLT_EPSILON
@@ -800,23 +836,19 @@ cdef (floating, floating) gap_enet_sparse(
             # R is already multiplied by sample_weight
             if sample_weight[i] != 0:
                 R_norm2 += (R[i] ** 2) / sample_weight[i]
-    # Ry = R @ y
-    if not (alpha == 0 and beta == 0):
-        # Note that with sample_weight, R equals R*sw and y is just y, such that
-        # Ry = (sw * R) @ y, as it should be.
-        Ry = _dot(n_samples, &R[0], 1, &y[0], 1)
+    # XtA = X.T @ R - beta * w
+    # sparse X.T @ dense R
+    for j in range(n_features):
+        XtA[j] = 0.0
+        for i_ind in range(X_indptr[j], X_indptr[j + 1]):
+            XtA[j] += X_data[i_ind] * R[X_indices[i_ind]]
+
+        if center:
+            XtA[j] -= X_mean[j] * R_sum
+        XtA[j] -= beta * w[j]
 
     if alpha == 0:
-        # XtA = X.T @ R
-        for j in range(n_features):
-            XtA[j] = 0.0
-            for i_ind in range(X_indptr[j], X_indptr[j + 1]):
-                i = X_indices[i_ind]
-                XtA[j] += X_data[i_ind] * R[i]
-
-            if center:
-                XtA[j] -= X_mean[j] * R_sum
-        # ||X'R||_2^2
+        # ||X'R - beta * w||_2^2
         dual_norm_XtA = _dot(n_features, &XtA[0], 1, &XtA[0], 1)
         if beta == 0:
             # This is OLS, no dual gap available. Resort to first order condition
@@ -826,24 +858,13 @@ cdef (floating, floating) gap_enet_sparse(
             gap = dual_norm_XtA
             return gap, dual_norm_XtA
         # This is Ridge regression, we use formulation B for the dual gap.
+        # With y = R + X w, gap = primal - dual simplifies to a single square:
+        #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
         primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
-        dual = -0.5 * R_norm2 + Ry - 1 / (2 * beta) * dual_norm_XtA
-        gap = primal - dual
+        gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
         return gap, dual_norm_XtA
-
-    # XtA = X.T @ R - beta * w
-    # sparse X.T @ dense R
-    for j in range(n_features):
-        XtA[j] = 0.0
-        for i_ind in range(X_indptr[j], X_indptr[j + 1]):
-            i = X_indices[i_ind]
-            XtA[j] += X_data[i_ind] * R[i]
-
-        if center:
-            XtA[j] -= X_mean[j] * R_sum
-        XtA[j] -= beta * w[j]
 
     # dual_norm_XtA
     if positive:
@@ -854,13 +875,16 @@ cdef (floating, floating) gap_enet_sparse(
     # w_l1_norm = np.sum(np.abs(w))
     w_l1_norm = _asum(n_features, &w[0], 1)
 
+    # w_XtA = w @ XtA
+    w_XtA = _dot(n_features, &w[0], 1, &XtA[0], 1)
+
     gap = dual_gap_formulation_A(
         alpha=alpha,
         beta=beta,
         w_l1_norm=w_l1_norm,
         w_l2_norm2=w_l2_norm2,
         R_norm2=R_norm2,
-        Ry=Ry,
+        w_XtA=w_XtA,
         dual_norm_XtA=dual_norm_XtA,
         gap_smaller_eps=gap_smaller_eps,
     )
@@ -1038,7 +1062,6 @@ def enet_coordinate_descent_sparse(
             X_data,
             X_indices,
             X_indptr,
-            y,
             sample_weight,
             no_sample_weights,
             X_mean,
@@ -1166,7 +1189,6 @@ def enet_coordinate_descent_sparse(
                     X_data,
                     X_indices,
                     X_indptr,
-                    y,
                     sample_weight,
                     no_sample_weights,
                     X_mean,
@@ -1230,7 +1252,7 @@ def enet_coordinate_descent_sparse(
 
 
 cdef (floating, floating) gap_enet_gram(
-    int n_features,
+    unsigned int n_features,
     const floating[::1] w,
     floating alpha,  # L1 penalty
     floating beta,  # L2 penalty
@@ -1247,10 +1269,10 @@ cdef (floating, floating) gap_enet_gram(
     alpha = 0 & beta > 0: formulation B of the duality gap
     alpha = beta = 0:     OLS first order condition (=gradient)
     """
-    cdef floating gap, primal, dual
+    cdef floating gap, primal
     cdef floating dual_norm_XtA
     cdef floating R_norm2
-    cdef floating Ry
+    cdef floating w_XtA
     cdef floating w_l1_norm
     cdef floating w_l2_norm2 = 0.0
     cdef floating q_dot_w
@@ -1271,16 +1293,12 @@ cdef (floating, floating) gap_enet_gram(
     wQw = _dot(n_features, &w[0], 1, &Qw[0], 1)
     # R_norm2 = R @ R, residual R = y - Xw
     R_norm2 = y_norm2 + wQw - 2.0 * q_dot_w
-    # Ry = R @ y
-    if not (alpha == 0 and beta == 0):
-        # Note that R'y = (y - Xw)' y = ||y||_2^2 - w'X'y = y_norm2 - q_dot_w
-        Ry = y_norm2 - q_dot_w
+    # XtA = X.T @ R - beta * w = X.T @ y - X.T @ X @ w - beta * w
+    for j in range(n_features):
+        XtA[j] = q[j] - Qw[j] - beta * w[j]
 
     if alpha == 0:
-        # XtA = X'R
-        for j in range(n_features):
-            XtA[j] = q[j] - Qw[j]
-        # ||X'R||_2^2
+        # ||X'R - beta * w||_2^2
         dual_norm_XtA = _dot(n_features, &XtA[0], 1, &XtA[0], 1)
         if beta == 0:
             # This is OLS, no dual gap available. Resort to first order condition
@@ -1290,16 +1308,13 @@ cdef (floating, floating) gap_enet_gram(
             gap = dual_norm_XtA
             return gap, dual_norm_XtA
         # This is Ridge regression, we use formulation B for the dual gap.
+        # With y = R + X w, gap = primal - dual simplifies to a single square:
+        #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
         primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
-        dual = -0.5 * R_norm2 + Ry - 1 / (2 * beta) * dual_norm_XtA
-        gap = primal - dual
+        gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
         return gap, dual_norm_XtA
-
-    # XtA = X.T @ R - beta * w = X.T @ y - X.T @ X @ w - beta * w
-    for j in range(n_features):
-        XtA[j] = q[j] - Qw[j] - beta * w[j]
 
     # dual_norm_XtA
     if positive:
@@ -1310,13 +1325,16 @@ cdef (floating, floating) gap_enet_gram(
     # w_l1_norm = np.sum(np.abs(w))
     w_l1_norm = _asum(n_features, &w[0], 1)
 
+    # w_XtA = w @ XtA
+    w_XtA = _dot(n_features, &w[0], 1, &XtA[0], 1)
+
     gap = dual_gap_formulation_A(
         alpha=alpha,
         beta=beta,
         w_l1_norm=w_l1_norm,
         w_l2_norm2=w_l2_norm2,
         R_norm2=R_norm2,
-        Ry=Ry,
+        w_XtA=w_XtA,
         dual_norm_XtA=dual_norm_XtA,
         gap_smaller_eps=gap_smaller_eps,
     )
@@ -1633,6 +1651,11 @@ def R_and_X_colnorm2_multi_task(
                 if center:
                     normalize_sum += sw_sum * X_mean_j ** 2
             norm2_cols_X[j] = normalize_sum
+            # See the comment in R_and_X_colnorm2_sparse.
+            if center and is_constant_sparse_column(
+                X_data, startptr, endptr, n_samples
+            ):
+                norm2_cols_X[j] = 0.0
 
     _copy(n_samples * n_tasks, &Y[0, 0], 1, &R[0, 0], 1)
     if not no_sample_weights and X_is_sparse:
@@ -1670,9 +1693,9 @@ def R_and_X_colnorm2_multi_task(
 
 
 cdef (floating, floating) gap_enet_multi_task(
-    int n_samples,
-    int n_features,
-    int n_tasks,
+    unsigned int n_samples,
+    unsigned int n_features,
+    unsigned int n_tasks,
     const floating[::1, :] W,
     floating alpha,
     floating beta,
@@ -1681,7 +1704,6 @@ cdef (floating, floating) gap_enet_multi_task(
     const floating[::1] X_data,
     const int32_t[::1] X_indices,
     const int32_t[::1] X_indptr,
-    const floating[::1, :] Y,
     const floating[::1] sample_weight,
     bint no_sample_weights,
     const floating[::1] X_mean,
@@ -1698,7 +1720,6 @@ cdef (floating, floating) gap_enet_multi_task(
     ----------
     W : memoryview of shape (n_tasks, n_features)
     X : memoryview of shape (n_samples, n_features)
-    Y : memoryview of shape (n_samples, n_tasks)
     R : memoryview of shape (n_samples, n_tasks)
         Current residuals = Y - X @ W.T
     XtA : memoryview of shape (n_features, n_tasks)
@@ -1706,14 +1727,13 @@ cdef (floating, floating) gap_enet_multi_task(
     XtA_row_norms : memoryview of shape n_features
         Inplace calculated as np.sqrt(np.sum(XtA ** 2, axis=1))
     """
-    cdef floating gap, primal, dual
+    cdef floating gap, primal
     cdef floating dual_norm_XtA
     cdef floating R_norm2
-    cdef floating Ry
+    cdef floating w_XtA
     cdef floating w_l21_norm
     cdef floating w_l2_norm2 = 0.0
-    cdef unsigned int t, j
-    cdef int32_t i
+    cdef unsigned int i, j, t
 
     if floating is float:
         eps = FLT_EPSILON
@@ -1733,39 +1753,6 @@ cdef (floating, floating) gap_enet_multi_task(
                 # R is already multiplied by sample_weight
                 if sample_weight[i] != 0:
                     R_norm2 += (R[i, t] ** 2) / sample_weight[i]
-    # Ry = np.sum(R * Y)
-    if not (alpha == 0 and beta == 0):
-        # Note that with sample_weight, R equals R*sw and y is just y, such that
-        # Ry = (sw * R) @ y, as it should be.
-        Ry = _dot(n_samples * n_tasks, &R[0, 0], 1, &Y[0, 0], 1)
-
-    if alpha == 0:
-        # XtA = X.T @ R
-        for j in range(n_features):
-            for t in range(n_tasks):
-                if not X_is_sparse:
-                    XtA[j, t] = _dot(n_samples, &X[0, j], 1, &R[0, t], 1)
-                else:
-                    XtA[j, t] = sparse_dot(j, X_data, X_indices, X_indptr, R[:, t])
-                    if center:
-                        XtA[j, t] -= X_mean[j] * R_sum[t]
-        # ||X'R||_2^2
-        dual_norm_XtA = _dot(n_features * n_tasks, &XtA[0, 0], 1, &XtA[0, 0], 1)
-        if beta == 0:
-            # This is OLS, no dual gap available. Resort to first order condition
-            #     X'R = 0
-            #     gap = ||X'R||_2^2
-            # Compare with stopping criterion of LSQR.
-            gap = dual_norm_XtA
-            return gap, dual_norm_XtA
-        # This is Ridge regression, we use formulation B for the dual gap.
-        primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
-        dual = -0.5 * R_norm2 + Ry - 1 / (2 * beta) * dual_norm_XtA
-        gap = primal - dual
-        if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
-            gap = 0.0
-        return gap, dual_norm_XtA
-
     # XtA = X.T @ R - beta * W.T
     for j in range(n_features):
         for t in range(n_tasks):
@@ -1777,6 +1764,25 @@ cdef (floating, floating) gap_enet_multi_task(
                     XtA[j, t] -= X_mean[j] * R_sum[t]
                 XtA[j, t] -= beta * W[t, j]
 
+    if alpha == 0:
+        # ||X'R - beta * W.T||_F^2
+        dual_norm_XtA = _dot(n_features * n_tasks, &XtA[0, 0], 1, &XtA[0, 0], 1)
+        if beta == 0:
+            # This is OLS, no dual gap available. Resort to first order condition
+            #     X'R = 0
+            #     gap = ||X'R||_2^2
+            # Compare with stopping criterion of LSQR.
+            gap = dual_norm_XtA
+            return gap, dual_norm_XtA
+        # This is Ridge regression, we use formulation B for the dual gap.
+        # With y = R + X w, gap = primal - dual simplifies to a single square:
+        #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
+        primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
+        gap = dual_norm_XtA / (2 * beta)
+        if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
+            gap = 0.0
+        return gap, dual_norm_XtA
+
     # dual_norm_XtA = np.max(np.sqrt(np.sum(XtA ** 2, axis=1)))
     dual_norm_XtA = 0.0
     for j in range(n_features):
@@ -1787,8 +1793,13 @@ cdef (floating, floating) gap_enet_multi_task(
 
     # w_l21_norm = np.sqrt(np.sum(W ** 2, axis=0)).sum()
     w_l21_norm = 0.0
-    for ii in range(n_features):
-        w_l21_norm += _nrm2(n_tasks, &W[0, ii], 1)
+    for j in range(n_features):
+        w_l21_norm += _nrm2(n_tasks, &W[0, j], 1)
+
+    # w_XtA = np.sum(W.T * XtA)
+    # Note: W is F-contiguous and XtA is C-contiguous. Therefore, W[t, j] and
+    # XtA[j, t] have the same position in memory.
+    w_XtA = _dot(n_features * n_tasks, &W[0, 0], 1, &XtA[0, 0], 1)
 
     gap = dual_gap_formulation_A(
         alpha=alpha,
@@ -1796,7 +1807,7 @@ cdef (floating, floating) gap_enet_multi_task(
         w_l1_norm=w_l21_norm,
         w_l2_norm2=w_l2_norm2,
         R_norm2=R_norm2,
-        Ry=Ry,
+        w_XtA=w_XtA,
         dual_norm_XtA=dual_norm_XtA,
         gap_smaller_eps=gap_smaller_eps,
     )
@@ -1977,7 +1988,6 @@ def enet_coordinate_descent_multi_task(
             X_data=X_data,
             X_indices=X_indices,
             X_indptr=X_indptr,
-            Y=Y,
             sample_weight=sample_weight,
             no_sample_weights=no_sample_weights,
             X_mean=X_mean,
@@ -2139,7 +2149,6 @@ def enet_coordinate_descent_multi_task(
                     X_data=X_data,
                     X_indices=X_indices,
                     X_indptr=X_indptr,
-                    Y=Y,
                     sample_weight=sample_weight,
                     no_sample_weights=no_sample_weights,
                     X_mean=X_mean,
@@ -2207,84 +2216,6 @@ def enet_coordinate_descent_multi_task(
     return np.asarray(W), gap, tol, n_iter + 1
 
 
-cdef void inverse_L_sqrt_D_matmul(
-    const floating[::1, :] p,  # in
-    const floating[::1, :] q_inv,  # in
-    const floating[::1, :] sqrt_d,  # in
-    floating[::1, :] x,  # out
-    floating[::1] buffer,  # temporary memory buffer
-) noexcept nogil:
-    """Compute 1 / sqrt(D) L^(-1) x from the multinomial LDL' decomposition.
-
-    Same as Multinomial_LDL_Decomposition.inverse_L_sqrt_D_matmul
-
-    L^(-1) is again lower triangular and given by:
-        L^(-1)_ij = f[:, i] = p[:, i] / q[:, i-1]
-
-    For n_classes = 4, L^(-1) looks like:: text
-
-        L^(-1) = (1   0  0  0)
-                 (f1  1  0  0)
-                 (f2  f2 1  0)
-                 (f3  f3 f3 1)
-
-    Note that (L sqrt(D))^(-1) = 1/sqrt(D) L^(-1).
-
-    Parameters
-    ----------
-    p : memoryview of shape (n_samples, n_classes)
-        Probabilities.
-
-    q_inv : memoryview of shape (n_samples, n_classes)
-        Inverse of `q = 1 - np.cumsum(self.p, axis=1)`.
-
-    sqrt_d : memoryview of shape (n_samples, n_classes)
-        Square root of diagonal D, with D_ii = p_i * q_i / q_{i-1}.
-
-    x : memoryview of shape (n_samples, n_classes)
-        This array is overwritten with the result.
-
-    buffer : memoryview of shape (n_samples)
-        Used as temporary memory buffer.
-    """
-    cdef unsigned int n_samples = p.shape[0]
-    cdef unsigned int n_classes = p.shape[1]
-    cdef unsigned int i, k, t
-    cdef bint mask
-    cdef floating fj
-    cdef floating[::1] x_sum = buffer
-
-    # x_sum = np.sum(x[:, :-1], axis=1)  # precomputation
-    _copy(n_samples, &x[0, 0], 1, &x_sum[0], 1)
-    for k in range(1, n_classes - 1):
-        for t in range(n_samples):
-            x_sum[t] += x[t, k]
-
-    for i in range(n_classes - 1, 0, -1):  # row i, here i > 0.
-        # fj = p[:, i] * q_inv[:, i - 1]
-        # Using precomputation
-        # x[:, i] += fj * x_sum
-        # if i > 1:
-        #     x_sum -= x[:, i - 1]
-        for t in range(n_samples):
-            fj = p[t, i] * q_inv[t, i - 1]
-            x[t, i] += fj * x_sum[t]
-        if i > 1:
-            for t in range(n_samples):
-                x_sum[t] -= x[t, i - 1]
-
-    # x[:, :-1] /= sqrt_d[:, :-1]
-    for k in range(n_classes - 1):
-        for t in range(n_samples):
-            mask = (sqrt_d[t, k] == 0)
-            x[t, k] *= (not mask) / (sqrt_d[t, k] + mask)
-    # Important Note:
-    # Strictly speaking, the inverse of D does not exist.
-    # We use 0 as the inverse of 0 and just set:
-    # x[:, -1] = 0
-    memset(&x[0, n_classes - 1], 0, n_samples * sizeof(floating))
-
-
 cdef (floating, floating) gap_enet_multinomial(
     const floating[::1, :] w,
     floating alpha,  # L1 penalty
@@ -2294,29 +2225,37 @@ cdef (floating, floating) gap_enet_multinomial(
     floating[::1] X_data,
     int32_t[::1] X_indices,
     int32_t[::1] X_indptr,
-    const floating[::1, :] y,
-    const floating[::1, :] R,  # current residual b - A @ w
     const floating[::1, :] LD_R,  # LD_R = LDL.L_sqrt_D_matmul(R.copy()) * sqrt_sw[:, None]
-    const floating[::1, :] H00_pinv_H0,
-    bint fit_intercept,
     floating[::1, :] XtA,  # XtA = (X.T @ LD_R).T - beta * w is calculated inplace
+    const floating[::1, :] w_init,  # w at the start
+    floating[::1, :] AtR_init,  # A'R = (X.T @ LD_R).T at the start
+    floating R_norm2_init,  # R @ R at the start
+    bint is_init,  # If True, we are at the start and AtR_init is set (output).
     bint gap_smaller_eps,
 ) noexcept nogil:
     """Compute dual gap for use in enet_coordinate_descent.
 
     Note that X must always be replaced by A = sqrt(D) L' X
+
+    The residual R = b - A w is not tracked, only the rotated residual LD_R. To recover
+    R from LD_R, one has to divide by sqrt(D), which can be tiny and then amplifies
+    errors enormously. But the dual gap only needs ||R||_2^2. With
+    R_init = b - A w_init and R = R_init - A (w - w_init), we use
+
+        ||R||_2^2 = ||R_init||_2^2 - (w - w_init) @ (A'R_init + A'R)
+
+    where A'R = X' LD_R is needed anyway.
     """
-    cdef floating gap, primal, dual
+    cdef floating gap, primal
     cdef floating dual_norm_XtA
     cdef floating R_norm2
-    cdef floating Ry
+    cdef floating w_XtA
     cdef floating w_l1_norm = 0.0
     cdef floating w_l2_norm2 = 0.0
     cdef unsigned int n_classes = w.shape[0]
     cdef unsigned int n_features = w.shape[1]
-    cdef unsigned int n_samples = R.shape[0]
-    cdef floating* LD_R_sum0
-    cdef unsigned int i, j, k
+    cdef unsigned int n_samples = LD_R.shape[0]
+    cdef unsigned int j, k
     cdef int32_t i_ind
 
     if floating is float:
@@ -2327,11 +2266,6 @@ cdef (floating, floating) gap_enet_multinomial(
     # l2_norm2 = w @ w
     if beta > 0:
         w_l2_norm2 = _dot(n_classes * n_features, &w[0, 0], 1, &w[0, 0], 1)
-    # R_norm2 = np.linalg.norm(R, ord="fro") ** 2
-    R_norm2 = _dot(n_classes * n_samples, &R[0, 0], 1, &R[0, 0], 1)
-    if not (alpha == 0 and beta == 0):
-        # Ry = R.ravel(order="F") @ y.ravel(order="F")
-        Ry = _dot(n_classes * n_samples, &R[0, 0], 1, &y[0, 0], 1)
 
     # Begin XtA = X'R -> A'R = X' L sqrt(D) R
     # XtA[:, :] = (X.T @ LD_R).T
@@ -2351,27 +2285,31 @@ cdef (floating, floating) gap_enet_multinomial(
                 for k in range(n_classes):
                     XtA[k, j] += X_data[i_ind] * LD_R[X_indices[i_ind], k]
 
-    if fit_intercept:
-        # temporary memory
-        LD_R_sum0 = <floating *> malloc(sizeof(floating) * (n_classes - 1))
-        # XtA -= (H00_pinv_H0.T @ LD_R[:, :-1].sum(axis=0)).reshape(
-        #     n_classes, -1, order="F"
-        # )
-        for k in  range(n_classes - 1):
-            LD_R_sum0[k] = 0
-            for i in range(n_samples):
-                LD_R_sum0[k] += LD_R[i, k]
-        _gemv(
-            ColMajor, Trans, n_classes - 1, n_classes * n_features,
-            -1.0, &H00_pinv_H0[0, 0],
-            n_classes - 1, &LD_R_sum0[0], 1, 1.0, &XtA[0, 0], 1,
-        )
-        free(LD_R_sum0)
+    # Note: With fit_intercept=True, np.sum(LD_R, axis=0) == 0. So the additional term
+    #   XtA -= (H00_pinv_H0.T @ LD_R[:, :-1].sum(axis=0)).reshape(
+    #       n_classes, -1, order="F"
+    #   )
+    # is zero.
     # End XtA
 
+    # R_norm2 = ||R_init||_2^2 - (w - w_init) @ (A'R_init + A'R)
+    if is_init:
+        _copy(n_classes * n_features, &XtA[0, 0], 1, &AtR_init[0, 0], 1)
+        R_norm2 = R_norm2_init
+    else:
+        R_norm2 = 0.0
+        for j in range(n_features):
+            for k in range(n_classes):
+                R_norm2 += (w[k, j] - w_init[k, j]) * (AtR_init[k, j] + XtA[k, j])
+        # It can only be negative because of rounding errors.
+        R_norm2 = fmax(R_norm2_init - R_norm2, 0)
+
+    # XtA = (X.T @ LD_R).T - beta * w
+    # XtA -= beta * w
+    _axpy(n_classes * n_features, -beta, &w[0, 0], 1, &XtA[0, 0], 1)
+
     if alpha == 0:
-        # ||X'R||_2^2
-        # dual_norm_XtA = np.linalg.norm(XtA, ord="fro") ** 2
+        # ||A'R - beta * w||_F^2
         dual_norm_XtA = _dot(n_classes * n_features, &XtA[0, 0], 1, &XtA[0, 0], 1)
         if beta == 0:
             # This is OLS, no dual gap available. Resort to first order condition
@@ -2381,20 +2319,21 @@ cdef (floating, floating) gap_enet_multinomial(
             gap = dual_norm_XtA
             return gap, dual_norm_XtA
         # This is Ridge regression, we use formulation B for the dual gap.
+        # With y = R + X w, gap = primal - dual simplifies to a single square:
+        #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
         primal = 0.5 * (R_norm2 + beta * w_l2_norm2)
-        dual = -0.5 * R_norm2 + Ry - 1 / (2 * beta) * dual_norm_XtA
-        gap = primal - dual
+        gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
         return gap, dual_norm_XtA
 
-    # XtA = (X.T @ LD_R).T - beta * w
-    # XtA -= beta * w
-    _axpy(n_classes * n_features, -beta, &w[0, 0], 1, &XtA[0, 0], 1)
     dual_norm_XtA = abs_max(n_classes * n_features, &XtA[0, 0])
 
     # w_l1_norm = np.sum(np.abs(w))
     w_l1_norm = _asum(n_classes * n_features, &w[0, 0], 1)
+
+    # w_XtA = w @ XtA
+    w_XtA = _dot(n_classes * n_features, &w[0, 0], 1, &XtA[0, 0], 1)
 
     gap = dual_gap_formulation_A(
         alpha=alpha,
@@ -2402,7 +2341,7 @@ cdef (floating, floating) gap_enet_multinomial(
         w_l1_norm=w_l1_norm,
         w_l2_norm2=w_l2_norm2,
         R_norm2=R_norm2,
-        Ry=Ry,
+        w_XtA=w_XtA,
         dual_norm_XtA=dual_norm_XtA,
         gap_smaller_eps=gap_smaller_eps,
     )
@@ -2476,9 +2415,9 @@ cdef inline void update_LD_R(
 
 
 def enet_coordinate_descent_multinomial(
-    W,
-    float64_t alpha,
-    float64_t beta,
+    floating[::1, :] W,
+    floating alpha,
+    floating beta,
     X,
     sample_weight,
     raw_prediction,
@@ -2486,7 +2425,7 @@ def enet_coordinate_descent_multinomial(
     proba,
     bint fit_intercept,
     unsigned int max_iter,
-    float64_t tol,
+    floating tol,
     bint do_screening=True,
     bint early_stopping=True,
     int verbose=False,
@@ -2580,6 +2519,10 @@ def enet_coordinate_descent_multinomial(
     where LDL[:, k] is the k-th column of the LDL matrix, i.e. LDL[:, k] has shape
     (n_sampels, n_classes).
 
+    The dual gap needs ||R||_2^2. Recovering R from LD_R means dividing by sqrt(D),
+    which is ill-conditioned for probabilities close to 0. Therefore, ||R||_2^2 is
+    computed without R, see gap_enet_multinomial.
+
     Postponing Intercept Updates
     ----------------------------
     With intercepts, X[:, j] for class k is replaced by the centered version
@@ -2654,9 +2597,6 @@ def enet_coordinate_descent_multinomial(
     cdef unsigned int n_classes = W.shape[0]
     cdef bint X_is_sparse = sparse.issparse(X)
 
-    if not W.flags["F_CONTIGUOUS"]:
-        raise ValueError("Coefficient W must be F-contiguous.")
-
     if sample_weight is None:
         sw_sum = n_samples
         sw = np.full(fill_value=1 / sw_sum, shape=n_samples, dtype=dtype)
@@ -2664,6 +2604,9 @@ def enet_coordinate_descent_multinomial(
         sw_sum = np.sum(sample_weight)
         sw = sample_weight / sw_sum
     sqrt_sw = np.sqrt(sw)
+    # Samples with zero weight don't contribute: their rows of A, b and R are zero.
+    inv_sqrt_sw = np.zeros_like(sqrt_sw)
+    np.divide(1, sqrt_sw, out=inv_sqrt_sw, where=sqrt_sw > 0)
     norm2_cols_X = np.empty((n_classes, n_features), dtype=dtype, order="C")
     # Note: Full hessian H of LinearModelLoss.gradient_hessian(coef=W, X=X, y=y)
     # divides by sw_sum. So each LDL.XXX_matmul computation must be multiplied by
@@ -2682,18 +2625,19 @@ def enet_coordinate_descent_multinomial(
     # Updates" above. The last class has no intercept, d_w0[-1] is always 0.
     d_w0 = np.zeros(n_classes, dtype=dtype)
 
-    cdef float64_t d_j
-    cdef float64_t Xj_theta
-    cdef float64_t tmp
-    cdef float64_t w_kj
-    cdef float64_t d_w_max
-    cdef float64_t w_max
-    cdef float64_t d_w_j
-    cdef float64_t gap = tol + 1.0
-    cdef float64_t d_w_tol = tol
-    cdef float64_t dual_norm_XtA
-    cdef float64_t radius
-    cdef float64_t y_norm2
+    cdef floating d_j
+    cdef floating Xj_theta
+    cdef floating tmp
+    cdef floating w_kj
+    cdef floating d_w_max
+    cdef floating w_max
+    cdef floating d_w_j
+    cdef floating gap = tol + 1.0
+    cdef floating d_w_tol = tol
+    cdef floating dual_norm_XtA
+    cdef floating radius
+    cdef floating y_norm2
+    cdef floating R_norm2_init
     cdef uint32_t[::1] n_active = np.full(shape=n_classes, fill_value=n_features, dtype=np.uint32)
     cdef uint32_t[:, ::1] active_set
     # TODO: use binset instead of array of bools
@@ -2711,7 +2655,8 @@ def enet_coordinate_descent_multinomial(
         active_set = np.empty((n_classes, n_features), dtype=np.uint32)
         excluded_set = np.empty((n_classes, n_features), dtype=np.uint8)
 
-    W_original = W
+    W_original = np.asarray(W)
+    W_coef = W_original
     H0 = None
     H00_pinv_H0 = None
     if fit_intercept:
@@ -2719,10 +2664,11 @@ def enet_coordinate_descent_multinomial(
         # We set the intercept of the last class to zero, loops and shapes often
         # have n_classes - 1 instead of n_classes. The missing entries are all zeros,
         # but we often do not add those zeros explicitly.
-        W0 = W[:, -1]  # intercepts, shape (n_classes,)
+        W0 = W_original[:, -1]  # intercepts, shape (n_classes,)
         # W0[-1] = 0  # intercept of last class
         W0[n_classes - 1] = 0  # Cython does not like negative indices
-        W = W[:, :-1]  # coefficients (w/o intercepts), shape (n_classes, n_features)
+        # W_coef = coefficients (w/o intercepts), shape (n_classes, n_features)
+        W_coef = W_original[:, :-1]
         # H00 = H[-n_classes:-1, -n_classes:-1] = Hessian part of intercepts
         H00 = np.zeros((n_classes - 1, n_classes - 1), dtype=dtype)
         # H0 = H[-n_classes:-1, :-n_classes] = Hessian part mixing intercepts with
@@ -2773,7 +2719,7 @@ def enet_coordinate_descent_multinomial(
         # grad_pointwise. Then in the main loop, updates of LD_R get more involved.
         # Center raw_prediction: += -intercepts - 1 H00^(-1) H0) coef
         raw_prediction = np.subtract(raw_prediction, W0, order="F")  # creates a copy
-        raw_prediction[:, :-1] -= (H00_pinv_H0 @ W.ravel(order="F"))[None, :]
+        raw_prediction[:, :-1] -= (H00_pinv_H0 @ W_coef.ravel(order="F"))[None, :]
         # Center grad_pointwise: g -= LDL' 1 H00^(-1) 1' g
         t = H00_pinv @ grad_p_sum  # H00^(-1) 1' g
         for k in range(n_classes - 1):
@@ -2792,7 +2738,7 @@ def enet_coordinate_descent_multinomial(
 
     # residual R = b - A w = -(L sqrt(D))^-1 g
     # R[:, :] = LDL.inverse_L_sqrt_D_matmul(-grad_pointwise / sqrt_sw[:, None])
-    np.divide(-grad_pointwise, sqrt_sw[:, None], out=R)
+    np.multiply(-grad_pointwise, inv_sqrt_sw[:, None], out=R)
     LDL.inverse_L_sqrt_D_matmul(R)
 
     # b = A w - (L sqrt(D))^-1 g
@@ -2800,6 +2746,10 @@ def enet_coordinate_descent_multinomial(
 
     y_norm2 = np.linalg.norm(b, ord="fro") ** 2
     tol = tol * y_norm2
+    # Quantities at the start, needed to compute ||R||_2^2 for the dual gap.
+    R_norm2_init = np.linalg.norm(R, ord="fro") ** 2
+    W_init = W_coef.copy(order="F")
+    AtR_init = np.empty_like(XtA, order="F")
 
     # Rotated residual: L sqrt(D) R sqrt(sw)
     # LD_R[:, :] = LDL.L_sqrt_D_matmul(R * sqrt_sw[:, None])
@@ -2808,27 +2758,24 @@ def enet_coordinate_descent_multinomial(
     # IMPORTANT NOTE: With fit_intercept=True, np.sum(LD_R, axis=0) == 0.
 
     # Convention: memoryviews have a trailing underscore.
-    cdef float64_t[::1, :] W_ = W
-    cdef const float64_t[::1, :] X_
-    cdef float64_t[::1] X_data
+    cdef floating[::1, :] W_ = W_coef
+    cdef const floating[::1, :] X_
+    cdef floating[::1] X_data
     cdef int32_t[::1] X_indices
     cdef int32_t[::1] X_indptr
-    cdef float64_t[::1, :] b_ = b
-    cdef float64_t[::1] sqrt_sw_ = sqrt_sw
-    cdef float64_t[:, ::1] norm2_cols_X_ = norm2_cols_X
-    cdef float64_t[::1, :] R_ = R
-    cdef float64_t[::1, :] LD_R_ = LD_R
-    cdef float64_t[::1, :] proba_ = proba
-    cdef float64_t[::1, :] XtA_ = XtA
-    cdef float64_t[::1, :] H0_ = H0
-    cdef float64_t[::1, :] H00_pinv_H0_ = H00_pinv_H0
-    cdef float64_t[::1, :] sw_proba_ = sw_proba
-    cdef float64_t[::1, :] q_inv_ = LDL.q_inv
-    cdef float64_t[::1, :] sqrt_d_ = LDL.sqrt_d
-    cdef float64_t[::1] t_k_ = t_k
-    cdef float64_t[::1] x_k_ = x_k
-    cdef float64_t[::1] d_w0_ = d_w0
-    cdef float64_t[::1, :] xx_ = xx
+    cdef floating[::1, :] W_init_ = W_init
+    cdef floating[::1, :] AtR_init_ = AtR_init
+    cdef floating[:, ::1] norm2_cols_X_ = norm2_cols_X
+    cdef floating[::1, :] LD_R_ = LD_R
+    cdef floating[::1, :] proba_ = proba
+    cdef floating[::1, :] XtA_ = XtA
+    cdef floating[::1, :] H0_ = H0
+    cdef floating[::1, :] H00_pinv_H0_ = H00_pinv_H0
+    cdef floating[::1, :] sw_proba_ = sw_proba
+    cdef floating[::1] t_k_ = t_k
+    cdef floating[::1] x_k_ = x_k
+    cdef floating[::1] d_w0_ = d_w0
+    cdef floating[::1, :] xx_ = xx
 
     if X_is_sparse:
         if not (
@@ -2853,12 +2800,12 @@ def enet_coordinate_descent_multinomial(
         X_data=X_data,
         X_indices=X_indices,
         X_indptr=X_indptr,
-        y=b_,
-        R=R_,
         LD_R=LD_R_,
-        H00_pinv_H0=H00_pinv_H0_,
-        fit_intercept=fit_intercept,
         XtA=XtA_,
+        w_init=W_init_,
+        AtR_init=AtR_init_,
+        R_norm2_init=R_norm2_init,
+        is_init=True,
         gap_smaller_eps=False,
     )
     if early_stopping and gap <= tol:
@@ -2867,7 +2814,7 @@ def enet_coordinate_descent_multinomial(
                 f"  inner coordinate descent solver stops early with gap={float(gap)}"
                 f"  <= tol={float(tol)}"
             )
-        return np.asarray(W), gap, tol, 0
+        return W_original, gap, tol, 0
 
     # Compute squared norms of the columns of X.
     # Same as norm2_cols_X = np.square(X).sum(axis=0)
@@ -2885,7 +2832,7 @@ def enet_coordinate_descent_multinomial(
     if not X_is_sparse:
         np.einsum("ij, ik, ij -> kj", X, xx, X, order="C", out=norm2_cols_X)
     else:
-        memset(&norm2_cols_X_[0, 0], 0, n_classes * n_features * sizeof(float64_t))
+        memset(&norm2_cols_X_[0, 0], 0, n_classes * n_features * sizeof(floating))
         for j in range(n_features):
             startptr = X_indptr[j]
             endptr = X_indptr[j + 1]
@@ -2901,6 +2848,19 @@ def enet_coordinate_descent_multinomial(
         )
         # Guarantee norm2_cols_X >= 0:
         norm2_cols_X[norm2_cols_X < 0] = 0
+        # See the comment in R_and_X_colnorm2_sparse: with intercepts, the norm of a
+        # constant column is only made of rounding errors.
+        if X_is_sparse:
+            for j in range(n_features):
+                if is_constant_sparse_column(
+                    X_data, X_indptr[j], X_indptr[j + 1], n_samples
+                ):
+                    norm2_cols_X[:, j] = 0
+        else:
+            # Column by column, to avoid a temporary of the shape of X.
+            norm2_cols_X[
+                :, [np.all(X[:, j] == X[0, j]) for j in range(n_features)]
+            ] = 0
 
     # Gap Safe Screening Rules, see https://arxiv.org/abs/1802.07481, Eq. 11
     if do_screening:
@@ -2951,7 +2911,7 @@ def enet_coordinate_descent_multinomial(
             for k in range(n_classes):  # Loop over classes
                 at_least_one_feature_updated = False
                 # t_k[:] = 0
-                memset(&t_k_[0], 0, n_samples * sizeof(float64_t))
+                memset(&t_k_[0], 0, n_samples * sizeof(floating))
 
                 for j in range(n_active[k]):  # Loop over coordinates
                     if do_screening:
@@ -3066,12 +3026,7 @@ def enet_coordinate_descent_multinomial(
                     for k in range(n_classes):
                         for i in range(n_samples):
                             LD_R_[i, k] -= sw_proba_[i, k] * (d_w0_[k] - x_k_[i])
-                    memset(&d_w0_[0], 0, n_classes * sizeof(float64_t))
-                for k in range(n_classes):
-                    for i in range(n_samples):
-                        R_[i, k] = LD_R_[i, k] / sqrt_sw_[i]
-                # LDL.inverse_L_sqrt_D_matmul(R)
-                inverse_L_sqrt_D_matmul(p=proba_, q_inv=q_inv_, sqrt_d=sqrt_d_, x=R_, buffer=x_k_)
+                    memset(&d_w0_[0], 0, n_classes * sizeof(floating))
                 gap, dual_norm_XtA = gap_enet_multinomial(
                     w=W_,
                     alpha=alpha,
@@ -3081,12 +3036,12 @@ def enet_coordinate_descent_multinomial(
                     X_data=X_data,
                     X_indices=X_indices,
                     X_indptr=X_indptr,
-                    y=b_,
-                    R=R_,
                     LD_R=LD_R_,
-                    H00_pinv_H0=H00_pinv_H0_,
-                    fit_intercept=fit_intercept,
                     XtA=XtA_,
+                    w_init=W_init_,
+                    AtR_init=AtR_init_,
+                    R_norm2_init=R_norm2_init,
+                    is_init=False,
                     gap_smaller_eps=True,
                 )
                 if verbose:
@@ -3141,8 +3096,8 @@ def enet_coordinate_descent_multinomial(
                 warnings.warn(message, ConvergenceWarning)
 
     if fit_intercept:
-        # W0[:-1] = H00_pinv @ (q0 - H0 @ W.ravel(order="F"))
-        W0[:n_classes - 1] = H00_pinv @ (q0 - H0 @ W.ravel(order="F"))
+        # W0[:-1] = H00_pinv @ (q0 - H0 @ W_coef.ravel(order="F"))
+        W0[:n_classes - 1] = H00_pinv @ (q0 - H0 @ W_coef.ravel(order="F"))
         # W0[-1] = 0  # was already set at the beginning.
 
-    return np.asarray(W_original), gap, tol, n_iter + 1
+    return W_original, gap, tol, n_iter + 1
