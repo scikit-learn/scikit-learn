@@ -366,14 +366,11 @@ def test_enet_toy():
 
 
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
-@pytest.mark.parametrize(
-    "max_iter", [3, 1000]
-)  # max_iter=3 stops early with a clearly positive gap, max_iter=1000 converges.
+# max_iter=3 stops early with a clearly positive gap, max_iter=1000 converges.
+@pytest.mark.parametrize("max_iter", [3, 1000])
 @pytest.mark.parametrize("X_type", ["dense", "sparse", "gram"])
-@pytest.mark.parametrize(
-    "l1_ratio",
-    [1.0, 0.5, 0.0],  # l1_ratio=1 is the Lasso, and 0 is ridge.
-)
+# l1_ratio=1 is the Lasso, and 0 is ridge.
+@pytest.mark.parametrize("l1_ratio", [1.0, 0.5, 0.0])
 def test_enet_dual_gap(l1_ratio, X_type, max_iter):
     """Check that dual_gap_ matches primal - dual of the objective."""
     X, y, _, _ = build_dataset(n_samples=10, n_features=30)
