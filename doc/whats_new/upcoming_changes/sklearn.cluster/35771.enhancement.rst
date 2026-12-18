@@ -1,0 +1,8 @@
+- :class:`cluster.AgglomerativeClustering` now supports `linkage="ward"`
+  with `metric="precomputed"` when `connectivity=None`, so Ward clustering
+  can run on a precomputed matrix of euclidean distances.
+  By :user:`Tabish Ahmad <ThebishAhmad>`.
+
+
+
+
