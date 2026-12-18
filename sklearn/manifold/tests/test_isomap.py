@@ -1,4 +1,5 @@
 import math
+import warnings
 from itertools import product
 
 import numpy as np
@@ -317,6 +318,19 @@ def test_multiple_connected_components():
     X = np.array([0, 1, 2, 5, 6, 7])[:, None]
     with pytest.warns(UserWarning, match="number of connected components"):
         manifold.Isomap(n_neighbors=2).fit(X)
+
+
+def test_multiple_connected_components_only_user_warning():
+    """Check that completing the graph raises no further warning.
+
+    In particular, connecting the components should not raise a
+    SparseEfficiencyWarning.
+    """
+    X = np.array([0, 1, 2, 5, 6, 7])[:, None]
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        manifold.Isomap(n_neighbors=2).fit(X)
+    assert [w.category for w in record] == [UserWarning]
 
 
 def test_multiple_connected_components_metric_precomputed(global_dtype):
