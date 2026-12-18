@@ -1533,3 +1533,17 @@ def test_svc_nusvc_probA_probB_deprecated(est):
         _ = est.probA_
     with pytest.warns(FutureWarning, match="Attribute `probB_` was deprecated"):
         _ = est.probB_
+
+
+@pytest.mark.parametrize("container", [np.asarray] + CSR_CONTAINERS)
+def test_libsvm_default_max_iter_terminates(container):
+    # Non-regression test for gh-13557: with the default max_iter=-1, a badly
+    # scaled problem on which the solver never meets the stopping criterion
+    # used to run forever. It now stops at LIBSVM's default limit and warns.
+    iris = datasets.load_iris()
+    mask = iris.target > 0
+    X_unscaled, y_unscaled = container(iris.data[mask]), iris.target[mask]
+    clf = svm.SVC(kernel="poly", degree=7, gamma=2500)
+    with pytest.warns(ConvergenceWarning, match="default iteration limit"):
+        clf.fit(X_unscaled, y_unscaled)
+    assert clf.n_iter_[0] == 10_000_000
