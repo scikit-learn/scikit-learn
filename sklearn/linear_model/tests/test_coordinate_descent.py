@@ -365,22 +365,57 @@ def test_enet_toy():
     assert_almost_equal(clf.dual_gap_, 0)
 
 
-def test_lasso_dual_gap():
-    """
-    Check that Lasso.dual_gap_ matches its objective formulation, with the
-    datafit normalized by n_samples
-    """
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+# max_iter=3 stops early with a clearly positive gap, max_iter=1000 converges.
+@pytest.mark.parametrize("max_iter", [3, 1000])
+@pytest.mark.parametrize("X_type", ["dense", "sparse", "gram"])
+# l1_ratio=1 is the Lasso, and 0 is ridge.
+@pytest.mark.parametrize("l1_ratio", [1.0, 0.5, 0.0])
+def test_enet_dual_gap(l1_ratio, X_type, max_iter):
+    """Check that dual_gap_ matches primal - dual of the objective."""
     X, y, _, _ = build_dataset(n_samples=10, n_features=30)
     n_samples = len(y)
     alpha = 0.01 * np.max(np.abs(X.T @ y)) / n_samples
-    clf = Lasso(alpha=alpha, fit_intercept=False).fit(X, y)
+    clf = ElasticNet(
+        alpha=alpha,
+        l1_ratio=l1_ratio,
+        fit_intercept=False,
+        precompute=X_type == "gram",
+        max_iter=max_iter,
+    )
+    clf.fit(sparse.csc_array(X) if X_type == "sparse" else X, y)
+
+    # The dual gap is non-negative by weak duality. We test that this holds also
+    # numerically with floating point arithmetic.
+    assert clf.dual_gap_ >= 0
+
+    # The coordinate descent solvers minimize n_samples times the objective of
+    # ElasticNet, i.e. with:
+    #     l1_reg = alpha * l1_ratio * n_samples
+    #     l2_reg = alpha * (1 - l1_ratio) * n_samples
+    #     primal = 1/2 ||y - Xw||^2 + l1_reg ||w||_1 + l2_reg/2 ||w||^2
     w = clf.coef_
+    l1_reg = alpha * l1_ratio * n_samples
+    l2_reg = alpha * (1 - l1_ratio) * n_samples
     R = y - X @ w
-    primal = 0.5 * np.mean(R**2) + clf.alpha * np.sum(np.abs(w))
-    # dual pt: R / n_samples, dual constraint: norm(X.T @ theta, inf) <= alpha
-    R /= np.max(np.abs(X.T @ R) / (n_samples * alpha))
-    dual = 0.5 * (np.mean(y**2) - np.mean((y - R) ** 2))
-    assert_allclose(clf.dual_gap_, primal - dual)
+    primal = 0.5 * (R @ R + l2_reg * (w @ w)) + l1_reg * np.sum(np.abs(w))
+
+    # Formulation A (e.g., Lasso)
+    if l1_reg > 0:
+        scale = min(1.0, l1_reg / np.max(np.abs(X.T @ R - l2_reg * w)))
+        dual = -0.5 * scale**2 * (R @ R + l2_reg * (w @ w)) + scale * (R @ y)
+
+    # Formulation B (ridge)
+    else:
+        # dual point theta = R.
+        XtR = X.T @ R
+        dual = -0.5 * (R @ R) + R @ y - (XtR @ XtR) / (2 * l2_reg)
+
+    gap = (primal - dual) / n_samples
+
+    # primal - dual is only accurate up to rounding errors of order eps * y @ y.
+    atol = 10 * np.finfo(np.float64).eps * (y @ y) / n_samples
+    assert_allclose(clf.dual_gap_, gap, atol=atol)
 
 
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
