@@ -872,6 +872,63 @@ def test_invalid_shape_precomputed_dist_matrix():
         AgglomerativeClustering(metric="precomputed", linkage="complete").fit(X)
 
 
+def test_agglomerative_clustering_ward_precomputed():
+    """Check that ward linkage accepts precomputed euclidean distances.
+
+    Non-regression test for gh-15287: the result must match ward linkage
+    on the feature matrix, including the merge distances.
+    """
+    rng = np.random.RandomState(0)
+    X = rng.randn(20, 3)
+    X_dist = pairwise_distances(X)
+
+    clustering = AgglomerativeClustering(
+        n_clusters=3, linkage="ward", compute_distances=True
+    ).fit(X)
+    clustering_precomputed = AgglomerativeClustering(
+        n_clusters=3,
+        linkage="ward",
+        metric="precomputed",
+        compute_distances=True,
+    ).fit(X_dist)
+
+    assert_array_equal(clustering_precomputed.labels_, clustering.labels_)
+    assert_array_equal(clustering_precomputed.children_, clustering.children_)
+    assert_array_almost_equal(clustering_precomputed.distances_, clustering.distances_)
+    assert clustering_precomputed.n_connected_components_ == 1
+    assert clustering_precomputed.n_leaves_ == X.shape[0]
+
+    # A connectivity matrix is not supported with precomputed distances,
+    # as the structured Ward algorithm needs the feature matrix.
+    err_msg = "metric='precomputed' with linkage='ward' is only supported"
+    with pytest.raises(ValueError, match=err_msg):
+        AgglomerativeClustering(
+            linkage="ward",
+            metric="precomputed",
+            connectivity=np.ones_like(X_dist),
+        ).fit(X_dist)
+
+    # linkage_tree supports ward only for precomputed distances.
+    children, n_connected_components, n_leaves, parents = linkage_tree(
+        X_dist, linkage="ward", affinity="precomputed"
+    )
+    assert_array_equal(children, clustering.children_)
+    assert n_connected_components == 1
+    assert n_leaves == X.shape[0]
+    assert parents is None
+    with pytest.raises(ValueError, match="only supported in linkage_tree"):
+        linkage_tree(X, linkage="ward", affinity="euclidean")
+
+    # Non-square distance matrices are rejected, as for other linkages.
+    with pytest.raises(
+        ValueError,
+        match=r"Distance matrix should be square, got matrix of shape \(5, 3\)",
+    ):
+        AgglomerativeClustering(metric="precomputed", linkage="ward").fit(
+            rng.rand(5, 3)
+        )
+
+
 def test_precomputed_connectivity_metric_with_2_connected_components():
     """Check that connecting components works when connectivity and
     affinity are both precomputed and the number of connected components is
