@@ -7,6 +7,8 @@ from sklearn.neighbors import kneighbors_graph
 from sklearn.utils.graph import _fix_connected_components
 
 
+# Adding connections to a CSR matrix is inefficient.
+@pytest.mark.filterwarnings("ignore::scipy.sparse.SparseEfficiencyWarning")
 def test_fix_connected_components():
     # Test that _fix_connected_components reduces the number of component to 1.
     X = np.array([0, 1, 2, 5, 6, 7])[:, None]
@@ -21,6 +23,8 @@ def test_fix_connected_components():
     assert n_connected_components == 1
 
 
+# Adding connections to a CSR matrix is inefficient.
+@pytest.mark.filterwarnings("ignore::scipy.sparse.SparseEfficiencyWarning")
 def test_fix_connected_components_precomputed():
     # Test that _fix_connected_components accepts precomputed distance matrix.
     X = np.array([0, 1, 2, 5, 6, 7])[:, None]
@@ -56,6 +60,8 @@ def test_fix_connected_components_wrong_mode():
         )
 
 
+# Adding connections to a CSR matrix is inefficient.
+@pytest.mark.filterwarnings("ignore::scipy.sparse.SparseEfficiencyWarning")
 def test_fix_connected_components_connectivity_mode():
     # Test that the connectivity mode fill new connections with ones.
     X = np.array([0, 1, 6, 7])[:, None]
@@ -67,6 +73,8 @@ def test_fix_connected_components_connectivity_mode():
     assert np.all(graph.data == 1)
 
 
+# Adding connections to a CSR matrix is inefficient.
+@pytest.mark.filterwarnings("ignore::scipy.sparse.SparseEfficiencyWarning")
 def test_fix_connected_components_distance_mode():
     # Test that the distance mode does not fill new connections with ones.
     X = np.array([0, 1, 6, 7])[:, None]
