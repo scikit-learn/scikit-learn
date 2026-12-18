@@ -176,7 +176,7 @@ def _check_reg_targets_with_floating_dtype(
     Extends `_check_reg_targets` by automatically selecting a suitable floating-point
     data type: the floating dtype of `y_pred` (as determined by
     `_find_matching_floating_dtype`), promoted to at least float32 to avoid overflow in
-    sums over samples.
+    sums over samples and in `y_pred - y_true`.
 
     Use this private method only when converting inputs to array API-compatibles.
 
@@ -230,7 +230,8 @@ def _check_reg_targets_with_floating_dtype(
     if xp is None or device is None:
         xp, _, device = get_namespace_and_device(y_pred)
 
-    # Sums over samples easily overflow in float16 (max 65504), hence at least float32.
+    # Sums over samples and `y_pred - y_true` easily overflow in float16 (max 65504),
+    # hence at least float32.
     dtype_name = xp.result_type(
         _find_matching_floating_dtype(y_pred, xp=xp), xp.float32
     )
