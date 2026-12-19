@@ -451,10 +451,10 @@ def _compute_precision_cholesky(covariances, covariance_type, xp=None):
             cov_chol, xp.eye(n_features, dtype=dtype, device=device), xp
         ).T
     else:
-        if xp.any(covariances <= xp.asarray(0.0, dtype=dtype, device=device_)):
+        if xp.any(covariances <= xp.asarray(0.0, dtype=dtype, device=device)):
             raise ValueError(estimate_precision_error_message)
         precisions_chol = xp.asarray(
-            1.0 / xp.sqrt(covariances), dtype=dtype, device=device_
+            1.0 / xp.sqrt(covariances), dtype=dtype, device=device
         )
     return precisions_chol
 
@@ -1072,7 +1072,7 @@ class GaussianMixture(BaseMixture):
             self.precisions_ = xp.asarray(
                 self.precisions_cholesky_**2,
                 dtype=self.precisions_cholesky_.dtype,
-                device=device_,
+                device=device,
             )
 
     def _n_parameters(self):
