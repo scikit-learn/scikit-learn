@@ -1,0 +1,7 @@
+- Regression metrics such as :func:`metrics.r2_score` and
+  :func:`metrics.mean_squared_error` are now computed in float32 at least. With
+  float16 predictions, they could overflow and return wrong values.
+  :func:`metrics.max_error` and :func:`metrics.median_absolute_error` now also
+  compute in the floating dtype of ``y_pred``, like the other regression
+  metrics. This fixes wrong results with unsigned integer inputs.
+  By :user:`Arthur Lacote <cakedev0>`.

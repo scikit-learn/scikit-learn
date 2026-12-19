@@ -174,8 +174,9 @@ def _check_reg_targets_with_floating_dtype(
     """Ensures y_true, y_pred, and sample_weight correspond to same regression task.
 
     Extends `_check_reg_targets` by automatically selecting a suitable floating-point
-    data type. If `y_pred` has a floating point dtype, it is used. Otherwise, the
-    dtype is determined by `_find_matching_floating_dtype` based on `y_pred`.
+    data type: the floating dtype of `y_pred` (as determined by
+    `_find_matching_floating_dtype`), promoted to at least float32 to avoid overflow in
+    sums over samples and in `y_pred - y_true`.
 
     Use this private method only when converting inputs to array API-compatibles.
 
@@ -229,8 +230,9 @@ def _check_reg_targets_with_floating_dtype(
     if xp is None or device is None:
         xp, _, device = get_namespace_and_device(y_pred)
 
-    # Always use `y_pred` dtype as we move everything to xp/device of `y_pred`
-    dtype_name = _find_matching_floating_dtype(y_pred, xp=xp)
+    dtype_name = xp.result_type(
+        _find_matching_floating_dtype(y_pred, xp=xp), xp.float32
+    )
 
     y_type, y_true, y_pred, sample_weight, multioutput = _check_reg_targets(
         y_true,
@@ -944,8 +946,10 @@ def median_absolute_error(
     0.85
     """
     xp, _, device = get_namespace_and_device(y_pred)
-    _, y_true, y_pred, sample_weight, multioutput = _check_reg_targets(
-        y_true, y_pred, sample_weight, multioutput, xp=xp, device=device
+    _, y_true, y_pred, sample_weight, multioutput = (
+        _check_reg_targets_with_floating_dtype(
+            y_true, y_pred, sample_weight, multioutput, xp=xp, device=device
+        )
     )
     if sample_weight is None:
         output_errors = _median(xp.abs(y_pred - y_true), axis=0)
@@ -1366,9 +1370,8 @@ def max_error(y_true, y_pred):
     1.0
     """
     xp, _, device = get_namespace_and_device(y_pred)
-    y_true = move_to(y_true, xp=xp, device=device)
-    y_type, y_true, y_pred, _, _ = _check_reg_targets(
-        y_true, y_pred, sample_weight=None, multioutput=None, xp=xp
+    y_type, y_true, y_pred, _, _ = _check_reg_targets_with_floating_dtype(
+        y_true, y_pred, sample_weight=None, multioutput=None, xp=xp, device=device
     )
     if y_type == "continuous-multioutput":
         raise ValueError("Multioutput not supported in max_error")
