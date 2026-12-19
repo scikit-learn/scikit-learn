@@ -33,10 +33,8 @@ cdef void _build_sparse_histograms_impl(
     const G_H_DTYPE_C [::1] gradients,
     const G_H_DTYPE_C [::1] hessians,
     const uint8_t hessians_are_constant,
-    const uint8_t missing_values_bin_idx,
     const unsigned int n_features,
     const unsigned int n_bins,
-    const int n_threads,
     hist_struct [:, ::1] histograms,
 ) noexcept nogil:
     cdef:
@@ -51,7 +49,6 @@ cdef void _build_sparse_histograms_impl(
         unsigned int zero_bin
         unsigned int other_count
         unsigned int bin
-        X_BINNED_DTYPE_C encoded_bin
         Y_DTYPE_C total_sum_gradients = 0
         Y_DTYPE_C total_sum_hessians = 0
         Y_DTYPE_C other_sum_gradients
@@ -73,15 +70,7 @@ cdef void _build_sparse_histograms_impl(
             feature_idx = indices[j]
             if not feature_mask[feature_idx]:
                 continue
-            encoded_bin = data[j]
-            if encoded_bin == missing_values_bin_idx:
-                bin_idx = missing_values_bin_idx
-            elif encoded_bin == 0:
-                bin_idx = zero_bin_idx[feature_idx]
-            elif encoded_bin <= zero_bin_idx[feature_idx]:
-                bin_idx = encoded_bin - 1
-            else:
-                bin_idx = encoded_bin
+            bin_idx = data[j]
             histograms[feature_idx, bin_idx].sum_gradients += gradients[sample_idx]
             if hessians_are_constant:
                 histograms[feature_idx, bin_idx].sum_hessians += hessians[0]
@@ -120,16 +109,13 @@ cdef void _build_sparse_histograms32(
     const G_H_DTYPE_C [::1] gradients,
     const G_H_DTYPE_C [::1] hessians,
     const uint8_t hessians_are_constant,
-    const uint8_t missing_values_bin_idx,
     const unsigned int n_features,
     const unsigned int n_bins,
-    const int n_threads,
     hist_struct [:, ::1] histograms,
 ) noexcept nogil:
     _build_sparse_histograms_impl[int32_t](
         data, indices, indptr, zero_bin_idx, feature_mask, sample_indices,
-        gradients, hessians, hessians_are_constant, missing_values_bin_idx,
-        n_features, n_bins, n_threads, histograms
+        gradients, hessians, hessians_are_constant, n_features, n_bins, histograms
     )
 
 
@@ -143,16 +129,13 @@ cdef void _build_sparse_histograms64(
     const G_H_DTYPE_C [::1] gradients,
     const G_H_DTYPE_C [::1] hessians,
     const uint8_t hessians_are_constant,
-    const uint8_t missing_values_bin_idx,
     const unsigned int n_features,
     const unsigned int n_bins,
-    const int n_threads,
     hist_struct [:, ::1] histograms,
 ) noexcept nogil:
     _build_sparse_histograms_impl[int64_t](
         data, indices, indptr, zero_bin_idx, feature_mask, sample_indices,
-        gradients, hessians, hessians_are_constant, missing_values_bin_idx,
-        n_features, n_bins, n_threads, histograms
+        gradients, hessians, hessians_are_constant, n_features, n_bins, histograms
     )
 
 
@@ -253,8 +236,8 @@ cdef class HistogramBuilder:
     ----------
     X_binned : ndarray or CSR sparse matrix/array of int
         The binned input samples. Dense arrays must be Fortran-aligned. Sparse
-        inputs use the internal CSR encoding where stored value 0 represents
-        the bin containing the implicit numeric zero.
+        inputs store ordinary bin indices. Absent entries use the corresponding
+        feature's bin for numeric zero.
     n_bins : int
         The total number of bins, including the bin for missing values. Used
         to define the shape of the histograms.
@@ -370,10 +353,8 @@ cdef class HistogramBuilder:
                     self.gradients,
                     self.hessians,
                     hessians_are_constant,
-                    self.n_bins - 1,
                     self.n_features,
                     self.n_bins,
-                    n_threads,
                     histograms,
                 )
             else:
@@ -387,10 +368,8 @@ cdef class HistogramBuilder:
                     self.gradients,
                     self.hessians,
                     hessians_are_constant,
-                    self.n_bins - 1,
                     self.n_features,
                     self.n_bins,
-                    n_threads,
                     histograms,
                 )
             return histograms

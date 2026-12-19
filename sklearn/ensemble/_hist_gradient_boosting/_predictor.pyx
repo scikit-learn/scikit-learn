@@ -183,7 +183,6 @@ cdef inline Y_DTYPE_C _predict_one_from_sparse_binned_data(
         sparse_index_t low
         sparse_index_t high
         sparse_index_t middle
-        X_BINNED_DTYPE_C encoded_bin
         X_BINNED_DTYPE_C bin_value
         unsigned int feature_idx
 
@@ -204,15 +203,7 @@ cdef inline Y_DTYPE_C _predict_one_from_sparse_binned_data(
                 high = middle
 
         if low < row_stop and indices[low] == feature_idx:
-            encoded_bin = binned_data[low]
-            if encoded_bin == missing_values_bin_idx:
-                bin_value = missing_values_bin_idx
-            elif encoded_bin == 0:
-                bin_value = zero_bin_idx[feature_idx]
-            elif encoded_bin <= zero_bin_idx[feature_idx]:
-                bin_value = encoded_bin - 1
-            else:
-                bin_value = encoded_bin
+            bin_value = binned_data[low]
         else:
             bin_value = zero_bin_idx[feature_idx]
 

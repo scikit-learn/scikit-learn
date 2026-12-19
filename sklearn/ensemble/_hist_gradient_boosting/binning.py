@@ -424,7 +424,8 @@ class _BinMapper(TransformerMixin, BaseEstimator):
         X_binned : ndarray or CSR sparse matrix/array of shape
             (n_samples, n_features)
             The binned data. Dense output is Fortran-aligned; sparse output
-            uses the internal encoding for implicit zeros.
+            stores ordinary bins at the input's CSR positions. Absent entries
+            use the corresponding feature's bin for numeric zero.
         """
         is_sparse = sparse.issparse(X)
         if is_sparse:
@@ -451,10 +452,8 @@ class _BinMapper(TransformerMixin, BaseEstimator):
             _map_sparse_to_bins(
                 X.data,
                 X.indices,
-                X.indptr,
                 flat_thresholds,
                 offsets,
-                self.zero_bin_idx_,
                 self.missing_values_bin_idx_,
                 n_threads,
                 binned_data,

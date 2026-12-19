@@ -53,31 +53,21 @@ def _map_to_bins(const X_DTYPE_C [:, :] data,
 def _map_sparse_to_bins(
     const X_DTYPE_C [::1] data,
     const sparse_index_t [::1] indices,
-    const sparse_index_t [::1] indptr,
     const X_DTYPE_C [::1] thresholds,
     const int64_t [::1] threshold_offsets,
-    const uint8_t [::1] zero_bin_idx,
     const uint8_t missing_values_bin_idx,
     int n_threads,
     X_BINNED_DTYPE_C [::1] binned_data,
 ):
-    """Bin the stored values of a CSR matrix.
-
-    The value 0 in ``binned_data`` represents an implicit zero. ``zero_bin_idx``
-    records the corresponding ordinary bin. The other bins are encoded around
-    that bin so that the sparse representation does not need a separate zero
-    sentinel.
-    """
+    """Bin the stored values of a CSR matrix."""
     cdef:
-        int i
+        Py_ssize_t i
         sparse_index_t feature_idx
         sparse_index_t left
         sparse_index_t right
         sparse_index_t middle
         int64_t offset
         sparse_index_t n_thresholds
-        sparse_index_t raw_bin
-        uint8_t zero_bin
         X_DTYPE_C value
 
     for i in prange(data.shape[0], schedule="static", nogil=True,
@@ -98,14 +88,7 @@ def _map_sparse_to_bins(
                 left = middle + 1
             else:
                 right = middle
-        raw_bin = left
-        zero_bin = zero_bin_idx[feature_idx]
-        if raw_bin == zero_bin:
-            binned_data[i] = 0
-        elif raw_bin < zero_bin:
-            binned_data[i] = raw_bin + 1
-        else:
-            binned_data[i] = raw_bin
+        binned_data[i] = left
 
 
 cdef void _map_col_to_bins(

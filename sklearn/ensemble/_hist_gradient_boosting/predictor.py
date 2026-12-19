@@ -53,9 +53,8 @@ class TreePredictor:
 
         Parameters
         ----------
-        X : ndarray or CSR sparse matrix/array, shape (n_samples, n_features)
-            The binned input samples. Sparse inputs use the internal CSR
-            encoding and must have canonical indices.
+        X : ndarray, shape (n_samples, n_features)
+            The input samples.
 
         known_cat_bitsets : ndarray of shape (n_categorical_features, 8)
             Array of bitsets of known categories, for each categorical feature.
@@ -66,9 +65,6 @@ class TreePredictor:
 
         n_threads : int
             Number of OpenMP threads to use.
-        zero_bin_idx : ndarray of uint8, shape (n_features,), default=None
-            For sparse input, the ordinary bin containing the implicit numeric
-            zero for each feature.
 
         Returns
         -------
@@ -93,8 +89,10 @@ class TreePredictor:
 
         Parameters
         ----------
-        X : ndarray, shape (n_samples, n_features)
-            The input samples.
+        X : ndarray or CSR sparse matrix/array, shape (n_samples, n_features)
+            The binned input samples. CSR input must have canonical indices.
+        zero_bin_idx : ndarray of uint8, shape (n_features,), default=None
+            The bin for numeric zero in each feature, required for CSR input.
         missing_values_bin_idx : uint8
             Index of the bin that is used for missing values. This is the
             index of the last bin and is always equal to max_bins (as passed

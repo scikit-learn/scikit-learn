@@ -84,18 +84,11 @@ def test_sparse_verbose_fit_reports_binning(capsys):
     assert_array_equal(model.predict(X), model.predict(X.toarray()))
 
 
-def _decode_sparse_bins(X_binned, zero_bin_idx, missing_values_bin_idx):
-    decoded = X_binned.toarray()
-    for feature_idx, zero_bin in enumerate(zero_bin_idx):
-        encoded = decoded[:, feature_idx].copy()
-        is_missing = encoded == missing_values_bin_idx
-        decoded[:, feature_idx] = np.where(
-            encoded == 0,
-            zero_bin,
-            np.where(encoded <= zero_bin, encoded - 1, encoded),
-        )
-        decoded[is_missing, feature_idx] = missing_values_bin_idx
-    return decoded.astype(np.uint8)
+def _decode_sparse_bins(X_binned, zero_bin_idx):
+    decoded = np.broadcast_to(zero_bin_idx, X_binned.shape).copy()
+    entries = X_binned.tocoo()
+    decoded[entries.row, entries.col] = entries.data
+    return decoded
 
 
 @pytest.mark.parametrize("sparse_constructor", SPARSE_CONSTRUCTORS)
@@ -120,11 +113,7 @@ def test_sparse_bin_mapping_preserves_zero_and_missing(sparse_constructor, n_bin
     assert sparse.issparse(X_binned_sparse)
     assert X_binned_sparse.format == "csr"
     assert_array_equal(
-        _decode_sparse_bins(
-            X_binned_sparse,
-            mapper.zero_bin_idx_,
-            mapper.missing_values_bin_idx_,
-        ),
+        _decode_sparse_bins(X_binned_sparse, mapper.zero_bin_idx_),
         X_binned_dense,
     )
     assert mapper.zero_bin_idx_[0] == 0
@@ -425,8 +414,8 @@ def test_sparse_splitter_and_histogram_accept_int64_indices():
 
 
 def test_sparse_partition_with_negative_bins():
-    # The bins below the zero bin have a different sparse encoding. A second
-    # split exposes incorrect sample assignments made by the first split.
+    # A second split exposes incorrect assignments of samples with ordinary
+    # bin indices below the bin for implicit zeros.
     X = np.repeat([-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0], 10).reshape(-1, 1)
     y = np.repeat([4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0], 10)
     params = dict(

@@ -119,7 +119,6 @@ cdef inline uint8_t _sparse_sample_goes_left(
         sparse_index_t row_stop = high
         sparse_index_t middle
         X_BINNED_DTYPE_C bin_value
-        X_BINNED_DTYPE_C encoded_bin
         uint8_t zero_bin = zero_bin_idx[feature_idx]
 
     while low < high:
@@ -130,15 +129,7 @@ cdef inline uint8_t _sparse_sample_goes_left(
             high = middle
 
     if low < row_stop and indices[low] == feature_idx:
-        encoded_bin = data[low]
-        if encoded_bin == missing_values_bin_idx:
-            bin_value = missing_values_bin_idx
-        elif encoded_bin == 0:
-            bin_value = zero_bin
-        elif encoded_bin <= zero_bin:
-            bin_value = encoded_bin - 1
-        else:
-            bin_value = encoded_bin
+        bin_value = data[low]
     else:
         bin_value = zero_bin
 
