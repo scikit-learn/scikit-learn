@@ -132,8 +132,11 @@ def plot_tree(
 ):
     """Plot a decision tree.
 
-    The sample counts that are shown are weighted with any sample_weights that
-    might be present.
+    The ``samples`` count shown in each node is unweighted, whereas ``value``
+    reflects any ``sample_weight`` and ``class_weight`` used during fitting
+    (for classification, ``value`` shows the weighted class counts when
+    ``proportion=False`` or weighted class proportions when
+    ``proportion=True``).
 
     The visualization is fit automatically to the size of the axis.
     Use the ``figsize`` or ``dpi`` arguments of ``plt.figure``  to control
@@ -859,8 +862,11 @@ def export_graphviz(
         $ dot -Tps tree.dot -o tree.ps      (PostScript format)
         $ dot -Tpng tree.dot -o tree.png    (PNG format)
 
-    The sample counts that are shown are weighted with any sample_weights that
-    might be present.
+    The ``samples`` count shown in each node is unweighted, whereas ``value``
+    reflects any ``sample_weight`` and ``class_weight`` used during fitting
+    (for classification, ``value`` shows the weighted class counts when
+    ``proportion=False`` or weighted class proportions when
+    ``proportion=True``).
 
     Read more in the :ref:`User Guide <tree>`.
 
@@ -1089,7 +1095,9 @@ def export_text(
 
     show_weights : bool, default=False
         If true the classification weights will be exported on each leaf.
-        The classification weights are the number of samples each class.
+        The classification weights are the number of samples of each class,
+        weighted by any ``sample_weight`` and ``class_weight`` used during
+        fitting.
 
     Returns
     -------
