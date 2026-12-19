@@ -260,8 +260,10 @@ def _get_additional_lbfgs_options_dict(key, value):
 def _scipy_rng_kwarg(rng):
     """Return `{"rng": rng}`, or `{"random_state": rng}` for SciPy < 1.15.
 
-    For SciPy >= 1.15, `rng` is passed to `np.random.default_rng`, so it must
-    not be a `np.random.RandomState` instance.
+    For SciPy >= 1.15, `rng` is passed to `np.random.default_rng`, so only pass
+    `None` or a `np.random.Generator`: a `np.random.RandomState` instance raises
+    an error with NumPy < 2.2 and gives different random numbers with
+    NumPy >= 2.2.
     """
     return {"random_state": rng} if SCIPY_VERSION_BELOW_1_15 else {"rng": rng}
 
@@ -282,13 +284,20 @@ if not SCIPY_VERSION_BELOW_1_12:
         rng=None,
         data_sampler=None,
     ):
+        # TODO: Remove when Scipy 1.15 is the minimum supported version, together
+        # with the `random_state` parameter, and pass `rng=rng` directly.
+        rng = random_state if rng is None else rng
+        if rng is None or isinstance(rng, np.random.Generator):
+            rng_kwarg = _scipy_rng_kwarg(rng)
+        else:
+            rng_kwarg = {"random_state": rng}
         X = scipy.sparse.random_array(
             shape,
             density=density,
             format=format,
             dtype=dtype,
-            random_state=rng or random_state,
             data_sampler=data_sampler,
+            **rng_kwarg,
         )
         _ensure_sparse_index_int32(X)
         return X
