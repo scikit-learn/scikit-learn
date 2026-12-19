@@ -1416,6 +1416,9 @@ Solvers
 The default ``solver="auto"`` picks a solver that suits the penalty: ``"lbfgs"`` for
 ``l1_ratio=0``, otherwise ``"newton-cd-gram"`` if ``n_samples >= n_features`` and
 ``"newton-cd"`` if not. The chosen solver is stored in the attribute ``solver_``.
+Apart from ``"sag"`` and ``"saga"``, the same solvers are available for the
+regressors of the :ref:`generalized_linear_models`, for which ``n_classes = 1`` in
+what follows.
 
 All solvers minimize the same objective function. They all support dense and sparse
 ``X``, the multinomial loss and no penalty at all (``alpha=0``). They differ in the
@@ -1538,39 +1541,84 @@ Guidance on which solver to choose:
 Generalized Linear Models
 =========================
 
-Generalized Linear Models (GLM) extend linear models in two ways
-[10]_. First, the predicted values :math:`\hat{y}` are linked to a linear
-combination of the input variables :math:`X` via an inverse link function
-:math:`h` as
+Generalized Linear Models (GLMs) extend linear regression in two ways. First, the
+predicted value :math:`\hat{y}` is no longer the linear predictor :math:`Xw` itself,
+but the linear predictor passed through an inverse link or response function
+:math:`h`:
 
 .. math::    \hat{y}(w, X) = h(Xw).
 
-Secondly, the squared loss function is replaced by the unit deviance
-:math:`d` of a distribution in the exponential family (or more precisely, a
-reproductive exponential dispersion model (EDM) [11]_).
+Second, the squared error is replaced by the unit deviance :math:`d` of a
+distribution of the exponential family, or more precisely, of a reproductive
+exponential dispersion model (EDM). As with the squared error, the target of the
+estimation remains the expectation of :math:`y` given :math:`X`.
 
-The minimization problem becomes:
+:class:`PoissonRegressor`, :class:`GammaRegressor` and :class:`TweedieRegressor`
+implement GLMs for regression::
 
-.. math::    \min_{w} \frac{1}{2 n_{\text{samples}}} \sum_i d(y_i, \hat{y}_i) + \frac{\alpha}{2} ||w||_2^2,
+    >>> from sklearn.linear_model import PoissonRegressor
+    >>> reg = PoissonRegressor(alpha=0.5)
+    >>> reg.fit([[0, 0], [0, 1], [2, 2]], [0, 1, 2])
+    PoissonRegressor(alpha=0.5)
+    >>> reg.coef_
+    array([0.2463, 0.4337])
+    >>> reg.intercept_
+    np.float64(-0.7638)
+    >>> reg.predict([[1, 1]])
+    array([0.9196])
 
-where :math:`\alpha` is the L2 regularization penalty. When sample weights are
-provided, the average becomes a weighted average.
+The most prominent GLM, however, is :ref:`Logistic_regression`. It has a Bernoulli
+distribution and a logit link, or a Categorical distribution and a softmax link for
+more than two classes. Being a classifier in scikit-learn, it comes as its own
+estimator :class:`LogisticRegression`. It shares the penalties and the
+:ref:`solvers <logistic_regression_solvers>` with the regressors of this section.
 
-The following table lists some specific EDMs and their unit deviance :
+The objective function to minimize is the penalized mean deviance:
 
-================= ================================  ============================================
-Distribution       Target Domain                    Unit Deviance :math:`d(y, \hat{y})`
-================= ================================  ============================================
-Normal            :math:`y \in (-\infty, \infty)`   :math:`(y-\hat{y})^2`
-Bernoulli         :math:`y \in \{0, 1\}`            :math:`2({y}\log\frac{y}{\hat{y}}+({1}-{y})\log\frac{{1}-{y}}{{1}-\hat{y}})`
-Categorical       :math:`y \in \{0, 1, ..., k\}`    :math:`2\sum_{i \in \{0, 1, ..., k\}} I(y = i) y_\text{i}\log\frac{I(y = i)}{\hat{I(y = i)}}`
-Poisson           :math:`y \in [0, \infty)`         :math:`2(y\log\frac{y}{\hat{y}}-y+\hat{y})`
-Gamma             :math:`y \in (0, \infty)`         :math:`2(\log\frac{\hat{y}}{y}+\frac{y}{\hat{y}}-1)`
-Inverse Gaussian  :math:`y \in (0, \infty)`         :math:`\frac{(y-\hat{y})^2}{y\hat{y}^2}`
-================= ================================  ============================================
+.. math::
 
-The Probability Density Functions (PDF) of these distributions are illustrated
-in the following figure,
+    \min_{w} \frac{1}{2S}\sum_{i=1}^{n_{\text{samples}}} s_i d(y_i, \hat{y}_i)
+    + \alpha \left(\rho ||w||_1 + \frac{1 - \rho}{2} ||w||_2^2\right)
+
+Here, :math:`\rho=\text{l1_ratio}` gives a pure :math:`\ell_2` penalty for
+:math:`\rho=0` (the default), a pure :math:`\ell_1` penalty for :math:`\rho=1` and an
+Elastic-Net penalty in between. As always, the intercept is not penalized.
+The :math:`s_i` are the weights of the training samples as given by ``sample_weight``,
+and :math:`S = \sum_i s_i` is their sum. Without weights, :math:`s_i=1` and
+:math:`S = n_{\text{samples}}`.
+
+.. note:: **Regularization**
+
+  As for :class:`LogisticRegression`, regularization is applied by default, via
+  ``alpha=1``, and no regularization amounts to setting ``alpha=0``. The scaling of
+  ``alpha`` with ``n_samples`` is, however, different: here, the penalty is not scaled
+  by :math:`1/S`. This is the same scaling behaviour as for :class:`Lasso` and
+  :class:`ElasticNet`, see the note in :ref:`lasso`.
+  As half the unit deviance of the Bernoulli distribution is the log loss, a penalty
+  ``alpha`` of the GLMs in this section corresponds to ``alpha * S`` in
+  :class:`LogisticRegression`. In particular, the default ``alpha=1`` is a much
+  stronger penalty here.
+
+The following table lists some distributions, their unit deviance and the estimator that
+minimizes it:
+
+================ =============================== ==================================================== ===========================
+Distribution     Target Domain                   Unit Deviance :math:`d(y, \hat{y})`                  Estimator
+================ =============================== ==================================================== ===========================
+Normal           :math:`y \in (-\infty, \infty)` :math:`(y-\hat{y})^2`                                :class:`ElasticNet`
+Bernoulli        :math:`y \in \{0, 1\}`          :math:`-2(y\log\hat{y}+(1-y)\log(1-\hat{y}))`        :class:`LogisticRegression`
+Categorical      :math:`y \in \{1, \ldots, K\}`  :math:`-2\sum_{k=1}^{K} [y = k] \log\hat{y}_k`       :class:`LogisticRegression`
+Poisson          :math:`y \in [0, \infty)`       :math:`2(y\log\frac{y}{\hat{y}}-y+\hat{y})`          :class:`PoissonRegressor`
+Gamma            :math:`y \in (0, \infty)`       :math:`2(\log\frac{\hat{y}}{y}+\frac{y}{\hat{y}}-1)` :class:`GammaRegressor`
+Inverse Gaussian :math:`y \in (0, \infty)`       :math:`\frac{(y-\hat{y})^2}{y\hat{y}^2}`             :class:`TweedieRegressor`
+================ =============================== ==================================================== ===========================
+
+For the Categorical distribution, :math:`\hat{y}_k` is the predicted probability of
+class :math:`k` and the Iverson bracket :math:`[y = k]` equals :math:`1` if
+:math:`y = k` and :math:`0` otherwise.
+
+The Probability Density Functions (PDF) of some of these distributions are illustrated
+in the following figure.
 
 .. figure:: ./glm_data/poisson_gamma_tweedie_distributions.png
    :align: center
@@ -1582,65 +1630,105 @@ in the following figure,
    distribution, but not for the Gamma distribution which has a strictly
    positive target domain.
 
-The Bernoulli distribution is a discrete probability distribution modelling a
-Bernoulli trial - an event that has only two mutually exclusive outcomes.
-The Categorical distribution is a generalization of the Bernoulli distribution
-for a categorical random variable. While a random variable in a Bernoulli
-distribution has two possible outcomes, a Categorical random variable can take
-on one of K possible categories, with the probability of each category
-specified separately.
-
-The choice of the distribution depends on the problem at hand:
+All these deviances are strictly consistent scoring functions for the expectation,
+see :ref:`which_scoring_function`. The choice of the distribution therefore does not
+change the target of the estimation, but how much weight deviations get depending on
+the size of the prediction. This is expressed by the assumed variance of :math:`y`,
+which is constant for the Normal distribution and grows with the expectation
+:math:`\mu` like :math:`\mu`, :math:`\mu^2` and :math:`\mu^3` for the Poisson, Gamma
+and Inverse Gaussian distribution, respectively. The choice depends on the problem at
+hand:
 
 * If the target values :math:`y` are counts (non-negative integer valued) or
   relative frequencies (non-negative), you might use a Poisson distribution
-  with a log-link.
+  with a log link.
 * If the target values are positive valued and skewed, you might try a Gamma
-  distribution with a log-link.
+  distribution with a log link.
 * If the target values seem to be heavier tailed than a Gamma distribution, you
   might try an Inverse Gaussian distribution (or even higher variance powers of
   the Tweedie family).
-* If the target values :math:`y` are probabilities, you can use the Bernoulli
-  distribution. The Bernoulli distribution with a logit link can be used for
-  binary classification. The Categorical distribution with a softmax link can be
-  used for multiclass classification.
-
+* If the target values are non-negative with a point mass at zero, like a total
+  amount that is zero whenever no event occurs, you might try a Tweedie distribution
+  with a power between 1 and 2 (compound Poisson Gamma) and a log link.
+* If the target values :math:`y` are binary, the Bernoulli distribution with a logit
+  link is the model of choice, and for more than two classes the Categorical
+  distribution with a softmax link, see :ref:`Logistic_regression`.
 
 .. dropdown:: Examples of use cases
 
-  * Agriculture / weather modeling:  number of rain events per year (Poisson),
+  * Agriculture / weather modeling: number of rain events per year (Poisson),
     amount of rainfall per event (Gamma), total rainfall per year (Tweedie /
-    Compound Poisson Gamma).
-  * Risk modeling / insurance policy pricing:  number of claim events /
+    compound Poisson Gamma).
+  * Risk modeling / insurance policy pricing: number of claim events /
     policyholder per year (Poisson), cost per event (Gamma), total cost per
-    policyholder per year (Tweedie / Compound Poisson Gamma).
-  * Credit Default: probability that a loan can't be paid back (Bernoulli).
-  * Fraud Detection: probability that a financial transaction like a cash transfer
-    is a fraudulent transaction (Bernoulli).
+    policyholder per year (Tweedie / compound Poisson Gamma).
   * Predictive maintenance: number of production interruption events per year
     (Poisson), duration of interruption (Gamma), total interruption time per year
-    (Tweedie / Compound Poisson Gamma).
-  * Medical Drug Testing: probability of curing a patient in a set of trials or
-    probability that a patient will experience side effects (Bernoulli).
-  * News Classification: classification of news articles into three categories
-    namely Business News, Politics and Entertainment news (Categorical).
+    (Tweedie / compound Poisson Gamma).
+  * Credit default, fraud detection, medical drug testing: probability that a loan
+    can't be paid back, that a financial transaction is fraudulent or that a patient
+    will experience side effects (Bernoulli, see :ref:`Logistic_regression`).
 
-.. rubric:: References
+.. dropdown:: Mathematical details
 
-.. [10] McCullagh, Peter; Nelder, John (1989). Generalized Linear Models,
-    Second Edition. Boca Raton: Chapman and Hall/CRC. ISBN 0-412-31760-5.
+  A reproductive EDM is a family of distributions that is parametrized by its
+  expectation :math:`\mu` and a dispersion parameter :math:`\phi > 0`. It is
+  characterized by its variance function :math:`v(\mu)`, which relates the variance to
+  the expectation:
 
-.. [11] Jørgensen, B. (1992). The theory of exponential dispersion models
-    and analysis of deviance. Monografias de matemática, no. 51.  See also
-    `Exponential dispersion model.
-    <https://en.wikipedia.org/wiki/Exponential_dispersion_model>`_
+  .. math:: \operatorname{E}[y] = \mu\,, \qquad
+            \operatorname{Var}[y] = \frac{\phi}{s} v(\mu)
+
+  with weight :math:`s`. The Tweedie family comprises all EDMs with a power variance
+  function :math:`v(\mu) = \mu^p`. For instance, :math:`p=0` gives the Normal
+  distribution with variance :math:`\phi = \sigma^2` and :math:`p=1` with
+  :math:`\phi=1` the Poisson distribution. For the unit deviance with general power
+  :math:`p`, see :ref:`mean_tweedie_deviance`. The Bernoulli distribution is not a
+  member of the Tweedie family; it has :math:`v(\mu) = \mu (1 - \mu)` and
+  :math:`\phi=1`.
+
+  In terms of the unit deviance, the log-likelihood of a single observation reads
+
+  .. math:: \log f(y; \mu, \phi) = -\frac{s}{2\phi} d(y, \mu) + c(y, \phi / s)
+
+  with a term :math:`c` that does not depend on :math:`\mu`. Therefore, minimizing
+  the above objective function without penalty amounts to maximum likelihood
+  estimation of the coefficients, without the need to know or estimate the
+  dispersion :math:`\phi`.
+
+  A link function is called canonical if the derivative of its inverse equals the
+  variance function, :math:`h'(Xw) = v(h(Xw))`. This is the case for the log link of
+  the Poisson distribution and the logit link of the Bernoulli distribution. With a
+  canonical link and ``fit_intercept=True``, the predictions are balanced on the
+  training data, meaning :math:`\sum_i s_i \hat{y}_i = \sum_i s_i y_i`, even with a
+  penalty.
+
+  The canonical link of the Gamma distribution is the negative inverse,
+  :math:`h(Xw) = -1/(Xw)`, which gives positive predictions only for a negative
+  linear predictor. :class:`GammaRegressor` uses the log link instead, which
+  guarantees positive predictions, at the cost of the balance property.
+
+.. dropdown:: References
+
+  The first reference is the one that introduced GLMs, the second is the standard
+  textbook and the third is a monograph on dispersion models, in particular EDMs.
+
+  * :doi:`Nelder, J. A., & Wedderburn, R. W. M. (1972). Generalized Linear Models.
+    Journal of the Royal Statistical Society. Series A (General), 135(3), 370-384.
+    <10.2307/2344614>`
+
+  * :doi:`McCullagh, P., & Nelder, J. A. (1989). Generalized Linear Models,
+    Second Edition. Chapman & Hall. <10.1201/9780203753736>`
+
+  * Jørgensen, B. (1997). The Theory of Dispersion Models. Chapman & Hall.
 
 Usage
 -----
 
-:class:`TweedieRegressor` implements a generalized linear model for the
-Tweedie distribution, that allows to model any of the above mentioned
-distributions using the appropriate ``power`` parameter. In particular:
+:class:`TweedieRegressor` implements a GLM for the Tweedie family. With the
+appropriate ``power`` parameter, it can model any of the above-mentioned
+distributions, apart from the Bernoulli and the Categorical distribution.
+In particular:
 
 - ``power = 0``: Normal distribution. Specific estimators such as
   :class:`Ridge`, :class:`ElasticNet` are generally more appropriate in
@@ -1648,24 +1736,24 @@ distributions using the appropriate ``power`` parameter. In particular:
 - ``power = 1``: Poisson distribution. :class:`PoissonRegressor` is exposed
   for convenience. However, it is strictly equivalent to
   `TweedieRegressor(power=1, link='log')`.
+- ``1 < power < 2``: Compound Poisson Gamma distribution.
 - ``power = 2``: Gamma distribution. :class:`GammaRegressor` is exposed for
   convenience. However, it is strictly equivalent to
   `TweedieRegressor(power=2, link='log')`.
 - ``power = 3``: Inverse Gaussian distribution.
 
-The link function is determined by the `link` parameter.
+The link function of :class:`TweedieRegressor` is determined by the ``link``
+parameter, either ``"log"`` or ``"identity"``. The default ``link="auto"`` selects the
+identity link for ``power <= 0`` and the log link otherwise.
 
-Usage example::
+As for all regressors, ``score`` measures the goodness of fit. For GLMs, it returns
+:math:`D^2`, the fraction of deviance explained, which generalizes :math:`R^2` to the
+deviance of the estimator, see :ref:`d2_score`.
 
-    >>> from sklearn.linear_model import TweedieRegressor
-    >>> reg = TweedieRegressor(power=1, alpha=0.5, link='log')
-    >>> reg.fit([[0, 0], [0, 1], [2, 2]], [0, 1, 2])
-    TweedieRegressor(alpha=0.5, link='log', power=1)
-    >>> reg.coef_
-    array([0.2463, 0.4337])
-    >>> reg.intercept_
-    np.float64(-0.7638)
-
+The solvers are the same as for :class:`LogisticRegression`, apart from ``"sag"`` and
+``"saga"``, which are not available. Therefore, the description of the solvers in
+:ref:`logistic_regression_solvers` applies here, too, with ``n_classes = 1``. This
+includes the selection of the default ``solver="auto"``.
 
 .. rubric:: Examples
 
@@ -1690,6 +1778,9 @@ Usage example::
   example see e.g.
   :ref:`sphx_glr_auto_examples_linear_model_plot_tweedie_regression_insurance_claims.py`.
 
+  There is no estimator with built-in cross-validation for the GLMs of this section.
+  To set ``alpha`` and ``l1_ratio``, use for instance
+  :class:`~sklearn.model_selection.GridSearchCV`.
   When performing cross-validation for the `power` parameter of
   `TweedieRegressor`, it is advisable to specify an explicit `scoring` function,
   because the default scorer :meth:`TweedieRegressor.score` is a function of
