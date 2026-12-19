@@ -17,7 +17,6 @@ import sklearn
 from sklearn.cluster import KMeans
 from sklearn.covariance import EmpiricalCovariance
 from sklearn.datasets import make_spd_matrix
-from sklearn.datasets._samples_generator import make_blobs
 from sklearn.exceptions import ConvergenceWarning, NotFittedError
 from sklearn.metrics.cluster import adjusted_rand_score
 from sklearn.mixture import GaussianMixture
@@ -42,7 +41,6 @@ from sklearn.utils._testing import (
     assert_almost_equal,
     assert_array_almost_equal,
     assert_array_equal,
-    skip_if_array_api_compat_not_configured,
 )
 from sklearn.utils.extmath import fast_logdet
 
@@ -1482,7 +1480,9 @@ def test_gaussian_mixture_all_init_does_not_estimate_gaussian_parameters(
     assert mock.call_count == gm.n_iter_
 
 
-@pytest.mark.parametrize("init_params", ["random", "random_from_data"])
+@pytest.mark.parametrize(
+    "init_params", ["kmeans", "k-means++", "random", "random_from_data"]
+)
 @pytest.mark.parametrize("covariance_type", ["full", "tied", "diag", "spherical"])
 @pytest.mark.parametrize(
     "array_namespace, device_name, dtype_name",
@@ -1621,29 +1621,3 @@ def test_gaussian_mixture_array_api_compliance(
         sample_X, move_to(sample_X_xp, xp=np, device="cpu"), rtol=default_rtol
     )
     assert_allclose(sample_y, move_to(sample_y_xp, xp=np, device="cpu"))
-
-
-@skip_if_array_api_compat_not_configured
-@pytest.mark.parametrize("init_params", ["kmeans", "k-means++"])
-@pytest.mark.parametrize(
-    "array_namespace, device_name, dtype_name",
-    yield_namespace_device_dtype_combinations(),
-)
-def test_gaussian_mixture_raises_where_array_api_not_implemented(
-    init_params, array_namespace, device_name, dtype_name
-):
-    X, _ = make_blobs(
-        n_samples=100,
-        n_features=2,
-        centers=3,
-    )
-    gmm = GaussianMixture(
-        n_components=3, covariance_type="diag", init_params=init_params
-    )
-
-    with sklearn.config_context(array_api_dispatch=True):
-        with pytest.raises(
-            NotImplementedError,
-            match="Allowed `init_params`.+if 'array_api_dispatch' is enabled",
-        ):
-            gmm.fit(X)
