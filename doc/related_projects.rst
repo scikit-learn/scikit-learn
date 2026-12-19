@@ -50,6 +50,17 @@ enhance the functionality of scikit-learn's estimators.
   A Python package for AutoML on Tabular Data with Feature Engineering,
   Hyper-Parameters Tuning, Explanations and Automatic Documentation.
 
+**Hyperparameter optimization**
+
+- `SKSurrogate <https://github.com/mghasemi/sksurrogate>`_ A scikit-learn-native
+  surrogate-model hyperparameter tuner: a ``BaseSearchCV`` subclass with the same
+  ``fit``/``predict`` contract as ``GridSearchCV``, ``RandomizedSearchCV`` and
+  ``BayesSearchCV``. It fits a response surface to the evaluated configurations (a
+  Gaussian process by default; any scikit-learn regressor is accepted) to propose the
+  next candidates, supports inequality-constrained search and trust-region contraction,
+  and ships sensitivity analysis and paired model-comparison tooling for the tuned
+  pipeline.
+
 **Experimentation and model registry frameworks**
 
 - `MLFlow <https://mlflow.org/>`_ An open source platform to manage the ML
