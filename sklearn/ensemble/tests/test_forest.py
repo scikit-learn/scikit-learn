@@ -1290,14 +1290,19 @@ def test_class_weight_errors(name):
     _y = np.vstack((y, np.array(y) * 2)).T
 
     # Warning warm_start with preset
+    preset_msg = "are not recommended for warm_start"
     clf = ForestClassifier(class_weight="balanced", warm_start=True, random_state=0)
-    clf.fit(X, y)
+    with pytest.warns(UserWarning, match=preset_msg):
+        clf.fit(X, y)
 
     warn_msg = (
         "Warm-start fitting without increasing n_estimators does not fit new trees."
     )
-    with pytest.warns(UserWarning, match=warn_msg):
+    with pytest.warns(UserWarning) as record:
         clf.fit(X, _y)
+    messages = [str(w.message) for w in record]
+    assert any(preset_msg in msg for msg in messages)
+    assert any(warn_msg in msg for msg in messages)
 
     # Incorrect length list for multi-output
     clf = ForestClassifier(class_weight=[{-1: 0.5, 1: 1.0}], random_state=0)
@@ -1447,8 +1452,9 @@ def test_oob_not_computed_twice(name):
     X, y = hastie_X, hastie_y
     ForestEstimator = FOREST_ESTIMATORS[name]
 
+    # Use enough trees such that every sample is out-of-bag at least once.
     est = ForestEstimator(
-        n_estimators=10, warm_start=True, bootstrap=True, oob_score=True
+        n_estimators=50, warm_start=True, bootstrap=True, oob_score=True
     )
 
     with patch.object(
@@ -1715,7 +1721,7 @@ def test_mse_criterion_object_segfault_smoke_test(Forest):
     mse_criterion = MSE(n_outputs, n_samples)
     est = FOREST_REGRESSORS[Forest](n_estimators=2, n_jobs=2, criterion=mse_criterion)
 
-    est.fit(X_reg, y)
+    est.fit(X_reg, y_reg)
 
 
 def test_random_trees_embedding_feature_names_out():
@@ -1774,7 +1780,8 @@ def test_round_samples_to_one_when_samples_too_low(class_weight):
     forest = RandomForestClassifier(
         n_estimators=10, max_samples=1e-4, class_weight=class_weight, random_state=0
     )
-    forest.fit(X, y)
+    with pytest.warns(UserWarning, match="results in a low number"):
+        forest.fit(X, y)
 
 
 @pytest.mark.parametrize("seed", [None, 1])
