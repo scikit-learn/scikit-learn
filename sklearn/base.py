@@ -17,6 +17,7 @@ import numpy as np
 from sklearn import __version__
 from sklearn._config import config_context, get_config
 from sklearn.exceptions import InconsistentVersionWarning
+from sklearn.utils._array_api import _store_fitted_attributes_as_numpy
 from sklearn.utils._metadata_requests import _MetadataRequester, _routing_enabled
 from sklearn.utils._missing import is_pandas_na, is_scalar_nan
 from sklearn.utils._param_validation import validate_parameter_constraints
@@ -512,6 +513,10 @@ class BaseEstimator(ReprHTMLMixin, _HTMLDocumentationLinkMixin, _MetadataRequest
         except AttributeError:
             # Python < 3.11
             state = self.__dict__.copy()
+
+        # Native fitted attributes are not pickled, since loading them would need their
+        # array library and device. Users should use `move_estimator_to` in this case.
+        state = {k: v for k, v in state.items() if k != "_native_fitted_attributes"}
 
         if type(self).__module__.startswith("sklearn."):
             return dict(state.items(), _sklearn_version=__version__)
@@ -1400,7 +1405,9 @@ def _fit_context(*, prefer_skip_nested_validation):
                 ),
                 callback_management_context(estimator),
             ):
-                return fit_method(estimator, *args, **kwargs)
+                out = fit_method(estimator, *args, **kwargs)
+                _store_fitted_attributes_as_numpy(estimator)
+                return out
 
         return wrapper
 

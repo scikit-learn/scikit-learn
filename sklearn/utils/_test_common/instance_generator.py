@@ -1063,12 +1063,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
             "sample_weight is not equivalent to removing/repeating samples."
         ),
     },
-    CalibratedClassifierCV: {
-        # Only run for method="temperature", the only method with array API support.
-        "check_array_api_mixed_inputs": (
-            "`classes_` follows the namespace and device of `y`, not `X`"
-        ),
-    },
     ColumnTransformer: {
         "check_estimators_empty_data_messages": "FIXME",
         "check_estimators_nan_inf": "FIXME",
@@ -1134,10 +1128,18 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     GridSearchCV: {
+        # TODO(#34604): remove with `_NUMPY_FITTED_ATTRS`. `LogisticRegression` no
+        # longer raises for `X` from another namespace, so neither does a search
+        # over it.
+        "check_array_api_same_namespace": "wraps an estimator that follows `X`",
         "check_supervised_y_2d": "DataConversionWarning not caught",
         "check_requires_y_none": "Doesn't fail gracefully",
     },
     HalvingGridSearchCV: {
+        # TODO(#34604): remove with `_NUMPY_FITTED_ATTRS`. `LogisticRegression` no
+        # longer raises for `X` from another namespace, so neither does a search
+        # over it.
+        "check_array_api_same_namespace": "wraps an estimator that follows `X`",
         "check_fit2d_1sample": (
             "Fail during parameter check since min/max resources requires more samples"
         ),
@@ -1148,6 +1150,10 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_requires_y_none": "Doesn't fail gracefully",
     },
     HalvingRandomSearchCV: {
+        # TODO(#34604): remove with `_NUMPY_FITTED_ATTRS`. `LogisticRegression` no
+        # longer raises for `X` from another namespace, so neither does a search
+        # over it.
+        "check_array_api_same_namespace": "wraps an estimator that follows `X`",
         "check_fit2d_1sample": (
             "Fail during parameter check since min/max resources requires more samples"
         ),
@@ -1344,6 +1350,10 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         ),
     },
     RandomizedSearchCV: {
+        # TODO(#34604): remove with `_NUMPY_FITTED_ATTRS`. `LogisticRegression` no
+        # longer raises for `X` from another namespace, so neither does a search
+        # over it.
+        "check_array_api_same_namespace": "wraps an estimator that follows `X`",
         "check_supervised_y_2d": "DataConversionWarning not caught",
         "check_requires_y_none": "Doesn't fail gracefully",
     },
