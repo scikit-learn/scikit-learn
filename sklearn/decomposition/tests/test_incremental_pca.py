@@ -14,7 +14,12 @@ from sklearn.utils._testing import (
     assert_almost_equal,
     assert_array_almost_equal,
 )
-from sklearn.utils.fixes import CSC_CONTAINERS, CSR_CONTAINERS, LIL_CONTAINERS
+from sklearn.utils.fixes import (
+    CSC_CONTAINERS,
+    CSR_CONTAINERS,
+    DIA_CONTAINERS,
+    LIL_CONTAINERS,
+)
 
 iris = datasets.load_iris()
 
@@ -85,6 +90,14 @@ def test_incremental_pca_sparse(sparse_container):
         ),
     ):
         ipca.partial_fit(X_sparse)
+
+
+@pytest.mark.parametrize("dia_container", DIA_CONTAINERS)
+def test_incremental_pca_transform_dia(dia_container):
+    # DIA inputs do not support slicing rows into batches.
+    X = iris.data[:12]
+    ipca = IncrementalPCA(n_components=2, batch_size=5).fit(X)
+    assert_allclose(ipca.transform(dia_container(X)), ipca.transform(X), atol=1e-12)
 
 
 def test_incremental_pca_check_projection(global_random_seed):

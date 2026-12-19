@@ -1520,7 +1520,6 @@ def _check_estimator_sparse_container(name, estimator_orig, sparse_type):
             estimator = clone(estimator_orig)
             if name in ["Scaler", "StandardScaler"]:
                 estimator.set_params(with_mean=False)
-        # fit and predict
         if "64" in matrix_format:
             err_msg = (
                 f"Estimator {name} doesn't seem to support {matrix_format} "
@@ -1555,6 +1554,9 @@ def _check_estimator_sparse_container(name, estimator_orig, sparse_type):
                 else:
                     expected_probs_shape = (X.shape[0], 4)
                 assert probs.shape == expected_probs_shape
+            if hasattr(estimator, "transform"):
+                X_transformed = estimator.transform(X)
+                assert _num_samples(X_transformed) == X.shape[0]
 
 
 def check_estimator_sparse_matrix(name, estimator_orig):

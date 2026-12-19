@@ -792,6 +792,21 @@ def test_check_estimator_sparse_data():
         )
 
 
+def test_check_estimator_sparse_transform():
+    class DropsRowOnCOO(TransformerMixin, BaseEstimator):
+        def fit(self, X, y=None):
+            return self
+
+        def transform(self, X):
+            if X.format == "coo":
+                return X.tocsr()[:-1]
+            return X
+
+    for check in (check_estimator_sparse_matrix, check_estimator_sparse_array):
+        with raises(AssertionError, match="DropsRowOnCOO"):
+            check("DropsRowOnCOO", DropsRowOnCOO())
+
+
 def test_check_classifiers_one_label_sample_weights():
     # check for classifiers reducing to less than two classes via sample weights
     name = OneClassSampleErrorClassifier.__name__
