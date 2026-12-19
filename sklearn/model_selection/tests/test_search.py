@@ -3191,9 +3191,8 @@ def test_search_callback_metadata():
     )
     task_begin_metadatas = [
         rec["kwargs"]["requested_arg_begin"]
-        for rec in cb.record
-        if rec["name"] == "on_fit_task_begin"
-        and rec["context"].task_name not in ("candidate-split-evaluation", "search")
+        for rec in cb.get_records("on_fit_task_begin")
+        if rec["context"].task_name not in ("candidate-split-evaluation", "search")
     ]
     assert task_begin_metadatas
     assert all([m == "value" for m in task_begin_metadatas])
@@ -3242,17 +3241,9 @@ def test_search_callbacks_receive_sample_weight():
     sample_weight = np.random.RandomState(0).randint(0, 5, size=y.shape[0])
     search.fit(X, y, sample_weight=sample_weight)
 
-    evaluation_records = [
-        entry
-        for entry in callback.record
-        if entry["context"].task_name == "candidate-split-evaluation"
-    ]
+    evaluation_records = callback.get_records(task_name="candidate-split-evaluation")
     assert evaluation_records
-    refit_records = [
-        entry
-        for entry in callback.record
-        if entry["context"].task_name == "refit-with-best-params"
-    ]
+    refit_records = callback.get_records(task_name="refit-with-best-params")
     assert refit_records
 
     # In evaluation task, sample_weight must have been split

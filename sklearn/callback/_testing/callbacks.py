@@ -102,6 +102,28 @@ class RecordingCallback(FitCallback):
         """
         return len([rec for rec in self.record if rec["name"] == hook_name])
 
+    def get_records(self, hook_name=None, task_name=None):
+        """Get the recorded calls for a given hook and task.
+
+        Parameters
+        ----------
+        hook_name : str or None, default=None
+            Name of the hook to get the records for. If None, all hooks are returned.
+        task_name : str or None, default=None
+            Name of the task to get the records for. If None, all tasks are returned.
+
+        Returns
+        -------
+        records : list
+            List of recorded calls for the given hook and task.
+        """
+        return [
+            rec
+            for rec in self.record
+            if (hook_name is None or rec["name"] == hook_name)
+            and (task_name is None or rec["context"].task_name == task_name)
+        ]
+
 
 class RecordingAutoPropagatedCallback(AutoPropagatedCallbackMixin, RecordingCallback):
     """A minimal auto-propagated callback used for smoke testing purposes.
