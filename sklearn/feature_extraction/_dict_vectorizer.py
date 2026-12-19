@@ -3,7 +3,7 @@
 
 from array import array
 from collections.abc import Iterable, Mapping
-from numbers import Number
+from numbers import Integral, Number
 from operator import itemgetter
 
 import numpy as np
@@ -11,6 +11,7 @@ import scipy.sparse as sp
 
 from sklearn.base import BaseEstimator, TransformerMixin, _fit_context
 from sklearn.utils import _align_api_if_sparse, check_array, metadata_routing
+from sklearn.utils._param_validation import HasMethods
 from sklearn.utils.validation import check_is_fitted
 
 
@@ -58,12 +59,33 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
         Whether transform should produce scipy.sparse matrices.
     sort : bool, default=True
         Whether ``feature_names_`` and ``vocabulary_`` should be
-        sorted when fitting.
+        sorted when fitting. This parameter is ignored if ``vocabulary``
+        is not None.
+    vocabulary : Mapping or iterable, default=None
+        Either a Mapping (e.g., a dict) where keys are feature names and
+        values are integer indices in the feature matrix, or an iterable over
+        feature names. If an iterable is provided, feature indices are
+        assigned in iteration order (``set`` and ``frozenset`` inputs are
+        sorted before assigning indices). For string-valued categorical
+        features, feature names include the separator and value (e.g.,
+        ``"f=ham"``). If not given, a vocabulary is determined from the input
+        mappings. Indices in the mapping must be integers, should not be
+        repeated, and should not have any gap between 0 and the largest index.
+        When a vocabulary is provided, the vectorizer can be used without
+        calling ``fit`` first.
+
+        .. versionadded:: 1.10
 
     Attributes
     ----------
     vocabulary_ : dict
         A dictionary mapping feature names to feature indices.
+
+    fixed_vocabulary_ : bool
+        True if a fixed vocabulary of feature names to indices mapping
+        is provided by the user.
+
+        .. versionadded:: 1.10
 
     feature_names_ : list
         A list of length n_features containing the feature names (e.g., "f=ham"
@@ -99,13 +121,75 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
         "separator": [str],
         "sparse": ["boolean"],
         "sort": ["boolean"],
+        "vocabulary": [Mapping, HasMethods("__iter__"), None],
     }
 
-    def __init__(self, *, dtype=np.float64, separator="=", sparse=True, sort=True):
+    def __init__(
+        self,
+        *,
+        dtype=np.float64,
+        separator="=",
+        sparse=True,
+        sort=True,
+        vocabulary=None,
+    ):
         self.dtype = dtype
         self.separator = separator
         self.sparse = sparse
         self.sort = sort
+        self.vocabulary = vocabulary
+
+    def _validate_vocabulary(self):
+        vocabulary = self.vocabulary
+        if vocabulary is not None:
+            if isinstance(vocabulary, (str, bytes)):
+                raise ValueError(
+                    "vocabulary cannot be a str or bytes; pass a Mapping or an"
+                    " iterable of feature names."
+                )
+            if isinstance(vocabulary, (set, frozenset)):
+                vocabulary = sorted(vocabulary)
+            if not isinstance(vocabulary, Mapping):
+                vocab = {}
+                for i, feature in enumerate(vocabulary):
+                    if vocab.setdefault(feature, i) != i:
+                        raise ValueError(
+                            f"Duplicate feature in vocabulary: {feature!r}"
+                        )
+                vocabulary = vocab
+            else:
+                values = vocabulary.values()
+                if any(
+                    not isinstance(idx, Integral) or isinstance(idx, bool)
+                    for idx in values
+                ):
+                    raise ValueError("Vocabulary indices must be integers.")
+                indices = set(values)
+                if len(indices) != len(vocabulary):
+                    raise ValueError("Vocabulary contains repeated indices.")
+                for i in range(len(vocabulary)):
+                    if i not in indices:
+                        raise ValueError(
+                            f"Vocabulary of size {len(vocabulary)} doesn't contain "
+                            f"index {i}."
+                        )
+            if not vocabulary:
+                raise ValueError("empty vocabulary passed to fit")
+
+            vocab_copy = dict(vocabulary)
+            feature_names = [
+                f for f, _ in sorted(vocab_copy.items(), key=itemgetter(1))
+            ]
+            self.vocabulary_ = vocab_copy
+            self.feature_names_ = feature_names
+            self.fixed_vocabulary_ = True
+
+    def _check_vocabulary(self):
+        """Check if vocabulary is fitted or provided."""
+        if not hasattr(self, "vocabulary_") and self.vocabulary is not None:
+            self._validate_params()
+            self._validate_vocabulary()
+        check_is_fitted(self, ["feature_names_", "vocabulary_"])
 
     def _add_iterable_element(
         self,
@@ -142,6 +226,9 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
     def fit(self, X, y=None):
         """Learn a list of feature name -> indices mappings.
 
+        If ``vocabulary`` is provided, it is validated and stored without
+        learning new features from ``X``.
+
         Parameters
         ----------
         X : Mapping or iterable over Mappings
@@ -156,6 +243,10 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
         self : object
             DictVectorizer class instance.
         """
+        if self.vocabulary is not None:
+            self._validate_vocabulary()
+            return self
+
         feature_names = []
         vocab = {}
 
@@ -186,6 +277,7 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
 
         self.feature_names_ = feature_names
         self.vocabulary_ = vocab
+        self.fixed_vocabulary_ = False
 
         return self
 
@@ -309,7 +401,13 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
         Xa : {array, sparse matrix}
             Feature vectors; always 2-d.
         """
-        return self._transform(X, fitting=True)
+        if self.vocabulary is not None:
+            self._validate_vocabulary()
+            return self._transform(X, fitting=False)
+
+        X_transformed = self._transform(X, fitting=True)
+        self.fixed_vocabulary_ = False
+        return X_transformed
 
     def inverse_transform(self, X, dict_type=dict):
         """Transform array or sparse matrix X back to feature mappings.
@@ -334,7 +432,7 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
         X_original : list of dict_type objects of shape (n_samples,)
             Feature mappings for the samples in X.
         """
-        check_is_fitted(self, "feature_names_")
+        self._check_vocabulary()
 
         # COO matrix is not subscriptable
         X = check_array(X, accept_sparse=["csr", "csc"])
@@ -357,8 +455,8 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
     def transform(self, X):
         """Transform feature->value dicts to array or sparse matrix.
 
-        Named features not encountered during fit or fit_transform will be
-        silently ignored.
+        Named features not encountered during fit or fit_transform, or not in
+        the provided vocabulary, will be silently ignored.
 
         Parameters
         ----------
@@ -371,7 +469,7 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
         Xa : {array, sparse matrix}
             Feature vectors; always 2-d.
         """
-        check_is_fitted(self, ["feature_names_", "vocabulary_"])
+        self._check_vocabulary()
         return self._transform(X, fitting=False)
 
     def get_feature_names_out(self, input_features=None):
@@ -387,7 +485,7 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
         feature_names_out : ndarray of str objects
             Transformed feature names.
         """
-        check_is_fitted(self, "feature_names_")
+        self._check_vocabulary()
         if any(not isinstance(name, str) for name in self.feature_names_):
             feature_names = [str(name) for name in self.feature_names_]
         else:
@@ -427,7 +525,7 @@ class DictVectorizer(TransformerMixin, BaseEstimator):
         >>> v.get_feature_names_out()
         array(['bar', 'foo'], ...)
         """
-        check_is_fitted(self, "feature_names_")
+        self._check_vocabulary()
 
         if not indices:
             support = np.where(support)[0]
