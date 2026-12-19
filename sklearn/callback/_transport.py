@@ -22,6 +22,8 @@ from multiprocessing import AuthenticationError
 from multiprocessing.connection import Client, Listener
 from threading import Lock, Thread
 
+from sklearn.utils.fixes import _IS_WASM
+
 # Process-local registry of live listeners, keyed by address. There is one listener
 # per `Channel` (one per ScoringMonitor instance, one per ProgressBar fit). It is
 # intentionally module-level so that `is_reusable` can tell, from an unpickled copy
@@ -36,8 +38,9 @@ _TRANSPORT_THREAD_NAME_PREFIX = "sklearn_callback_transport_"
 class Channel:
     """A two-way endpoint for the messages of a callback.
 
-    The process that creates a channel opens a listener that receives the messages and
-    hands them to `message_consumer`.
+    The process that creates a channel opens a listener lazily on first pickling; that
+    listener receives messages from workers and hands them to `message_consumer`.
+    In-process calls never need a listener and go straight to `message_consumer`.
 
     The copy of the channel that a worker unpickles opens its own connection on the
     first `send` and reuses it for the following ones.
@@ -58,18 +61,39 @@ class Channel:
 
     def __init__(self, message_consumer):
         self._message_consumer = message_consumer
-        self._lock = Lock()
-        # Pass a weak reference to `self` so that the finalizer below can close the
-        # listener.
-        self._listener_address, self._authkey = open_listener(weakref.ref(self))
-        weakref.finalize(self, close_listener, self._listener_address)
+        # In WASM environments, threads cannot be opened, so we skip all the steps
+        # related to the listener and client, and only rely on the in-process fast path.
+        if not _IS_WASM:
+            self._lock = Lock()
+            self._listener_address = None
+            self._authkey = None
 
     def __getstate__(self):
         # Exclude the message consumer, the connection and the lock. Without a consumer,
         # a copy takes the cross-process path of `send` instead of the in-process fast
         # path. A worker that is itself pickling this channel should not share its live
         # client, and the copy opens its own connection and lock when unpickled.
-        return {"_listener_address": self._listener_address, "_authkey": self._authkey}
+        # In WASM there is no listener to reconnect to, so the copy is not usable on its
+        # own: its owner must replace it on unpickling.
+        if _IS_WASM:
+            return {}
+        if self._message_consumer is not None:
+            # Lazily open the listener only when the owning channel is actually pickled
+            # (e.g. to be shipped to a worker process). Channels used solely in-process
+            # or unpickled back in the main process without being re-pickled never
+            # allocate a socket or an accept thread.
+            with self._lock:
+                if self._listener_address is None:
+                    # Pass a weak reference to `self` so that the finalizer below can
+                    # close the listener.
+                    self._listener_address, self._authkey = open_listener(
+                        weakref.ref(self)
+                    )
+                    weakref.finalize(self, close_listener, self._listener_address)
+        return {
+            "_listener_address": self._listener_address,
+            "_authkey": self._authkey,
+        }
 
     def __setstate__(self, state):
         self.__dict__.update(state)
@@ -132,11 +156,12 @@ class Channel:
         # handler thread in the listening process stays blocked in `recv` until this end
         # closes, and this channel may stay reachable (e.g. cached by a long-lived
         # worker) well after the fit it was used for.
-        with self._lock:
-            connection = self._connection
-            self._connection = None
-            if connection is not None:
-                connection.close()
+        if not _IS_WASM:
+            with self._lock:
+                connection = self._connection
+                self._connection = None
+                if connection is not None:
+                    connection.close()
 
     def close(self):
         """Close the channel, i.e. its listener and its connection, if it has one.
@@ -149,9 +174,13 @@ class Channel:
         only releases the connection, even in the process that opened the listener,
         where closing the listener would cut off the original channel.
         """
-        self.disconnect()
-        if self._message_consumer is not None:
-            close_listener(self._listener_address)
+        if not _IS_WASM:
+            self.disconnect()
+            if (
+                self._message_consumer is not None
+                and self._listener_address is not None
+            ):
+                close_listener(self._listener_address)
 
     def is_reusable(self):
         """Whether this channel, freshly unpickled, can be used as is.
@@ -166,7 +195,12 @@ class Channel:
 
         - The listener is no longer reachable, e.g. unpickling in a fresh interpreter,
           or on a host that cannot reach the original listener.
+
+        - We are in WASM, where there is no listener and no message consumer is
+          pickled, so the copy cannot deliver messages.
         """
+        if _IS_WASM or self._listener_address is None:
+            return False
         if self._listener_address in _listeners:
             return False
         try:
