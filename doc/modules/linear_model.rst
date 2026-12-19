@@ -1695,6 +1695,60 @@ Usage example::
   because the default scorer :meth:`TweedieRegressor.score` is a function of
   `power` itself.
 
+.. _glm_categorical_features:
+
+Categorical features
+--------------------
+
+:class:`PoissonRegressor`, :class:`GammaRegressor` and :class:`TweedieRegressor`,
+as well as :class:`LogisticRegression`, can one-hot encode categorical features
+internally. The parameter `categorical_features` indicates which features are
+categorical, in the same way as for
+:class:`~sklearn.ensemble.HistGradientBoostingRegressor`. There is no need for a
+:class:`~sklearn.preprocessing.OneHotEncoder` in a pipeline::
+
+    >>> import numpy as np
+    >>> from sklearn.linear_model import PoissonRegressor
+    >>> X = np.array(
+    ...     [["a", 1.0], ["b", 2.0], ["b", 0.5], ["c", 1.5], ["a", 0.0]], dtype=object
+    ... )
+    >>> y = [0, 2, 1, 3, 1]
+    >>> reg = PoissonRegressor(categorical_features=[0]).fit(X, y)
+    >>> reg.coef_names_
+    array(['x0_a', 'x0_b', 'x0_c', 'x1'], dtype=object)
+    >>> reg.coef_.shape
+    (4,)
+    >>> reg.n_features_in_
+    2
+    >>> reg.predict(X[:2]).shape
+    (2,)
+
+The model is the same as with one-hot encoding in a pipeline, but it saves memory
+and time: the solvers `"newton-cholesky"` and `"newton-cd-gram"` never materialize
+the one-hot encoded features, which speeds up the computation of the Hessian
+matrix. The solvers `"lbfgs"` and `"newton-cg"` hold only the one-hot encoded
+categorical features as sparse matrix and leave the other features as they are.
+
+A few points are worth knowing:
+
+- `coef_` has one element for each level of a categorical feature, in the order of
+  the features of `X` and with sorted levels. Therefore, `coef_` has in general more
+  elements than `n_features_in_`. The names of the coefficients are available in
+  the attribute `coef_names_`. As a consequence, feature selectors that rely on one
+  coefficient per feature, like :class:`~sklearn.feature_selection.SelectFromModel`
+  and :class:`~sklearn.feature_selection.RFE`, raise an error.
+- Without penalty, i.e. `alpha=0`, the first level of each categorical feature is
+  the reference level whose coefficient is fixed to zero such that the model is
+  identifiable. With penalty, all levels have a coefficient.
+- Missing values of a categorical feature form their own level if they are present
+  in the training data.
+- A category that was not present in the training data raises an error in
+  `predict`. This includes missing values.
+- :class:`LogisticRegressionCV` does not support categorical features.
+
+See :ref:`sphx_glr_auto_examples_linear_model_plot_poisson_regression_non_normal_loss.py`
+for an example on a real dataset.
+
 Stochastic Gradient Descent - SGD
 =================================
 
