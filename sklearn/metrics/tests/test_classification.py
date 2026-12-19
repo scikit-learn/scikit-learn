@@ -202,6 +202,7 @@ def test_classification_report_zero_division_warning(zero_division):
             assert not record
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
 @pytest.mark.parametrize(
     "labels, show_micro_avg", [([0], True), ([0, 1], False), ([0, 1, 2], False)]
 )
@@ -652,6 +653,8 @@ def test_confusion_matrix_single_label():
         confusion_matrix(y_pred, y_test)
 
 
+# Without positive samples, the ratios are computed as 0 / 0.
+@pytest.mark.filterwarnings("ignore:invalid value encountered in scalar divide")
 @pytest.mark.parametrize(
     "params, warn_msg",
     [
@@ -722,6 +725,7 @@ def test_likelihood_ratios_errors(params, err_msg):
         class_likelihood_ratios(**params)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
 def test_likelihood_ratios():
     # Build confusion matrix with tn=9, fp=8, fn=1, tp=2,
     # sensitivity=2/3, specificity=9/17, prevalence=3/20,
@@ -747,6 +751,7 @@ def test_likelihood_ratios():
     assert_allclose(neg, 12 / 27)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
 def test_likelihood_ratios_replace_undefined_by_worst():
     """Test that class_likelihood_ratios returns the worst scores `1.0` for both LR+ and
     LR- when `replace_undefined_by=1` is set."""
@@ -795,6 +800,7 @@ def test_likelihood_ratios_wrong_dict_replace_undefined_by(replace_undefined_by)
         )
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
 @pytest.mark.parametrize(
     "replace_undefined_by, expected",
     [
@@ -823,6 +829,7 @@ def test_likelihood_ratios_replace_undefined_by_0_fp(replace_undefined_by, expec
         assert positive_likelihood_ratio == pytest.approx(expected)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
 @pytest.mark.parametrize(
     "replace_undefined_by, expected",
     [
@@ -882,6 +889,7 @@ def test_cohen_kappa():
     )
 
 
+@pytest.mark.filterwarnings("ignore:A single label was found in 'y_true' and 'y_pred'")
 @ignore_warnings(category=UndefinedMetricWarning)
 @pytest.mark.parametrize(
     "test_case",
@@ -1048,6 +1056,7 @@ def test_matthews_corrcoef_against_jurman(global_random_seed):
     assert_almost_equal(mcc_ours, mcc_jurman, 10)
 
 
+@pytest.mark.filterwarnings("ignore:A single label was found in 'y_true' and 'y_pred'")
 def test_matthews_corrcoef(global_random_seed):
     rng = np.random.RandomState(global_random_seed)
     y_true = ["a" if i == 0 else "b" for i in rng.randint(0, 2, size=20)]
@@ -3101,7 +3110,7 @@ def test_brier_score_loss_invalid_inputs():
 
     y_true = ["eggs", "spam", "ham"]
     y_prob = [[1, 0, 0], [0, 1, 0], [0, 1, 0]]
-    labels = ["eggs", "spam", "ham", "yams"]
+    labels = ["eggs", "ham", "spam", "yams"]
     error_message = (
         "The number of classes in labels is different "
         "from that in y_prob. Classes found in "
@@ -3165,12 +3174,13 @@ def test_balanced_accuracy_score(y_true, y_pred):
     with ignore_warnings():
         # Warnings are tested in test_balanced_accuracy_score_unseen
         balanced = balanced_accuracy_score(y_true, y_pred)
+        adjusted = balanced_accuracy_score(y_true, y_pred, adjusted=True)
     assert balanced == pytest.approx(macro_recall)
-    adjusted = balanced_accuracy_score(y_true, y_pred, adjusted=True)
     chance = balanced_accuracy_score(y_true, np.full_like(y_true, y_true[0]))
     assert adjusted == (balanced - chance) / (1 - chance)
 
 
+@pytest.mark.filterwarnings("ignore:Note that pos_label .* is ignored when average")
 # TODO(1.12): remove the filterwarnings when the default value of average in
 # precision_recall_fscore_support is changed.
 @pytest.mark.filterwarnings("ignore:.*default value of `average`.*:FutureWarning")
@@ -3431,6 +3441,8 @@ def test_d2_log_loss_score_missing_labels():
     assert_allclose(d2_score, expected_d2_score)
 
 
+# The labels are not ordered on purpose.
+@pytest.mark.filterwarnings("ignore:Labels passed were")
 def test_d2_log_loss_score_label_order():
     """Check that d2_log_loss_score doesn't depend on the order of the labels."""
     y_true = [2, 0, 2, 0]
@@ -3637,6 +3649,8 @@ def test_d2_brier_score():
     assert d2_score > 0.5
 
 
+# The labels are not ordered on purpose.
+@pytest.mark.filterwarnings("ignore:Labels passed were")
 def test_d2_brier_score_with_labels():
     """Test that d2_brier_score gives expected outcomes when labels are passed"""
     # Check when labels are provided and some labels may not be present inside

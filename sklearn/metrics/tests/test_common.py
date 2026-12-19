@@ -115,6 +115,12 @@ from sklearn.utils.fixes import COO_CONTAINERS, parse_version, sp_version
 from sklearn.utils.multiclass import type_of_target
 from sklearn.utils.validation import _num_samples, check_random_state
 
+# The common tests call all metrics on the same (mostly random) data, for which some
+# metrics are not well defined.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore::sklearn.exceptions.UndefinedMetricWarning"
+)
+
 # Note toward developers about metric testing
 # -------------------------------------------
 # It is often possible to write one general test for several metrics:
@@ -1086,6 +1092,7 @@ def test_multilabel_representation_invariance(name, coo_container):
     )
 
 
+@pytest.mark.filterwarnings("ignore:No positive class found in y_true")
 @pytest.mark.parametrize("name", sorted(CONTINUOUS_MULTILABEL_METRICS))
 def test_continuous_multilabel_representation_invariance(name):
     # Check representation invariance for continuous multilabel metrics.

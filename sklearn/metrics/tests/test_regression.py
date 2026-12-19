@@ -133,6 +133,10 @@ def test_root_mean_squared_error_multioutput_raw_value():
     assert np.sqrt(mse) == pytest.approx(rmse)
 
 
+# Zero divisions are triggered on purpose, e.g. with force_finite=False.
+@pytest.mark.filterwarnings(
+    "ignore:(divide by zero|invalid value) encountered in:RuntimeWarning"
+)
 def test_multioutput_regression():
     y_true = np.array([[1, 0, 0, 1], [0, 1, 1, 1], [1, 1, 0, 1]])
     y_pred = np.array([[0, 0, 0, 1], [1, 0, 1, 1], [0, 0, 0, 1]])
@@ -220,6 +224,10 @@ def test_multioutput_regression():
     assert_almost_equal(error, -np.inf)
 
 
+# Zero divisions are triggered on purpose, e.g. with force_finite=False.
+@pytest.mark.filterwarnings(
+    "ignore:(divide by zero|invalid value) encountered in:RuntimeWarning"
+)
 def test_regression_metrics_at_limits():
     # Single-sample case
     # Note: for r2 and d2_tweedie see also test_regression_single_sample
@@ -364,6 +372,10 @@ def test__check_reg_targets_single_output_error():
         _check_reg_targets([1, 2, 3, 4], [1.5, 2.5, 3.5, 4.5], None, multioutput=[0.5])
 
 
+# Zero divisions are triggered on purpose, e.g. with force_finite=False.
+@pytest.mark.filterwarnings(
+    "ignore:(divide by zero|invalid value) encountered in:RuntimeWarning"
+)
 def test_regression_multioutput_array():
     y_true = [[1, 2], [2.5, -1], [4.5, 3], [5, 7]]
     y_pred = [[1, 1], [2, -1], [5, 4], [5, 6.5]]

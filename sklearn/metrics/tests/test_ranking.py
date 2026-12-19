@@ -1352,6 +1352,7 @@ def test_precision_recall_curve_toydata(drop):
             )
 
 
+@pytest.mark.filterwarnings("ignore:No positive class found in y_true")
 def test_precision_recall_curve_drop_intermediate():
     """Check the behaviour of the `drop_intermediate` parameter."""
     y_true = [0, 0, 0, 0, 1, 1]
@@ -2265,6 +2266,7 @@ def test_top_k_accuracy_score(y_true, k, true_score):
     assert score == pytest.approx(true_score)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
 @pytest.mark.parametrize(
     "y_score, k, true_score",
     [
