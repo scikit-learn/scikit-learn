@@ -149,7 +149,7 @@ API_REFERENCE = {
             {
                 "title": None,
                 "autosummary": [
-                    "AutoPropagatedCallback",
+                    "AutoPropagatedCallbackMixin",
                     "CallbackContext",
                     "CallbackSupportMixin",
                     "FitCallback",
@@ -606,7 +606,6 @@ API_REFERENCE = {
                 "autosummary": [
                     "LogisticRegression",
                     "LogisticRegressionCV",
-                    "PassiveAggressiveClassifier",  # TODO(1.10): remove
                     "Perceptron",
                     "RidgeClassifier",
                     "RidgeClassifierCV",
@@ -691,7 +690,6 @@ API_REFERENCE = {
             {
                 "title": "Miscellaneous",
                 "autosummary": [
-                    "PassiveAggressiveRegressor",  # TODO(1.10): remove
                     "enet_path",
                     "lars_path",
                     "lars_path_gram",
@@ -1182,7 +1180,6 @@ API_REFERENCE = {
                 "title": None,
                 "autosummary": [
                     "Bunch",
-                    "_safe_indexing",
                     "as_float_array",
                     "assert_all_finite",
                     "deprecated",
@@ -1192,6 +1189,7 @@ API_REFERENCE = {
                     "indexable",
                     "murmurhash3_32",
                     "resample",
+                    "safe_indexing",
                     "safe_mask",
                     "safe_sqr",
                     "shuffle",
@@ -1372,4 +1370,4 @@ DEPRECATED_API_REFERENCE = {
 }
 """
 
-DEPRECATED_API_REFERENCE = {}  # type: ignore[var-annotated]
+DEPRECATED_API_REFERENCE = {}  # pyrefly: ignore[var-annotated]

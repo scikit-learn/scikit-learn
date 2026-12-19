@@ -4,13 +4,16 @@
 import pytest
 
 from sklearn.base import clone
-from sklearn.callback.tests._utils import (
+from sklearn.callback._testing.callbacks import (
     FailingCallback,
-    MaxIterEstimator,
     NotValidCallback,
+    NotValidFitTaskBeginCallback,
+    NotValidSetupKwargOnlyCallback,
+    NotValidSetupPositionalCallback,
     RecordingAutoPropagatedCallback,
     RecordingCallback,
 )
+from sklearn.callback._testing.estimators import MaxIterEstimator
 from sklearn.utils.parallel import Parallel, delayed
 
 
@@ -34,15 +37,37 @@ def test_set_callbacks(callbacks):
 
 
 @pytest.mark.parametrize("callback", [None, NotValidCallback(), RecordingCallback])
-def test_set_callbacks_error(callback):
+def test_validate_callbacks_invalid_callback(callback):
     """Check the error message when not passing a valid callback to `set_callbacks`."""
     estimator = MaxIterEstimator()
 
-    with pytest.raises(
-        TypeError,
-        match="callbacks must be instances following the FitCallback protocol.",
-    ):
+    msg = "Callbacks must be instances of FitCallback"
+    with pytest.raises(TypeError, match=msg):
         estimator.set_callbacks(callback)
+
+
+def test_validate_callbacks_invalid_hook_positional():
+    """Check that a callback with invalid positional parameters raises an error."""
+    estimator = MaxIterEstimator()
+    msg = r"'setup' .* must have exactly the positional parameters"
+    with pytest.raises(TypeError, match=msg):
+        estimator.set_callbacks(NotValidSetupPositionalCallback())
+
+
+def test_validate_callbacks_invalid_setup_kwarg():
+    """Check that a callback with invalid kwarg-only params in setup raises an error."""
+    estimator = MaxIterEstimator()
+    msg = r"The signature of the 'setup' hook .* must be"
+    with pytest.raises(TypeError, match=msg):
+        estimator.set_callbacks(NotValidSetupKwargOnlyCallback())
+
+
+def test_validate_callbacks_invalid_hook_kwargs():
+    """Check that a callback with invalid keyword parameters raises an error."""
+    estimator = MaxIterEstimator()
+    msg = r"'on_fit_task_begin' .* must have exactly the positional parameters"
+    with pytest.raises(TypeError, match=msg):
+        estimator.set_callbacks(NotValidFitTaskBeginCallback())
 
 
 @pytest.mark.parametrize(
@@ -144,3 +169,12 @@ def test_set_callback_empty():
     # calling again doesn't raise
     estimator.set_callbacks()
     assert not hasattr(estimator, "_skl_callbacks")
+
+
+def test_same_callback_multiple_times_error():
+    """Test the error for setting the same callback instance multiple times."""
+    callback = RecordingCallback()
+    with pytest.raises(
+        ValueError, match="The same instance was provided multiple times"
+    ):
+        MaxIterEstimator().set_callbacks(callback, callback)

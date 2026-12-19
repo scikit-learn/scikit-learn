@@ -27,7 +27,7 @@ from sklearn.utils._array_api import (
     _find_matching_floating_dtype,
     get_namespace_and_device,
 )
-from sklearn.utils._indexing import _safe_indexing
+from sklearn.utils._indexing import safe_indexing
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.extmath import safe_sparse_dot
 from sklearn.utils.validation import (
@@ -50,8 +50,6 @@ class PolynomialCountSketch(
     by efficiently computing a Count Sketch of the outer product of a
     vector with itself using Fast Fourier Transforms (FFT). Read more in the
     :ref:`User Guide <polynomial_kernel_approx>`.
-
-    .. versionadded:: 0.24
 
     Parameters
     ----------
@@ -91,8 +89,6 @@ class PolynomialCountSketch(
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -291,8 +287,6 @@ class RBFSampler(ClassNamePrefixFeaturesOutMixin, TransformerMixin, BaseEstimato
     n_features_in_ : int
         Number of features seen during :term:`fit`.
 
-        .. versionadded:: 0.24
-
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -457,8 +451,6 @@ class SkewedChi2Sampler(
     n_features_in_ : int
         Number of features seen during :term:`fit`.
 
-        .. versionadded:: 0.24
-
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -611,8 +603,6 @@ class AdditiveChi2Sampler(TransformerMixin, BaseEstimator):
     ----------
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -864,8 +854,6 @@ class Nystroem(ClassNamePrefixFeaturesOutMixin, TransformerMixin, BaseEstimator)
 
     Read more in the :ref:`User Guide <nystroem_kernel_approx>`.
 
-    .. versionadded:: 0.13
-
     Parameters
     ----------
     kernel : str or callable, default='rbf'
@@ -910,8 +898,6 @@ class Nystroem(ClassNamePrefixFeaturesOutMixin, TransformerMixin, BaseEstimator)
         ``-1`` means using all processors. See :term:`Glossary <n_jobs>`
         for more details.
 
-        .. versionadded:: 0.24
-
     Attributes
     ----------
     components_ : ndarray of shape (n_components, n_features)
@@ -926,8 +912,6 @@ class Nystroem(ClassNamePrefixFeaturesOutMixin, TransformerMixin, BaseEstimator)
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -1052,7 +1036,7 @@ class Nystroem(ClassNamePrefixFeaturesOutMixin, TransformerMixin, BaseEstimator)
         if sp.issparse(X):
             basis = X[basis_inds]
         else:
-            basis = _safe_indexing(X, basis_inds, axis=0)
+            basis = safe_indexing(X, basis_inds, axis=0)
 
         basis_kernel = pairwise_kernels(
             basis,

@@ -211,8 +211,6 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
         raised. After fitting, it predicts the most probable label for the
         input data points.
 
-        .. versionadded:: 0.20
-
         Parameters
         ----------
         X : array-like of shape (n_samples, n_features)
@@ -367,8 +365,8 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
             Log-likelihood of each sample in `X` under the current model.
         """
         check_is_fitted(self)
-        X = validate_data(self, X, reset=False)
-
+        xp, _ = get_namespace(X)
+        X = validate_data(self, X, dtype=[xp.float64, xp.float32], reset=False)
         return _logsumexp(self._estimate_weighted_log_prob(X), axis=1)
 
     def score(self, X, y=None):
@@ -407,7 +405,7 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
         """
         check_is_fitted(self)
         xp, _ = get_namespace(X)
-        X = validate_data(self, X, reset=False)
+        X = validate_data(self, X, dtype=[xp.float64, xp.float32], reset=False)
         return xp.argmax(self._estimate_weighted_log_prob(X), axis=1)
 
     def predict_proba(self, X):
@@ -425,8 +423,8 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
             Density of each Gaussian component for each sample in X.
         """
         check_is_fitted(self)
-        X = validate_data(self, X, reset=False)
         xp, _ = get_namespace(X)
+        X = validate_data(self, X, dtype=[xp.float64, xp.float32], reset=False)
         _, log_resp = self._estimate_log_prob_resp(X, xp=xp)
         return xp.exp(log_resp)
 
@@ -447,7 +445,7 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
             Component labels.
         """
         check_is_fitted(self)
-        xp, _, device_ = get_namespace_and_device(self.means_)
+        xp, _, device = get_namespace_and_device(self.means_)
 
         if n_samples < 1:
             raise ValueError(
@@ -514,13 +512,13 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
 
         y = xp.concat(
             [
-                xp.full(int(n_samples_comp[i]), i, dtype=xp.int64, device=device_)
+                xp.full(int(n_samples_comp[i]), i, dtype=xp.int64, device=device)
                 for i in range(len(n_samples_comp))
             ]
         )
 
-        max_float_dtype = _max_precision_float_dtype(xp=xp, device=device_)
-        return xp.asarray(X, dtype=max_float_dtype, device=device_), y
+        max_float_dtype = _max_precision_float_dtype(xp=xp, device=device)
+        return xp.asarray(X, dtype=max_float_dtype, device=device), y
 
     def _estimate_weighted_log_prob(self, X, xp=None):
         """Estimate the weighted log-probabilities, log P(X | Z) + log weights.

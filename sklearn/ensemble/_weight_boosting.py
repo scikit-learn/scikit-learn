@@ -35,7 +35,7 @@ from sklearn.base import (
 from sklearn.ensemble._base import BaseEnsemble
 from sklearn.metrics import accuracy_score, r2_score
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
-from sklearn.utils import _safe_indexing, check_random_state
+from sklearn.utils import check_random_state, safe_indexing
 from sklearn.utils._param_validation import HasMethods, Interval, StrOptions
 from sklearn.utils.extmath import softmax
 from sklearn.utils.metadata_routing import (
@@ -333,8 +333,6 @@ class AdaBoostClassifier(
 
     Read more in the :ref:`User Guide <adaboost>`.
 
-    .. versionadded:: 0.14
-
     Parameters
     ----------
     estimator : object, default=None
@@ -399,8 +397,6 @@ class AdaBoostClassifier(
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -833,8 +829,6 @@ class AdaBoostRegressor(_RoutingNotSupportedMixin, RegressorMixin, BaseWeightBoo
 
     Read more in the :ref:`User Guide <adaboost>`.
 
-    .. versionadded:: 0.14
-
     Parameters
     ----------
     estimator : object, default=None
@@ -897,8 +891,6 @@ class AdaBoostRegressor(_RoutingNotSupportedMixin, RegressorMixin, BaseWeightBoo
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -1020,8 +1012,8 @@ class AdaBoostRegressor(_RoutingNotSupportedMixin, RegressorMixin, BaseWeightBoo
 
         # Fit on the bootstrapped sample and obtain a prediction
         # for all samples in the training set
-        X_ = _safe_indexing(X, bootstrap_idx)
-        y_ = _safe_indexing(y, bootstrap_idx)
+        X_ = safe_indexing(X, bootstrap_idx)
+        y_ = safe_indexing(y, bootstrap_idx)
         estimator.fit(X_, y_)
         y_predict = estimator.predict(X)
 

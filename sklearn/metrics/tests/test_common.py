@@ -62,20 +62,29 @@ from sklearn.metrics import (
     zero_one_loss,
 )
 from sklearn.metrics._base import _average_binary_score
+from sklearn.metrics._classification import _check_targets
+from sklearn.metrics._regression import _check_reg_targets
 from sklearn.metrics.pairwise import (
     additive_chi2_kernel,
     chi2_kernel,
     cosine_distances,
     cosine_similarity,
+    distance_metrics,
     euclidean_distances,
+    haversine_distances,
+    kernel_metrics,
     laplacian_kernel,
     linear_kernel,
     manhattan_distances,
+    nan_euclidean_distances,
     paired_cosine_distances,
+    paired_distances,
     paired_euclidean_distances,
     paired_manhattan_distances,
     pairwise_distances,
     pairwise_distances_argmin,
+    pairwise_distances_argmin_min,
+    pairwise_distances_chunked,
     pairwise_kernels,
     polynomial_kernel,
     rbf_kernel,
@@ -86,13 +95,12 @@ from sklearn.utils import shuffle
 from sklearn.utils._array_api import (
     _atol_for_type,
     _max_precision_float_dtype,
+    array_device,
     get_namespace,
+    get_namespace_and_device,
     move_to,
     yield_mixed_namespace_input_permutations,
     yield_namespace_device_dtype_combinations,
-)
-from sklearn.utils._array_api import (
-    device as array_api_device,
 )
 from sklearn.utils._testing import (
     _array_api_for_tests,
@@ -130,11 +138,11 @@ from sklearn.utils.validation import _num_samples, check_random_state
 #
 #   - REGRESSION_METRICS: all regression metrics.
 #   - CLASSIFICATION_METRICS: all classification metrics
-#     which compare a ground truth and the estimated targets as returned by a
-#     classifier.
+#     which compare a ground truth and the estimated targets as returned by
+#     classifier.predict.
 #   - CONTINUOUS_CLASSIFICATION_METRICS: all classification metrics which
-#     compare a ground truth and a continuous score, e.g. estimated
-#     probabilities or decision function (format might vary)
+#     compare a ground truth and a continuous score, either from predict_proba
+#     or decision_function (format might vary)
 #   - CURVE_METRICS: all metrics that output arrays for plotting performance curves
 #     from continuous classification scores.
 #
@@ -169,16 +177,25 @@ REGRESSION_METRICS = {
     "d2_absolute_error_score": d2_absolute_error_score,
 }
 
+
+def normalized_confusion_matrix(y_true, y_pred, *, labels=None, sample_weight=None):
+    cm = confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
+    xp, _, device = get_namespace_and_device(cm)
+    dtype_float = _max_precision_float_dtype(xp, device)
+    # Only float allowed in __truediv__ in array API strict
+    return (
+        xp.astype(cm, dtype_float)
+        / xp.astype(xp.sum(cm, axis=1), dtype_float)[:, xp.newaxis]
+    )
+
+
 CLASSIFICATION_METRICS = {
     "accuracy_score": accuracy_score,
     "balanced_accuracy_score": balanced_accuracy_score,
     "adjusted_balanced_accuracy_score": partial(balanced_accuracy_score, adjusted=True),
     "unnormalized_accuracy_score": partial(accuracy_score, normalize=False),
     "confusion_matrix": confusion_matrix,
-    "normalized_confusion_matrix": lambda *args, **kwargs: (
-        confusion_matrix(*args, **kwargs).astype("float")
-        / confusion_matrix(*args, **kwargs).sum(axis=1)[:, np.newaxis]
-    ),
+    "normalized_confusion_matrix": normalized_confusion_matrix,
     "multilabel_confusion_matrix": multilabel_confusion_matrix,
     "multilabel_confusion_matrix_sample": partial(
         multilabel_confusion_matrix, samplewise=True
@@ -222,7 +239,9 @@ CLASSIFICATION_METRICS = {
 }
 
 
-def precision_recall_curve_padded_thresholds(*args, **kwargs):
+def precision_recall_curve_padded_thresholds(
+    y_true, y_score, *, pos_label=None, sample_weight=None
+):
     """
     The dimensions of precision-recall pairs and the threshold array as
     returned by the precision_recall_curve do not match. See
@@ -235,22 +254,21 @@ def precision_recall_curve_padded_thresholds(*args, **kwargs):
     As a workaround we pad the threshold array with NaN values to match
     the dimension of precision and recall arrays respectively.
     """
-    precision, recall, thresholds = precision_recall_curve(*args, **kwargs)
+    precision, recall, thresholds = precision_recall_curve(
+        y_true, y_score, pos_label=pos_label, sample_weight=sample_weight
+    )
 
-    pad_thresholds = len(precision) - len(thresholds)
+    xp, _, device = get_namespace_and_device(precision, recall, thresholds)
+    dtype_float = _max_precision_float_dtype(xp, device)
 
-    return np.array(
+    pad_thresholds = precision.shape[0] - thresholds.shape[0]
+    thresholds_padded = xp.concat(
         [
-            precision,
-            recall,
-            np.pad(
-                thresholds.astype(np.float64),
-                pad_width=(0, pad_thresholds),
-                mode="constant",
-                constant_values=[np.nan],
-            ),
+            xp.astype(thresholds, dtype_float),
+            xp.full(pad_thresholds, xp.nan, device=device),
         ]
     )
+    return xp.stack([precision, recall, thresholds_padded])
 
 
 CURVE_METRICS = {
@@ -302,6 +320,50 @@ ALL_METRICS.update(CLASSIFICATION_METRICS)
 ALL_METRICS.update(REGRESSION_METRICS)
 ALL_METRICS.update(CURVE_METRICS)
 
+CLASSIFICATION_METRICS_REPORT = {
+    **CLASSIFICATION_METRICS,
+    "classification_report": classification_report,
+}
+
+# Note these are only used in array API tests
+PAIRWISE_METRICS = {
+    "additive_chi2_kernel": additive_chi2_kernel,
+    "chi2_kernel": chi2_kernel,
+    "cosine_distances": cosine_distances,
+    "cosine_similarity": cosine_similarity,
+    "distance_metrics": distance_metrics,
+    "euclidean_distances": euclidean_distances,
+    "haversine_distances": haversine_distances,
+    "kernel_metrics": kernel_metrics,
+    "laplacian_kernel": laplacian_kernel,
+    "linear_kernel": linear_kernel,
+    "manhattan_distances": manhattan_distances,
+    "nan_euclidean_distances": nan_euclidean_distances,
+    "paired_cosine_distances": paired_cosine_distances,
+    "paired_distances": paired_distances,
+    "paired_euclidean_distances": paired_euclidean_distances,
+    "paired_manhattan_distances": paired_manhattan_distances,
+    "pairwise_kernels": pairwise_kernels,
+    "polynomial_kernel": polynomial_kernel,
+    "rbf_kernel": rbf_kernel,
+    "sigmoid_kernel": sigmoid_kernel,
+    "pairwise_distances": pairwise_distances,
+    "pairwise_distances_argmin": pairwise_distances_argmin,
+    "pairwise_distances_argmin_min": pairwise_distances_argmin_min,
+    "pairwise_distances_chunked": pairwise_distances_chunked,
+}
+
+
+def _metrics_with_param(param, metrics=ALL_METRICS):
+    """Names of the metrics with parameter `param`, except partials that set it."""
+    return {
+        name
+        for name, metric in metrics.items()
+        if param in signature(metric).parameters
+        and param not in getattr(metric, "keywords", {})
+    }
+
+
 # Lists of metrics with common properties
 # ---------------------------------------
 # Lists of metrics with common properties are used to test systematically some
@@ -351,6 +413,14 @@ METRIC_UNDEFINED_MULTICLASS = {
     "roc_curve",
     "precision_recall_curve",
     "det_curve",
+    # average='samples' only supports multilabel
+    "multilabel_confusion_matrix_sample",
+    "samples_f0.5_score",
+    "samples_f1_score",
+    "samples_f2_score",
+    "samples_precision_score",
+    "samples_recall_score",
+    "samples_jaccard_score",
 }
 
 # Metric undefined with "binary" or "multiclass" input
@@ -359,88 +429,24 @@ METRIC_UNDEFINED_BINARY_MULTICLASS = METRIC_UNDEFINED_BINARY.union(
 )
 
 # Metrics with an "average" argument
-METRICS_WITH_AVERAGING = {
-    "precision_score",
-    "recall_score",
-    "f1_score",
-    "f2_score",
-    "f0.5_score",
-    "jaccard_score",
-}
+METRICS_WITH_AVERAGING = _metrics_with_param("average", CLASSIFICATION_METRICS)
 
 # Threshold-based metrics with an "average" argument
-CONTINUOUS_CLASSIFICATION_METRICS_WITH_AVERAGING = {
-    "roc_auc_score",
-    "average_precision_score",
-    "partial_roc_auc",
-}
+CONTINUOUS_CLASSIFICATION_METRICS_WITH_AVERAGING = _metrics_with_param(
+    "average", CONTINUOUS_CLASSIFICATION_METRICS
+)
 
-# Metrics with a "pos_label" argument
-METRICS_WITH_POS_LABEL = {
-    "confusion_matrix_at_thresholds",
-    "roc_curve",
-    "precision_recall_curve",
-    "det_curve",
-    "brier_score_loss",
-    "d2_brier_score",
-    "precision_score",
-    "recall_score",
-    "f1_score",
-    "f2_score",
-    "f0.5_score",
-    "jaccard_score",
-    "average_precision_score",
-    "weighted_average_precision_score",
-    "micro_average_precision_score",
-    "samples_average_precision_score",
-}
+# Metrics with a "pos_label" argument. For classification metrics, `pos_label` is
+# only used with the default average="binary", which excludes the averaged variants.
+METRICS_WITH_POS_LABEL = _metrics_with_param("pos_label") - (
+    set(CLASSIFICATION_METRICS) - METRICS_WITH_AVERAGING
+)
 
 # Metrics with a "labels" argument
-# TODO: Handle multi_class metrics that has a labels argument as well as a
-# decision function argument. e.g hinge_loss
-METRICS_WITH_LABELS = {
-    "confusion_matrix",
-    "normalized_confusion_matrix",
-    "precision_score",
-    "recall_score",
-    "f1_score",
-    "f2_score",
-    "f0.5_score",
-    "jaccard_score",
-    "weighted_f0.5_score",
-    "weighted_f1_score",
-    "weighted_f2_score",
-    "weighted_precision_score",
-    "weighted_recall_score",
-    "weighted_jaccard_score",
-    "micro_f0.5_score",
-    "micro_f1_score",
-    "micro_f2_score",
-    "micro_precision_score",
-    "micro_recall_score",
-    "micro_jaccard_score",
-    "macro_f0.5_score",
-    "macro_f1_score",
-    "macro_f2_score",
-    "macro_precision_score",
-    "macro_recall_score",
-    "macro_jaccard_score",
-    "multilabel_confusion_matrix",
-    "multilabel_confusion_matrix_sample",
-    "cohen_kappa_score",
-    "log_loss",
-    "d2_log_loss_score",
-    "brier_score_loss",
-    "d2_brier_score",
-}
+METRICS_WITH_LABELS = _metrics_with_param("labels")
 
-# Metrics with a "normalize" option
-METRICS_WITH_NORMALIZE_OPTION = {
-    "accuracy_score",
-    "log_loss",
-    "top_k_accuracy_score",
-    "zero_one_loss",
-}
+# Metrics with a "normalize" option. The one of confusion_matrix is not a boolean.
+METRICS_WITH_NORMALIZE_OPTION = _metrics_with_param("normalize") - {"confusion_matrix"}
 
 # Threshold-based metrics with "multilabel-indicator" format support
 CONTINUOUS_MULTILABEL_METRICS = {
@@ -452,6 +458,10 @@ CONTINUOUS_MULTILABEL_METRICS = {
     "samples_roc_auc",
     "micro_roc_auc",
     "partial_roc_auc",
+    "ovr_roc_auc",
+    "weighted_ovr_roc_auc",
+    "ovo_roc_auc",
+    "weighted_ovo_roc_auc",
     "average_precision_score",
     "weighted_average_precision_score",
     "samples_average_precision_score",
@@ -491,6 +501,7 @@ MULTILABELS_METRICS = {
     "micro_recall_score",
     "micro_jaccard_score",
     "multilabel_confusion_matrix",
+    "multilabel_confusion_matrix_sample",
     "samples_f0.5_score",
     "samples_f1_score",
     "samples_f2_score",
@@ -530,8 +541,8 @@ SYMMETRIC_METRICS = {
     "jaccard_score",
     "samples_jaccard_score",
     "f1_score",
-    "micro_f1_score",
     "macro_f1_score",
+    "samples_f1_score",
     "weighted_recall_score",
     "mean_squared_log_error",
     "mean_tweedie_deviance",
@@ -577,10 +588,15 @@ NOT_SYMMETRIC_METRICS = {
     "weighted_precision_score",
     "weighted_jaccard_score",
     "multilabel_confusion_matrix",
+    "multilabel_confusion_matrix_sample",
     "macro_f0.5_score",
     "macro_f2_score",
     "macro_precision_score",
     "macro_recall_score",
+    "samples_f0.5_score",
+    "samples_f2_score",
+    "samples_precision_score",
+    "samples_recall_score",
     "hinge_loss",
     "mean_gamma_deviance",
     "mean_poisson_deviance",
@@ -594,7 +610,8 @@ NOT_SYMMETRIC_METRICS = {
 }
 
 
-# No Sample weight support
+# No sample weight support. This set is deliberately not derived from the signatures:
+# a new metric without `sample_weight` should fail the tests, not be skipped silently.
 METRICS_WITHOUT_SAMPLE_WEIGHT = {
     "max_error",
     "ovo_roc_auc",
@@ -627,22 +644,27 @@ METRICS_WITH_LOG1P_Y = {
     "root_mean_squared_log_error",
 }
 
-# Metrics that support mixed namespace/device array API inputs
-# Mixed namespace/device support is NOT planned for pairwise metrics
-METRICS_SUPPORTING_MIXED_NAMESPACE = [
-    "accuracy_score",
-    "average_precision_score",
-    "brier_score_loss",
-    "confusion_matrix_at_thresholds",
-    "d2_brier_score",
-    "d2_log_loss_score",
-    "f1_score",
-    "log_loss",
-    "multilabel_confusion_matrix",
-    "precision_score",
-    "recall_score",
-]
-METRICS_SUPPORTING_MIXED_NAMESPACE.extend(list(REGRESSION_METRICS.keys()))
+# Metrics returning per sample output
+METRICS_SAMPLEWISE = {
+    "multilabel_confusion_matrix_sample",
+}
+
+# Metrics that do not *yet* support array API inputs
+METRICS_NOT_SUPPORTING_ARRAY_API = {
+    "dcg_score",
+    "distance_metrics",
+    "haversine_distances",
+    "hinge_loss",
+    "kernel_metrics",
+    "label_ranking_average_precision_score",
+    "label_ranking_loss",
+    "nan_euclidean_distances",
+    "ndcg_score",
+    "paired_distances",
+    "pairwise_distances_argmin_min",
+    "pairwise_distances_chunked",
+    "top_k_accuracy_score",
+}
 
 
 def _require_positive_targets(y1, y2):
@@ -663,13 +685,57 @@ def _require_log1p_targets(y1, y2):
     return y1, y2
 
 
+@pytest.mark.parametrize("name", sorted(ALL_METRICS))
+def test_supported_target_types(name):
+    # Check that the sets above, which state the supported types of targets, are in
+    # line with the metrics: a metric raises exactly for the unsupported types.
+    rng = check_random_state(0)
+    n_samples, n_classes = 30, 3
+    y_binary_true, y_binary_pred = rng.randint(2, size=(2, n_samples))
+    y_multiclass_true, y_multiclass_pred = rng.randint(n_classes, size=(2, n_samples))
+    y_multilabel_true, y_multilabel_pred = rng.randint(
+        2, size=(2, n_samples, n_classes)
+    )
+    y_score = rng.uniform(size=(n_samples, n_classes))
+    y_proba = y_score / y_score.sum(axis=1, keepdims=True)
+    multilabel_metrics = MULTILABELS_METRICS | CONTINUOUS_MULTILABEL_METRICS
+    # y_true, y_pred, y_score, whether this type of target is supported
+    targets = [
+        (
+            y_binary_true,
+            y_binary_pred,
+            y_score[:, 0],
+            name not in METRIC_UNDEFINED_BINARY,
+        ),
+        (
+            y_multiclass_true,
+            y_multiclass_pred,
+            y_proba,
+            name not in METRIC_UNDEFINED_MULTICLASS,
+        ),
+        (y_multilabel_true, y_multilabel_pred, y_score, name in multilabel_metrics),
+    ]
+    if name in REGRESSION_METRICS:
+        # Multioutput. Strictly positive targets are valid for all regression metrics.
+        targets = [(y_score + 1, y_proba + 1, None, name in MULTIOUTPUT_METRICS)]
+
+    metric = ignore_warnings(ALL_METRICS[name])
+    for y_true, y_pred, y_score, supported in targets:
+        if name in CURVE_METRICS or name in CONTINUOUS_CLASSIFICATION_METRICS:
+            y_pred = y_score
+        if supported:
+            metric(y_true, y_pred)
+        else:
+            with pytest.raises(ValueError):
+                metric(y_true, y_pred)
+
+
 def test_symmetry_consistency():
     # We shouldn't forget any metrics
     assert (
         SYMMETRIC_METRICS
         | NOT_SYMMETRIC_METRICS
         | set(CONTINUOUS_CLASSIFICATION_METRICS)
-        | METRIC_UNDEFINED_BINARY_MULTICLASS
     ) == set(ALL_METRICS)
 
     assert (SYMMETRIC_METRICS & NOT_SYMMETRIC_METRICS) == set()
@@ -719,9 +785,11 @@ def test_not_symmetric_metric(name):
     # We run several random draws to check that at least of them
     # gives an asymmetric result.
     always_symmetric = True
+    # Metrics that are undefined for binary targets get multilabel targets.
+    shape = (20, 25) if name in METRIC_UNDEFINED_BINARY else (20,)
     for _ in range(5):
-        y_true = random_state.randint(0, 2, size=(20,))
-        y_pred = random_state.randint(0, 2, size=(20,))
+        y_true = random_state.randint(0, 2, size=shape)
+        y_pred = random_state.randint(0, 2, size=shape)
 
         if name in METRICS_REQUIRE_POSITIVE_Y:
             y_true, y_pred = _require_positive_targets(y_true, y_pred)
@@ -791,7 +859,9 @@ def test_sample_order_invariance_multilabel_and_multioutput():
         y_true, y_pred, y_score, random_state=0
     )
 
-    for name in MULTILABELS_METRICS:
+    # `METRICS_SAMPLEWISE` computes the metric per sample, thus order of samples
+    # affects output.
+    for name in MULTILABELS_METRICS - METRICS_SAMPLEWISE:
         metric = ALL_METRICS[name]
         assert_allclose(
             metric(y_true, y_pred),
@@ -853,72 +923,72 @@ def test_format_invariance_with_1d_vectors(name):
         assert_allclose(
             metric(y1_list, y2_list),
             measure,
-            err_msg="%s is not representation invariant with list" % name,
+            err_msg=f"{name} is not representation invariant with list",
         )
 
         assert_allclose(
             metric(y1_1d, y2_1d),
             measure,
-            err_msg="%s is not representation invariant with np-array-1d" % name,
+            err_msg=f"{name} is not representation invariant with np-array-1d",
         )
 
         assert_allclose(
             metric(y1_column, y2_column),
             measure,
-            err_msg="%s is not representation invariant with np-array-column" % name,
+            err_msg=f"{name} is not representation invariant with np-array-column",
         )
 
         # Mix format support
         assert_allclose(
             metric(y1_1d, y2_list),
             measure,
-            err_msg="%s is not representation invariant with mix np-array-1d and list"
-            % name,
+            err_msg=(
+                f"{name} is not representation invariant with mix np-array-1d and list"
+            ),
         )
 
         assert_allclose(
             metric(y1_list, y2_1d),
             measure,
-            err_msg="%s is not representation invariant with mix np-array-1d and list"
-            % name,
+            err_msg=(
+                f"{name} is not representation invariant with mix np-array-1d and list"
+            ),
         )
 
         assert_allclose(
             metric(y1_1d, y2_column),
             measure,
             err_msg=(
-                "%s is not representation invariant with mix "
+                f"{name} is not representation invariant with mix "
                 "np-array-1d and np-array-column"
-            )
-            % name,
+            ),
         )
 
         assert_allclose(
             metric(y1_column, y2_1d),
             measure,
             err_msg=(
-                "%s is not representation invariant with mix "
+                f"{name} is not representation invariant with mix "
                 "np-array-1d and np-array-column"
-            )
-            % name,
+            ),
         )
 
         assert_allclose(
             metric(y1_list, y2_column),
             measure,
             err_msg=(
-                "%s is not representation invariant with mix list and np-array-column"
-            )
-            % name,
+                f"{name} is not representation invariant with mix list and "
+                "np-array-column"
+            ),
         )
 
         assert_allclose(
             metric(y1_column, y2_list),
             measure,
             err_msg=(
-                "%s is not representation invariant with mix list and np-array-column"
-            )
-            % name,
+                f"{name} is not representation invariant with mix list and "
+                "np-array-column"
+            ),
         )
 
         # These mix representations aren't allowed
@@ -950,10 +1020,162 @@ def test_format_invariance_with_1d_vectors(name):
                     metric(y1_row, y2_row)
 
 
-CLASSIFICATION_METRICS_REPORT = {
-    **CLASSIFICATION_METRICS,
-    "classification_report": classification_report,
-}
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
+@pytest.mark.parametrize("name", sorted(MULTILABELS_METRICS))
+@pytest.mark.parametrize("coo_container", COO_CONTAINERS)
+def test_multilabel_representation_invariance(name, coo_container):
+    # Check representation invariance for non-continuous multilabel metrics.
+    n_classes = 4
+    n_samples = 50
+
+    _, y1 = make_multilabel_classification(
+        n_features=1,
+        n_classes=n_classes,
+        random_state=0,
+        n_samples=n_samples,
+        allow_unlabeled=True,
+    )
+    _, y2 = make_multilabel_classification(
+        n_features=1,
+        n_classes=n_classes,
+        random_state=1,
+        n_samples=n_samples,
+        allow_unlabeled=True,
+    )
+
+    # To make sure at least one empty label is present
+    y1 = np.vstack([y1, [[0] * n_classes]])
+    y2 = np.vstack([y2, [[0] * n_classes]])
+
+    y1_sparse_indicator = coo_container(y1)
+    y2_sparse_indicator = coo_container(y2)
+
+    y1_list_array_indicator = list(y1)
+    y2_list_array_indicator = list(y2)
+
+    y1_list_list_indicator = [list(a) for a in y1_list_array_indicator]
+    y2_list_list_indicator = [list(a) for a in y2_list_array_indicator]
+
+    metric = ALL_METRICS[name]
+    measure = metric(y1, y2)
+
+    # Check representation invariance
+    assert_allclose(
+        metric(y1_sparse_indicator, y2_sparse_indicator),
+        measure,
+        err_msg=(
+            f"{name} failed representation invariance between "
+            "dense and sparse indicator formats."
+        ),
+    )
+    assert_almost_equal(
+        metric(y1_list_list_indicator, y2_list_list_indicator),
+        measure,
+        err_msg=(
+            f"{name} failed representation invariance between dense array and "
+            "list of list indicator formats."
+        ),
+    )
+    assert_almost_equal(
+        metric(y1_list_array_indicator, y2_list_array_indicator),
+        measure,
+        err_msg=(
+            f"{name} failed representation invariance between dense and list of "
+            "array indicator formats."
+        ),
+    )
+
+
+@pytest.mark.parametrize("name", sorted(CONTINUOUS_MULTILABEL_METRICS))
+def test_continuous_multilabel_representation_invariance(name):
+    # Check representation invariance for continuous multilabel metrics.
+    n_classes = 4
+    random_state = check_random_state(0)
+
+    # Generate binary multilabel indicator for y_true
+    _, y_true = make_multilabel_classification(
+        n_features=1,
+        n_classes=n_classes,
+        random_state=0,
+        n_samples=50,
+        allow_unlabeled=True,
+    )
+    # Generate continuous scores for y_score
+    y_score = random_state.uniform(size=y_true.shape)
+    # Some metrics (e.g. log_loss) require y_score to be probabilities (sum to 1)
+    y_score /= y_score.sum(axis=1, keepdims=True)
+
+    # To make sure at least one empty label row is present
+    y_true[-1] = [0] * n_classes
+
+    y_true_list_array_indicator = list(y_true)
+    y_score_list_array = list(y_score)
+
+    y_true_list_list_indicator = [list(a) for a in y_true_list_array_indicator]
+    y_score_list_list = [list(a) for a in y_score_list_array]
+
+    metric = ALL_METRICS[name]
+    measure = metric(y_true, y_score)
+
+    assert_almost_equal(
+        metric(y_true_list_array_indicator, y_score_list_array),
+        measure,
+        err_msg=(
+            f"{name} failed representation invariance  "
+            "between dense array and list of array "
+            "indicator formats."
+        ),
+    )
+
+    assert_almost_equal(
+        metric(y_true_list_list_indicator, y_score_list_list),
+        measure,
+        err_msg=(
+            f"{name} failed representation invariance  "
+            "between dense array and list of list "
+            "indicator formats."
+        ),
+    )
+    # Only these metrics support sparse input
+    if name in {"label_ranking_loss", "label_ranking_average_precision_score"}:
+        for coo_container in COO_CONTAINERS:
+            y_true_sparse = coo_container(y_true)
+            assert_almost_equal(
+                metric(y_true_sparse, y_score),
+                measure,
+                err_msg=(
+                    f"{name} failed representation invariance "
+                    "between dense and sparse indicator formats."
+                ),
+            )
+
+
+@pytest.mark.parametrize(
+    "name", sorted(set(CONTINUOUS_CLASSIFICATION_METRICS) - METRIC_UNDEFINED_MULTICLASS)
+)
+def test_continuous_multiclass_representation_invariance(name):
+    # Check representation invariance for continuous multiclass metrics.
+    n_samples = 50
+    random_state = check_random_state(0)
+    y_true = random_state.randint(0, 5, size=(n_samples,))
+    y_score = random_state.random_sample(size=(n_samples, 5))
+    # Some metrics (e.g. log_loss) require y_score to be probabilities (sum to 1)
+    y_score /= y_score.sum(axis=1, keepdims=True)
+
+    y_true_list = list(y_true)
+    y_score_list = [list(a) for a in y_score]
+
+    metric = ALL_METRICS[name]
+    measure = metric(y_true, y_score)
+
+    assert_almost_equal(
+        metric(y_true_list, y_score_list),
+        measure,
+        err_msg=(
+            f"{name} failed representation invariance  "
+            "between dense array and list format."
+        ),
+    )
 
 
 @pytest.mark.parametrize("metric", CLASSIFICATION_METRICS_REPORT.values())
@@ -1057,7 +1279,7 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
     # class relabeling.
     random_state = check_random_state(0)
     y1 = random_state.randint(0, 2, size=(20,))
-    y2 = random_state.randint(0, 2, size=(20,))
+    y2 = random_state.uniform(size=(20,))
 
     y1_str = np.array(["eggs", "spam"])[y1]
 
@@ -1087,6 +1309,21 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
                     name
                 ),
             )
+
+            if name in METRICS_WITH_LABELS:
+                metric_str = partial(metric_str, labels=["eggs", "spam"])
+                assert_array_equal(
+                    measure_with_number,
+                    metric_str(y1_str, y2),
+                    err_msg=f"{name} with labels failed string vs number invariance "
+                    "test",
+                )
+                assert_array_equal(
+                    measure_with_number,
+                    metric_str(y1_str.astype("O"), y2),
+                    err_msg=f"{name} with labels failed string object vs number "
+                    "invariance test",
+                )
         else:
             # TODO those metrics doesn't support string label yet
             with pytest.raises(ValueError):
@@ -1239,111 +1476,6 @@ def test_multioutput_regression_invariance_to_dimension_shuffling(name):
             error,
             err_msg="%s is not dimension shuffling invariant" % (name),
         )
-
-
-@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
-@pytest.mark.parametrize("coo_container", COO_CONTAINERS)
-def test_multilabel_representation_invariance(coo_container):
-    # Generate some data
-    n_classes = 4
-    n_samples = 50
-
-    _, y1 = make_multilabel_classification(
-        n_features=1,
-        n_classes=n_classes,
-        random_state=0,
-        n_samples=n_samples,
-        allow_unlabeled=True,
-    )
-    _, y2 = make_multilabel_classification(
-        n_features=1,
-        n_classes=n_classes,
-        random_state=1,
-        n_samples=n_samples,
-        allow_unlabeled=True,
-    )
-
-    # To make sure at least one empty label is present
-    y1 = np.vstack([y1, [[0] * n_classes]])
-    y2 = np.vstack([y2, [[0] * n_classes]])
-
-    y1_sparse_indicator = coo_container(y1)
-    y2_sparse_indicator = coo_container(y2)
-
-    y1_list_array_indicator = list(y1)
-    y2_list_array_indicator = list(y2)
-
-    y1_list_list_indicator = [list(a) for a in y1_list_array_indicator]
-    y2_list_list_indicator = [list(a) for a in y2_list_array_indicator]
-
-    for name in MULTILABELS_METRICS:
-        metric = ALL_METRICS[name]
-
-        # XXX cruel hack to work with partial functions
-        if isinstance(metric, partial):
-            metric.__module__ = "tmp"
-            metric.__name__ = name
-
-        measure = metric(y1, y2)
-
-        # Check representation invariance
-        assert_allclose(
-            metric(y1_sparse_indicator, y2_sparse_indicator),
-            measure,
-            err_msg=(
-                "%s failed representation invariance between "
-                "dense and sparse indicator formats."
-            )
-            % name,
-        )
-        assert_almost_equal(
-            metric(y1_list_list_indicator, y2_list_list_indicator),
-            measure,
-            err_msg=(
-                "%s failed representation invariance  "
-                "between dense array and list of list "
-                "indicator formats."
-            )
-            % name,
-        )
-        assert_almost_equal(
-            metric(y1_list_array_indicator, y2_list_array_indicator),
-            measure,
-            err_msg=(
-                "%s failed representation invariance  "
-                "between dense and list of array "
-                "indicator formats."
-            )
-            % name,
-        )
-
-
-@pytest.mark.parametrize(
-    "name", sorted(set(CONTINUOUS_CLASSIFICATION_METRICS) - METRIC_UNDEFINED_MULTICLASS)
-)
-def test_continuous_multiclass_representation_invariance(name):
-    # Check representation invariance for continuous multiclass metrics.
-    n_samples = 50
-    random_state = check_random_state(0)
-    y_true = random_state.randint(0, 5, size=(n_samples,))
-    y_score = random_state.random_sample(size=(n_samples, 5))
-    # Some metrics (e.g. log_loss) require y_score to be probabilities (sum to 1)
-    y_score /= y_score.sum(axis=1, keepdims=True)
-
-    y_true_list = list(y_true)
-    y_score_list = [list(a) for a in y_score]
-
-    metric = ALL_METRICS[name]
-    measure = metric(y_true, y_score)
-
-    assert_almost_equal(
-        metric(y_true_list, y_score_list),
-        measure,
-        err_msg=(
-            f"{name} failed representation invariance  "
-            "between dense array and list format."
-        ),
-    )
 
 
 @pytest.mark.parametrize("name", sorted(MULTILABELS_METRICS))
@@ -1665,38 +1797,44 @@ def check_sample_weight_invariance(name, metric, y1, y2, sample_weight=None):
         % (weighted_score, weighted_score_list, name),
     )
 
-    # check that integer weights is the same as repeated samples
-    repeat_weighted_score = metric(
-        np.repeat(y1, sample_weight, axis=0),
-        np.repeat(y2, sample_weight, axis=0),
-        sample_weight=None,
-    )
-    assert_allclose(
-        weighted_score,
-        repeat_weighted_score,
-        err_msg="Weighting %s is not equal to repeating samples" % name,
-    )
-
-    # check that ignoring a fraction of the samples is equivalent to setting
-    # the corresponding weights to zero
-    sample_weight_subset = sample_weight[1::2]
-    sample_weight_zeroed = np.copy(sample_weight)
-    sample_weight_zeroed[::2] = 0
-    y1_subset = y1[1::2]
-    y2_subset = y2[1::2]
-    weighted_score_subset = metric(
-        y1_subset, y2_subset, sample_weight=sample_weight_subset
-    )
-    weighted_score_zeroed = metric(y1, y2, sample_weight=sample_weight_zeroed)
-    assert_allclose(
-        weighted_score_subset,
-        weighted_score_zeroed,
-        err_msg=(
-            "Zeroing weights does not give the same result as "
-            "removing the corresponding samples (%s != %s) for %s"
+    # `METRICS_SAMPLEWISE` computes the metric per sample, thus
+    # repeating samples is not equivalent to increasing their sample weights.
+    if name not in METRICS_SAMPLEWISE:
+        # check that integer weights is the same as repeated samples
+        repeat_weighted_score = metric(
+            np.repeat(y1, sample_weight, axis=0),
+            np.repeat(y2, sample_weight, axis=0),
+            sample_weight=None,
         )
-        % (weighted_score_zeroed, weighted_score_subset, name),
-    )
+        assert_allclose(
+            weighted_score,
+            repeat_weighted_score,
+            err_msg="Weighting %s is not equal to repeating samples" % name,
+        )
+
+    # `METRICS_SAMPLEWISE` computes the metric per sample, thus there is still
+    # an output for 0 weighted samples.
+    if name not in METRICS_SAMPLEWISE:
+        # check that ignoring a fraction of the samples is equivalent to setting
+        # the corresponding weights to zero
+        sample_weight_subset = sample_weight[1::2]
+        sample_weight_zeroed = np.copy(sample_weight)
+        sample_weight_zeroed[::2] = 0
+        y1_subset = y1[1::2]
+        y2_subset = y2[1::2]
+        weighted_score_subset = metric(
+            y1_subset, y2_subset, sample_weight=sample_weight_subset
+        )
+        weighted_score_zeroed = metric(y1, y2, sample_weight=sample_weight_zeroed)
+        assert_allclose(
+            weighted_score_subset,
+            weighted_score_zeroed,
+            err_msg=(
+                "Zeroing weights does not give the same result as "
+                "removing the corresponding samples (%s != %s) for %s"
+            )
+            % (weighted_score_zeroed, weighted_score_subset, name),
+        )
 
     # Check the score is invariant under scaling of weights by a constant factor
     if name not in WEIGHT_SCALE_DEPENDENT_METRICS:
@@ -2049,6 +2187,44 @@ def test_metrics_pos_label_error_str(metric, y_pred_threshold, dtype_y_str):
         metric(y1, y2)
 
 
+@pytest.mark.parametrize("check", (_check_targets, _check_reg_targets))
+def test_check_targets_array_api(check):
+    """Ensure `check` returns arrays in the correct namespace and device."""
+    xp, _ = _array_api_for_tests("array_api_strict")
+    y_pred = np.asarray([[0, 0, 0, 1], [1, 0, 1, 1], [0, 0, 0, 1]])
+    y_pred_xp = xp.asarray(y_pred)
+
+    kwarg = (
+        {"multioutput": np.asarray([0.2, 0.2, 0.25, 0.35])}
+        if check is _check_reg_targets
+        else {}
+    )
+    with config_context(array_api_dispatch=True):
+        # Do not pass `xp` and `device`
+        outputs = check(
+            y_true=np.asarray([[1, 0, 0, 1], [0, 1, 1, 1], [1, 1, 0, 1]]),
+            y_pred=y_pred_xp,
+            sample_weight=np.asarray([1, 1, 2]),
+            **kwarg,
+        )
+        for output in outputs[1:]:
+            assert get_namespace(output)[0] == xp
+            assert array_device(output) == array_device(y_pred_xp)
+
+        # Pass `xp` and `device`
+        outputs = check(
+            y_true=np.asarray([[1, 0, 0, 1], [0, 1, 1, 1], [1, 1, 0, 1]]),
+            y_pred=y_pred,
+            sample_weight=np.asarray([1, 1, 2]),
+            xp=xp,
+            device=array_device(y_pred_xp),
+            **kwarg,
+        )
+        for output in outputs[1:]:
+            assert get_namespace(output)[0] == xp
+            assert array_device(output) == array_device(y_pred_xp)
+
+
 def check_array_api_metric(
     metric, array_namespace, device_name, dtype_name, a_np, b_np, **metric_kwargs
 ):
@@ -2096,28 +2272,13 @@ def check_array_api_metric(
     if numpy_as_array_works:
         metric_xp = metric(a_xp, b_xp, **metric_kwargs)
 
-        # Handle cases where multiple return values are not of the same shape,
-        # e.g. precision_recall_curve:
-        if (
-            isinstance(metric_np, tuple)
-            and len(set([metric_val.shape for metric_val in metric_np])) > 1
-        ):
-            _check_each_metric_matches(metric_xp, metric_np)
+        _check_metric_matches(metric_xp, metric_np)
 
-            metric_xp_mixed_1 = metric(a_np, b_xp, **metric_kwargs)
-            _check_each_metric_matches(metric_xp_mixed_1, metric_np)
+        metric_xp_mixed_1 = metric(a_np, b_xp, **metric_kwargs)
+        _check_metric_matches(metric_xp_mixed_1, metric_np)
 
-            metric_xp_mixed_2 = metric(a_xp, b_np, **metric_kwargs)
-            _check_each_metric_matches(metric_xp_mixed_2, metric_np)
-
-        else:
-            _check_metric_matches(metric_xp, metric_np)
-
-            metric_xp_mixed_1 = metric(a_np, b_xp, **metric_kwargs)
-            _check_metric_matches(metric_xp_mixed_1, metric_np)
-
-            metric_xp_mixed_2 = metric(a_xp, b_np, **metric_kwargs)
-            _check_metric_matches(metric_xp_mixed_2, metric_np)
+        metric_xp_mixed_2 = metric(a_xp, b_np, **metric_kwargs)
+        _check_metric_matches(metric_xp_mixed_2, metric_np)
 
     with config_context(array_api_dispatch=True):
         metric_xp = metric(a_xp, b_xp, **metric_kwargs)
@@ -2130,14 +2291,10 @@ def check_array_api_metric(
 
 
 def check_array_api_binary_classification_metric(
-    metric, array_namespace, device_name, dtype_name
+    metric_name, metric, array_namespace, device_name, dtype_name
 ):
     y_true_np = np.array([0, 0, 1, 1])
     y_pred_np = np.array([0, 1, 0, 1])
-
-    metric_kwargs = {}
-    if metric.__name__ == "fbeta_score":
-        metric_kwargs = {"beta": 0.5}
 
     check_array_api_metric(
         metric,
@@ -2147,7 +2304,6 @@ def check_array_api_binary_classification_metric(
         a_np=y_true_np,
         b_np=y_pred_np,
         sample_weight=None,
-        **metric_kwargs,
     )
 
     sample_weight = np.array([0.0, 0.1, 2.0, 1.0], dtype=dtype_name)
@@ -2160,17 +2316,16 @@ def check_array_api_binary_classification_metric(
         a_np=y_true_np,
         b_np=y_pred_np,
         sample_weight=sample_weight,
-        **metric_kwargs,
     )
 
 
 def check_array_api_multiclass_classification_metric(
-    metric, array_namespace, device_name, dtype_name
+    metric_name, metric, array_namespace, device_name, dtype_name
 ):
     y_true_np = np.array([0, 1, 2, 3])
     y_pred_np = np.array([0, 1, 0, 2])
 
-    if metric.__name__ == "average_precision_score":
+    if metric_name == "average_precision_score":
         # we need y_pred_nd to be of shape (n_samples, n_classes)
         y_pred_np = np.array(
             [
@@ -2182,27 +2337,17 @@ def check_array_api_multiclass_classification_metric(
             dtype=dtype_name,
         )
 
-    additional_params = {
-        "average": ("micro", "macro", "weighted"),
-        "beta": (0.2, 0.5, 0.8),
-        "adjusted": (False, True),
-    }
-    metric_kwargs_combinations = _get_metric_kwargs_for_array_api_testing(
-        metric=metric,
-        params=additional_params,
+    check_array_api_metric(
+        metric,
+        array_namespace,
+        device_name,
+        dtype_name,
+        a_np=y_true_np,
+        b_np=y_pred_np,
+        sample_weight=None,
     )
-    for metric_kwargs in metric_kwargs_combinations:
-        check_array_api_metric(
-            metric,
-            array_namespace,
-            device_name,
-            dtype_name,
-            a_np=y_true_np,
-            b_np=y_pred_np,
-            sample_weight=None,
-            **metric_kwargs,
-        )
 
+    if metric_name not in METRICS_WITHOUT_SAMPLE_WEIGHT:
         sample_weight = np.array([0.0, 0.1, 2.0, 1.0], dtype=dtype_name)
 
         check_array_api_metric(
@@ -2213,52 +2358,40 @@ def check_array_api_multiclass_classification_metric(
             a_np=y_true_np,
             b_np=y_pred_np,
             sample_weight=sample_weight,
-            **metric_kwargs,
         )
 
 
 def check_array_api_multilabel_classification_metric(
-    metric, array_namespace, device_name, dtype_name
+    metric_name, metric, array_namespace, device_name, dtype_name
 ):
     y_true_np = np.array([[1, 1], [0, 1], [0, 0]], dtype=dtype_name)
     y_pred_np = np.array([[1, 1], [1, 1], [1, 1]], dtype=dtype_name)
 
-    additional_params = {
-        "average": ("micro", "macro", "weighted"),
-        "beta": (0.2, 0.5, 0.8),
-    }
-    metric_kwargs_combinations = _get_metric_kwargs_for_array_api_testing(
-        metric=metric,
-        params=additional_params,
+    check_array_api_metric(
+        metric,
+        array_namespace,
+        device_name,
+        dtype_name,
+        a_np=y_true_np,
+        b_np=y_pred_np,
+        sample_weight=None,
     )
-    for metric_kwargs in metric_kwargs_combinations:
-        check_array_api_metric(
-            metric,
-            array_namespace,
-            device_name,
-            dtype_name,
-            a_np=y_true_np,
-            b_np=y_pred_np,
-            sample_weight=None,
-            **metric_kwargs,
-        )
 
-        sample_weight = np.array([0.0, 0.1, 2.0], dtype=dtype_name)
+    sample_weight = np.array([0.0, 0.1, 2.0], dtype=dtype_name)
 
-        check_array_api_metric(
-            metric,
-            array_namespace,
-            device_name,
-            dtype_name,
-            a_np=y_true_np,
-            b_np=y_pred_np,
-            sample_weight=sample_weight,
-            **metric_kwargs,
-        )
+    check_array_api_metric(
+        metric,
+        array_namespace,
+        device_name,
+        dtype_name,
+        a_np=y_true_np,
+        b_np=y_pred_np,
+        sample_weight=sample_weight,
+    )
 
 
 def check_array_api_binary_continuous_classification_metric(
-    metric, array_namespace, device_name, dtype_name
+    metric_name, metric, array_namespace, device_name, dtype_name
 ):
     y_true_np = np.array([1, 0, 1, 0])
     y_prob_np = np.array([0.5, 0.2, 0.7, 0.6], dtype=dtype_name)
@@ -2286,7 +2419,7 @@ def check_array_api_binary_continuous_classification_metric(
 
 
 def check_array_api_multiclass_continuous_classification_metric(
-    metric, array_namespace, device_name, dtype_name
+    metric_name, metric, array_namespace, device_name, dtype_name
 ):
     y_true_np = np.array([0, 1, 2, 3])
     y_prob_np = np.array(
@@ -2309,21 +2442,22 @@ def check_array_api_multiclass_continuous_classification_metric(
         sample_weight=None,
     )
 
-    sample_weight = np.array([1, 2, 3, 1], dtype=dtype_name)
+    if metric_name not in METRICS_WITHOUT_SAMPLE_WEIGHT:
+        sample_weight = np.array([1, 2, 3, 1], dtype=dtype_name)
 
-    check_array_api_metric(
-        metric,
-        array_namespace,
-        device_name,
-        dtype_name,
-        a_np=y_true_np,
-        b_np=y_prob_np,
-        sample_weight=sample_weight,
-    )
+        check_array_api_metric(
+            metric,
+            array_namespace,
+            device_name,
+            dtype_name,
+            a_np=y_true_np,
+            b_np=y_prob_np,
+            sample_weight=sample_weight,
+        )
 
 
 def check_array_api_multilabel_continuous_classification_metric(
-    metric, array_namespace, device, dtype_name
+    metric_name, metric, array_namespace, device, dtype_name
 ):
     y_true_np = np.array(
         [
@@ -2367,9 +2501,10 @@ def check_array_api_multilabel_continuous_classification_metric(
     )
 
 
-def check_array_api_regression_metric(metric, array_namespace, device_name, dtype_name):
-    func_name = metric.func.__name__ if isinstance(metric, partial) else metric.__name__
-    if func_name == "mean_poisson_deviance" and sp_version < parse_version("1.14.0"):
+def check_array_api_regression_metric(
+    metric_name, metric, array_namespace, device_name, dtype_name
+):
+    if metric_name == "mean_poisson_deviance" and sp_version < parse_version("1.14.0"):
         pytest.skip(
             "mean_poisson_deviance's dependency `xlogy` is available as of scipy 1.14.0"
         )
@@ -2410,7 +2545,7 @@ def check_array_api_regression_metric(metric, array_namespace, device_name, dtyp
 
 
 def check_array_api_regression_metric_multioutput(
-    metric, array_namespace, device_name, dtype_name
+    metric_name, metric, array_namespace, device_name, dtype_name
 ):
     y_true_np = np.array([[1, 3, 2], [1, 2, 2]], dtype=dtype_name)
     y_pred_np = np.array([[1, 4, 4], [1, 1, 1]], dtype=dtype_name)
@@ -2458,7 +2593,9 @@ def check_array_api_regression_metric_multioutput(
     )
 
 
-def check_array_api_metric_pairwise(metric, array_namespace, device_name, dtype_name):
+def check_array_api_metric_pairwise(
+    metric_name, metric, array_namespace, device_name, dtype_name
+):
     X_np = np.array([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]], dtype=dtype_name)
     Y_np = np.array([[0.2, 0.3, 0.4], [0.5, 0.6, 0.7]], dtype=dtype_name)
 
@@ -2487,198 +2624,64 @@ def check_array_api_metric_pairwise(metric, array_namespace, device_name, dtype_
     )
 
 
-array_api_metric_checkers = {
-    # Classification metrics
-    accuracy_score: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-        check_array_api_multilabel_classification_metric,
-    ],
-    average_precision_score: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-        check_array_api_multilabel_classification_metric,
-    ],
-    balanced_accuracy_score: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-    ],
-    cohen_kappa_score: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-    ],
-    confusion_matrix: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-    ],
-    det_curve: [check_array_api_binary_classification_metric],
-    f1_score: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-        check_array_api_multilabel_classification_metric,
-    ],
-    fbeta_score: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-        check_array_api_multilabel_classification_metric,
-    ],
-    hamming_loss: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-        check_array_api_multilabel_classification_metric,
-    ],
-    jaccard_score: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-        check_array_api_multilabel_classification_metric,
-    ],
-    multilabel_confusion_matrix: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-        check_array_api_multilabel_classification_metric,
-    ],
-    precision_recall_curve: [check_array_api_binary_classification_metric],
-    precision_score: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-        check_array_api_multilabel_classification_metric,
-    ],
-    recall_score: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-        check_array_api_multilabel_classification_metric,
-    ],
-    roc_curve: [
-        check_array_api_binary_classification_metric,
-    ],
-    zero_one_loss: [
-        check_array_api_binary_classification_metric,
-        check_array_api_multiclass_classification_metric,
-        check_array_api_multilabel_classification_metric,
-    ],
-    # Continuous classification metrics
-    brier_score_loss: [
-        check_array_api_binary_continuous_classification_metric,
-        check_array_api_multiclass_continuous_classification_metric,
-        check_array_api_multilabel_continuous_classification_metric,
-    ],
-    d2_brier_score: [
-        check_array_api_binary_continuous_classification_metric,
-        check_array_api_multiclass_continuous_classification_metric,
-        check_array_api_multilabel_continuous_classification_metric,
-    ],
-    d2_log_loss_score: [
-        check_array_api_binary_continuous_classification_metric,
-        check_array_api_multiclass_continuous_classification_metric,
-        check_array_api_multilabel_continuous_classification_metric,
-    ],
-    log_loss: [
-        check_array_api_binary_continuous_classification_metric,
-        check_array_api_multiclass_continuous_classification_metric,
-        check_array_api_multilabel_continuous_classification_metric,
-    ],
-    # Regression metrics
-    d2_absolute_error_score: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    d2_pinball_score: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    partial(d2_pinball_score, alpha=0.1): [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    partial(d2_pinball_score, alpha=0.9): [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    d2_tweedie_score: [
-        check_array_api_regression_metric,
-    ],
-    explained_variance_score: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    max_error: [check_array_api_regression_metric],
-    mean_absolute_error: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    mean_absolute_percentage_error: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    mean_gamma_deviance: [check_array_api_regression_metric],
-    mean_pinball_loss: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    mean_poisson_deviance: [check_array_api_regression_metric],
-    mean_squared_error: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    mean_squared_log_error: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    mean_tweedie_deviance: [check_array_api_regression_metric],
-    partial(mean_tweedie_deviance, power=-0.5): [check_array_api_regression_metric],
-    partial(mean_tweedie_deviance, power=1.5): [check_array_api_regression_metric],
-    median_absolute_error: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    r2_score: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    root_mean_squared_error: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    root_mean_squared_log_error: [
-        check_array_api_regression_metric,
-        check_array_api_regression_metric_multioutput,
-    ],
-    # Pairwise metrics
-    additive_chi2_kernel: [check_array_api_metric_pairwise],
-    chi2_kernel: [check_array_api_metric_pairwise],
-    cosine_distances: [check_array_api_metric_pairwise],
-    cosine_similarity: [check_array_api_metric_pairwise],
-    euclidean_distances: [check_array_api_metric_pairwise],
-    laplacian_kernel: [check_array_api_metric_pairwise],
-    linear_kernel: [check_array_api_metric_pairwise],
-    manhattan_distances: [check_array_api_metric_pairwise],
-    paired_cosine_distances: [check_array_api_metric_pairwise],
-    paired_euclidean_distances: [check_array_api_metric_pairwise],
-    paired_manhattan_distances: [check_array_api_metric_pairwise],
-    pairwise_distances: [check_array_api_metric_pairwise],
-    pairwise_distances_argmin: [check_array_api_metric_pairwise],
-    pairwise_kernels: [check_array_api_metric_pairwise],
-    polynomial_kernel: [check_array_api_metric_pairwise],
-    rbf_kernel: [check_array_api_metric_pairwise],
-    sigmoid_kernel: [check_array_api_metric_pairwise],
-}
+def yield_metric_checker_combinations():
+    ALL_METRICS_INCL_PAIRWISE = {**ALL_METRICS, **PAIRWISE_METRICS}
+    for name in sorted(
+        ALL_METRICS_INCL_PAIRWISE.keys() - METRICS_NOT_SUPPORTING_ARRAY_API
+    ):
+        metric = ALL_METRICS_INCL_PAIRWISE[name]
 
+        if name in CLASSIFICATION_METRICS:
+            if name not in METRIC_UNDEFINED_BINARY:
+                yield name, metric, check_array_api_binary_classification_metric
+            if name not in METRIC_UNDEFINED_MULTICLASS:
+                yield name, metric, check_array_api_multiclass_classification_metric
+            if name in MULTILABELS_METRICS:
+                yield name, metric, check_array_api_multilabel_classification_metric
 
-def yield_metric_checker_combinations(metric_checkers=array_api_metric_checkers):
-    for metric, checkers in metric_checkers.items():
-        for checker in checkers:
-            yield metric, checker
+        elif name in CONTINUOUS_CLASSIFICATION_METRICS:
+            if name not in METRIC_UNDEFINED_BINARY:
+                yield (
+                    name,
+                    metric,
+                    check_array_api_binary_continuous_classification_metric,
+                )
+            if name not in METRIC_UNDEFINED_MULTICLASS:
+                yield (
+                    name,
+                    metric,
+                    check_array_api_multiclass_continuous_classification_metric,
+                )
+            if name in CONTINUOUS_MULTILABEL_METRICS:
+                yield (
+                    name,
+                    metric,
+                    check_array_api_multilabel_continuous_classification_metric,
+                )
+
+        elif name in CURVE_METRICS:
+            yield name, metric, check_array_api_binary_classification_metric
+
+        elif name in REGRESSION_METRICS:
+            yield name, metric, check_array_api_regression_metric
+            if name in MULTIOUTPUT_METRICS:
+                yield name, metric, check_array_api_regression_metric_multioutput
+
+        elif name in PAIRWISE_METRICS:
+            yield name, metric, check_array_api_metric_pairwise
 
 
 @pytest.mark.parametrize(
     "array_namespace, device_name, dtype_name",
     yield_namespace_device_dtype_combinations(),
 )
-@pytest.mark.parametrize("metric, check_func", yield_metric_checker_combinations())
+@pytest.mark.parametrize(
+    "metric_name, metric, check_func", yield_metric_checker_combinations()
+)
 def test_array_api_compliance(
-    metric, array_namespace, device_name, dtype_name, check_func
+    metric_name, metric, array_namespace, device_name, dtype_name, check_func
 ):
-    check_func(metric, array_namespace, device_name, dtype_name)
+    check_func(metric_name, metric, array_namespace, device_name, dtype_name)
 
 
 def _check_output(out_np, out_xp, xp_to, y2_xp, msg=""):
@@ -2693,8 +2696,8 @@ def _check_output(out_np, out_xp, xp_to, y2_xp, msg=""):
         assert (out_xp_ns := get_namespace(out_xp)[0]) == xp_to, (
             f"{msg} Namespace mismatch; got {out_xp_ns}, expected {xp_to}"
         )
-        assert (out_xp_device := array_api_device(out_xp)) == (
-            y2_xp_device := array_api_device(y2_xp)
+        assert (out_xp_device := array_device(out_xp)) == (
+            y2_xp_device := array_device(y2_xp)
         ), f"{msg} Device mismatch; got {out_xp_device}, expected {y2_xp_device}"
     # `classification_report` returns str (with default `output_dict=False`)
     elif isinstance(out_np, str):
@@ -2710,7 +2713,9 @@ def _check_output(out_np, out_xp, xp_to, y2_xp, msg=""):
         for args in yield_mixed_namespace_input_permutations()
     ],
 )
-@pytest.mark.parametrize("metric_name", sorted(METRICS_SUPPORTING_MIXED_NAMESPACE))
+@pytest.mark.parametrize(
+    "metric_name", sorted(ALL_METRICS.keys() - METRICS_NOT_SUPPORTING_ARRAY_API)
+)
 def test_mixed_array_api_namespace_input_compliance(
     metric_name, other_ns_and_device, y_pred_ns_and_device
 ):
@@ -2735,8 +2740,15 @@ def test_mixed_array_api_namespace_input_compliance(
 
     data_all = {
         "binary": ([0, 0, 1, 1], [0, 1, 0, 1]),
+        "label_indicator_thresholded": (
+            [[1, 0], [1, 0], [1, 1], [0, 0]],
+            [[1, 1], [1, 0], [0, 1], [0, 0]],
+        ),
         "binary_continuous": ([1, 0, 1, 0], [0.5, 0.2, 0.7, 0.6]),
-        "label_indicator_continuous": ([[1, 0, 1, 0]], [[0.5, 0.2, 0.7, 0.6]]),
+        "label_indicator_continuous": (
+            [[1, 0], [1, 0], [1, 0], [1, 1]],
+            [[0.5, 0.2], [0.7, 0.6], [0.6, 0.4], [0.2, 0.7]],
+        ),
         "regression_integer": ([2, 1, 3, 4], [2, 1, 2, 2]),
         "regression_continuous": ([2.1, 1.0, 3.0, 4.0], [2.2, 1.1, 2.0, 2.0]),
         "regression_multioutput": (
@@ -2756,11 +2768,13 @@ def test_mixed_array_api_namespace_input_compliance(
             dtype = xp.int64
         return dtype
 
-    if metric_name in CLASSIFICATION_METRICS:
-        # These should all accept binary label input as there are no
-        # `CLASSIFICATION_METRICS` that are in `METRIC_UNDEFINED_BINARY` and are
-        # NOT `partial`s (which we do not test for in array API compliance)
-        data_cases = ["binary"]
+    if metric_name in CLASSIFICATION_METRICS.keys():
+        # Note we currently do not handle metrics that are undefined for binary
+        # and are not multilabel
+        if metric_name in (METRIC_UNDEFINED_BINARY & MULTILABELS_METRICS):
+            data_cases = ["label_indicator_thresholded"]
+        else:
+            data_cases = ["binary"]
     elif metric_name in {**CONTINUOUS_CLASSIFICATION_METRICS, **CURVE_METRICS}:
         if metric_name not in METRIC_UNDEFINED_BINARY:
             data_cases = ["binary_continuous"]
@@ -2819,8 +2833,10 @@ def test_mixed_array_api_namespace_input_compliance(
 @pytest.mark.parametrize(
     "metric_name",
     sorted(
-        set(METRICS_SUPPORTING_MIXED_NAMESPACE)
-        & (set(CLASSIFICATION_METRICS.keys()) - METRIC_UNDEFINED_BINARY)
+        (
+            CLASSIFICATION_METRICS.keys()
+            - (METRIC_UNDEFINED_BINARY | METRICS_NOT_SUPPORTING_ARRAY_API)
+        )
     ),
 )
 @skip_if_array_api_compat_not_configured
@@ -2841,13 +2857,41 @@ def test_array_api_classification_string_input(metric_name):
     if metric_name in METRICS_WITH_POS_LABEL:
         kwargs["pos_label"] = "a"
 
-    with config_context(array_api_dispatch=True):
-        metric_enabled = metric(y_true, y_pred, **kwargs)
-
     with config_context(array_api_dispatch=False):
         metric_disabled = metric(y_true, y_pred, **kwargs)
 
-    _check_output(metric_enabled, metric_disabled, get_namespace(y_pred)[0], y_pred)
+    with config_context(array_api_dispatch=True):
+        metric_enabled = metric(y_true, y_pred, **kwargs)
+        _check_output(metric_disabled, metric_enabled, get_namespace(y_pred)[0], y_pred)
+
+
+@pytest.mark.parametrize(
+    "metric_name",
+    sorted(
+        (
+            CLASSIFICATION_METRICS.keys()
+            - (METRIC_UNDEFINED_BINARY | METRICS_NOT_SUPPORTING_ARRAY_API)
+        )
+    ),
+)
+def test_array_api_mixed_pandas_integer_input(metric_name):
+    """Check that mixed pandas and array API integer inputs are accepted."""
+    pd = pytest.importorskip("pandas")
+    xp, device = _array_api_for_tests("array_api_strict", "device1", "float64")
+    metric = ALL_METRICS[metric_name]
+    y_true = pd.Series([1, 2, 1, 1], dtype="int64")
+    y_pred = xp.asarray([1, 2, 2, 1], dtype=xp.int64, device=device)
+
+    kwargs = {}
+    if metric_name in METRICS_WITH_POS_LABEL:
+        kwargs["pos_label"] = 1
+
+    with config_context(array_api_dispatch=False):
+        metric_disabled = metric(y_true, move_to(y_pred, xp=np, device="cpu"), **kwargs)
+
+    with config_context(array_api_dispatch=True):
+        metric_enabled = metric(y_true, y_pred, **kwargs)
+        _check_output(metric_disabled, metric_enabled, get_namespace(y_pred)[0], y_pred)
 
 
 @pytest.mark.parametrize(
@@ -2860,15 +2904,13 @@ def test_array_api_classification_string_input(metric_name):
 @pytest.mark.parametrize(
     "metric_name",
     sorted(
-        set(METRICS_SUPPORTING_MIXED_NAMESPACE)
-        & (
-            (set(CONTINUOUS_CLASSIFICATION_METRICS.keys()) | set(CURVE_METRICS.keys()))
-            - METRIC_UNDEFINED_BINARY
-        )
+        ((CONTINUOUS_CLASSIFICATION_METRICS.keys()) | set(CURVE_METRICS.keys()))
+        - (METRIC_UNDEFINED_BINARY | METRICS_NOT_SUPPORTING_ARRAY_API)
     ),
 )
+@pytest.mark.parametrize("label_type", ["string", "categorical"])
 def test_array_api_classification_mixed_string_numeric_input(
-    metric_name, array_namespace, device_name, dtype_name
+    metric_name, array_namespace, device_name, dtype_name, label_type
 ):
     """Check string inputs and numeric inputs from mixed namespace and devices accepted.
 
@@ -2880,7 +2922,11 @@ def test_array_api_classification_mixed_string_numeric_input(
     metric = ALL_METRICS[metric_name]
 
     # Binary
-    y_true = np.array(["a", "b", "a", "a"])
+    if label_type == "categorical":
+        pd = pytest.importorskip("pandas")
+        y_true = pd.Series(["a", "b", "a", "a"], dtype="category")
+    else:
+        y_true = np.array(["a", "b", "a", "a"])
     y_prob_np = np.array([0.5, 0.2, 0.7, 0.6], dtype=dtype_name)
     y_prob_xp = xp.asarray(y_prob_np, device=device)
 
@@ -2904,7 +2950,10 @@ def test_array_api_classification_mixed_string_numeric_input(
 
     # Multiclass
     if metric_name not in METRIC_UNDEFINED_MULTICLASS:
-        y_true = np.array(["a", "b", "c", "d"])
+        if label_type == "categorical":
+            y_true = pd.Series(["a", "b", "c", "d"], dtype="category")
+        else:
+            y_true = np.array(["a", "b", "c", "d"])
         y_prob_np = np.array(
             [
                 [0.5, 0.2, 0.2, 0.1],
@@ -2946,27 +2995,6 @@ def test_metrics_dataframe_series(metric_name, df_lib_name):
         pytest.skip(f"{metric_name} can not deal with 1d inputs")
 
     assert_allclose(metric(y_pred, y_true), expected_metric)
-
-
-def _get_metric_kwargs_for_array_api_testing(metric, params):
-    """Helper function to enable specifying a variety of additional params and
-    their corresponding values, so that they can be passed to a metric function
-    when testing for array api compliance."""
-    metric_kwargs_combinations = [{}]
-    for param, values in params.items():
-        if param not in signature(metric).parameters:
-            continue
-
-        new_combinations = []
-        for kwargs in metric_kwargs_combinations:
-            for value in values:
-                new_kwargs = kwargs.copy()
-                new_kwargs[param] = value
-                new_combinations.append(new_kwargs)
-
-        metric_kwargs_combinations = new_combinations
-
-    return metric_kwargs_combinations
 
 
 @pytest.mark.parametrize("name", sorted(ALL_METRICS))
