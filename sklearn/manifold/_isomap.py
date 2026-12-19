@@ -279,10 +279,11 @@ class Isomap(ClassNamePrefixFeaturesOutMixin, TransformerMixin, BaseEstimator):
                 stacklevel=2,
             )
 
-            # use array validated by NearestNeighbors
+            # use array validated by NearestNeighbors and a sparse format that is
+            # efficient for adding single connections
             nbg = _fix_connected_components(
                 X=self.nbrs_._fit_X,
-                graph=nbg,
+                graph=nbg.tolil(),
                 n_connected_components=n_connected_components,
                 component_labels=labels,
                 mode="distance",

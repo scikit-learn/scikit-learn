@@ -1150,6 +1150,8 @@ def test_tsne_works_with_pandas_output():
         np.ones((10, 5)) + 1e-14 * np.arange(50).reshape(10, 5),
     ],
 )
+# PCA on constant data divides by a total variance of zero.
+@pytest.mark.filterwarnings("ignore:invalid value encountered in divide:RuntimeWarning")
 def test_tsne_pca_init_constant_data(method, X):
     # Non-regression test for issue #28368.
     # PCA init on constant or near-constant data must trigger a warning,
