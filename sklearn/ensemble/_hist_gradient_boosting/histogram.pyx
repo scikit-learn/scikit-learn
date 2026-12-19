@@ -13,6 +13,7 @@ from sklearn.ensemble._hist_gradient_boosting.common import HISTOGRAM_DTYPE
 from sklearn.ensemble._hist_gradient_boosting.common cimport hist_struct
 from sklearn.ensemble._hist_gradient_boosting.common cimport X_BINNED_DTYPE_C
 from sklearn.ensemble._hist_gradient_boosting.common cimport G_H_DTYPE_C
+from sklearn.ensemble._hist_gradient_boosting.common cimport prefetch
 from sklearn.utils._typedefs cimport uint8_t
 
 
@@ -48,21 +49,6 @@ from sklearn.utils._typedefs cimport uint8_t
 #   For large X_binned, we therefore prefetch the bins PREFETCH_DISTANCE samples
 #   ahead. The distance must exceed what out-of-order execution already covers
 #   on its own.
-
-
-cdef extern from *:
-    """
-    #if defined(__GNUC__) || defined(__clang__)
-        /* x86: prefetcht0, ARM64: prfm pldl1keep */
-        #define SKLEARN_PREFETCH(x) __builtin_prefetch((x), 0, 3)
-    #elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
-        #include <xmmintrin.h>
-        #define SKLEARN_PREFETCH(x) _mm_prefetch((const char*)(x), _MM_HINT_T0)
-    #else
-        #define SKLEARN_PREFETCH(x)
-    #endif
-    """
-    void prefetch "SKLEARN_PREFETCH"(const void* x) noexcept nogil
 
 
 cdef enum:

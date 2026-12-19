@@ -23,6 +23,22 @@ from sklearn.ensemble._hist_gradient_boosting.common cimport X_BINNED_DTYPE_C
 from sklearn.ensemble._hist_gradient_boosting.common cimport Y_DTYPE_C
 from sklearn.ensemble._hist_gradient_boosting.common cimport hist_struct
 from sklearn.ensemble._hist_gradient_boosting.common cimport MonotonicConstraint
+from sklearn.ensemble._hist_gradient_boosting.common cimport prefetch
+
+
+cdef enum:
+    # Software prefetching of bins in split_indices, same idea as in
+    # histogram.pyx: the samples of a small node are scattered over the whole
+    # column of X_binned, i.e. reading their bins is a cache miss for almost
+    # every sample.
+    # - Bins are prefetched PREFETCH_DISTANCE samples ahead. This must cover the
+    #   time of a cache miss, around 100 ns, while a sample takes 1 to 3 ns.
+    # - Prefetching is used if the node has at most 1 / PREFETCH_MIN_SPARSITY of
+    #   all samples. As a bin is 1 byte, this means on average at most 1 sample
+    #   per cache line of 64 bytes. Larger nodes read a column nearly
+    #   sequentially, which hardware prefetchers handle well.
+    PREFETCH_DISTANCE = 128
+    PREFETCH_MIN_SPARSITY = 64
 
 
 cdef struct split_info_struct:
@@ -373,6 +389,9 @@ cdef class Splitter:
             int thread_idx
             int sample_idx
             uint8_t turn_left
+            bint use_prefetch = (
+                n_samples <= X_binned.shape[0] // PREFETCH_MIN_SPARSITY
+            )
 
         # only set left_cat_bitset when is_categorical is True
         if is_categorical:
@@ -417,6 +436,13 @@ cdef class Splitter:
                 start = offset_in_buffers[thread_idx]
                 stop = start + sizes[thread_idx]
                 for i in range(start, stop):
+                    if use_prefetch:
+                        # use_prefetch is loop invariant and therefore well
+                        # predicted. The min avoids a 2nd loop without
+                        # prefetching for the last PREFETCH_DISTANCE samples.
+                        prefetch(&X_binned[
+                            sample_indices[min(i + PREFETCH_DISTANCE, stop - 1)]
+                        ])
                     sample_idx = sample_indices[i]
                     turn_left = sample_goes_left(
                         missing_go_to_left,
@@ -424,12 +450,21 @@ cdef class Splitter:
                         X_binned[sample_idx], is_categorical,
                         left_cat_bitset)
 
-                    if turn_left:
-                        left_indices_buffer[start + left_count] = sample_idx
-                        left_count = left_count + 1
-                    else:
-                        right_indices_buffer[start + right_count] = sample_idx
-                        right_count = right_count + 1
+                    # turn_left (0 or 1) is hard to predict. To avoid branch
+                    # mispredictions, this is a branch-free version of
+                    #     if turn_left:
+                    #         left_indices_buffer[start + left_count] = sample_idx
+                    #         left_count += 1
+                    #     else:
+                    #         right_indices_buffer[start + right_count] = sample_idx
+                    #         right_count += 1
+                    # sample_idx is written to both buffers, but only one of the
+                    # two counters is advanced. The entry written in vain is
+                    # overwritten by the next sample that goes to that side.
+                    left_indices_buffer[start + left_count] = sample_idx
+                    right_indices_buffer[start + right_count] = sample_idx
+                    left_count = left_count + turn_left
+                    right_count = right_count + 1 - turn_left
 
                 left_counts[thread_idx] = left_count
                 right_counts[thread_idx] = right_count
@@ -1147,18 +1182,28 @@ cdef int _split_indices_single_threaded(
         int i
         unsigned int sample_idx
         uint8_t turn_left
+        bint use_prefetch = n_samples <= X_binned.shape[0] // PREFETCH_MIN_SPARSITY
 
     for i in range(n_samples):
+        if use_prefetch:
+            # use_prefetch is loop invariant and therefore well predicted. The
+            # min avoids a 2nd loop without prefetching for the last
+            # PREFETCH_DISTANCE samples.
+            prefetch(&X_binned[
+                sample_indices[min(i + PREFETCH_DISTANCE, n_samples - 1)]
+            ])
         sample_idx = sample_indices[i]
         turn_left = sample_goes_left(
             missing_go_to_left, missing_values_bin_idx, bin_idx,
             X_binned[sample_idx], is_categorical, left_cat_bitset)
-        if turn_left:
-            left_indices_buffer[left_count] = sample_idx
-            left_count += 1
-        else:
-            right_indices_buffer[right_count] = sample_idx
-            right_count += 1
+        # turn_left (0 or 1) is hard to predict. To avoid branch mispredictions,
+        # sample_idx is written to both buffers, but only one of the two counters
+        # is advanced, instead of an if-else on turn_left. The entry written in
+        # vain is overwritten by the next sample that goes to that side.
+        left_indices_buffer[left_count] = sample_idx
+        right_indices_buffer[right_count] = sample_idx
+        left_count += turn_left
+        right_count += 1 - turn_left
 
     memcpy(&sample_indices[0], &left_indices_buffer[0],
            sizeof(unsigned int) * left_count)
