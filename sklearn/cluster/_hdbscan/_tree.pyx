@@ -494,7 +494,7 @@ cpdef cnp.ndarray[cnp.intp_t, ndim=1, mode='c'] _do_labelling(
         label = NOISE
         if cluster != root_cluster:
             label = cluster_label_map[cluster]
-        elif len(clusters) == 1 and allow_single_cluster:
+        elif len(clusters) == 1 and allow_single_cluster and cluster in cluster_label_map:
             # There can only be one edge with this particular child hence this
             # expression extracts a unique, scalar lambda value.
             parent_lambda = lambda_array[child_array == n]
