@@ -11,9 +11,13 @@ approximately the same number of samples.
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
+from scipy import sparse
 
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.ensemble._hist_gradient_boosting._binning import _map_to_bins
+from sklearn.ensemble._hist_gradient_boosting._binning import (
+    _map_sparse_to_bins,
+    _map_to_bins,
+)
 from sklearn.ensemble._hist_gradient_boosting.common import (
     ALMOST_INF,
     X_BINNED_DTYPE,
@@ -26,6 +30,17 @@ from sklearn.utils._openmp_helpers import _openmp_effective_n_threads
 from sklearn.utils.parallel import Parallel, delayed
 from sklearn.utils.stats import _weighted_percentile_1d_sorted
 from sklearn.utils.validation import check_is_fitted
+
+
+def _validate_sparse_input(X):
+    """Validate sparse numeric input and normalize its stored entries."""
+    X = check_array(X, dtype=[X_DTYPE], ensure_all_finite=False, accept_sparse="csr")
+    if not X.has_canonical_format or np.any(X.data == 0):
+        X = X.copy()
+        X.sum_duplicates()
+        X.sort_indices()
+        X.eliminate_zeros()
+    return X
 
 
 def _find_binning_thresholds(col_data, max_bins, sample_weight=None):
@@ -111,6 +126,20 @@ def _find_binning_thresholds(col_data, max_bins, sample_weight=None):
     # a "split on nan" situation.
     np.clip(bin_thresholds, a_min=None, a_max=ALMOST_INF, out=bin_thresholds)
     return bin_thresholds
+
+
+def _find_sparse_binning_thresholds(
+    col_data, row_indices, n_samples, max_bins, sample_weight=None
+):
+    """Compute the dense-equivalent thresholds for one sparse column.
+
+    The sparse matrix stores nonzero values and NaNs. Reconstructing this
+    single column includes its implicit zeros in the same quantiles as the
+    dense path.
+    """
+    column = np.zeros(n_samples, dtype=X_DTYPE)
+    column[row_indices] = col_data
+    return _find_binning_thresholds(column, max_bins, sample_weight=sample_weight)
 
 
 class _BinMapper(TransformerMixin, BaseEstimator):
@@ -222,8 +251,9 @@ class _BinMapper(TransformerMixin, BaseEstimator):
 
         Parameters
         ----------
-        X : array-like of shape (n_samples, n_features)
-            The data to bin.
+        X : array-like or SciPy sparse matrix/array of shape
+            (n_samples, n_features)
+            The numeric data to bin. Sparse input is normalized to CSR.
         y: None
             Ignored.
 
@@ -239,7 +269,11 @@ class _BinMapper(TransformerMixin, BaseEstimator):
                 )
             )
 
-        X = check_array(X, dtype=[X_DTYPE], ensure_all_finite=False)
+        is_sparse = sparse.issparse(X)
+        if is_sparse:
+            X = _validate_sparse_input(X)
+        else:
+            X = check_array(X, dtype=[X_DTYPE], ensure_all_finite=False)
         max_bins = self.n_bins - 1
         rng = check_random_state(self.random_state)
         if self.subsample is not None and X.shape[0] > self.subsample:
@@ -253,7 +287,10 @@ class _BinMapper(TransformerMixin, BaseEstimator):
             subset = rng.choice(
                 X.shape[0], self.subsample, p=subsampling_probabilities, replace=True
             )
-            X = X.take(subset, axis=0)
+            if is_sparse:
+                X = X[subset]
+            else:
+                X = X.take(subset, axis=0)
 
             # Add a switch to replace sample weights with None
             # since sample weights were already used in subsampling
@@ -289,29 +326,55 @@ class _BinMapper(TransformerMixin, BaseEstimator):
         self.bin_thresholds_ = [None] * n_features
         n_bins_non_missing = [None] * n_features
 
-        n_features_to_bin = sum(
-            not self.is_categorical_[f_idx] for f_idx in range(n_features)
-        )
-        max_n_threads = _openmp_effective_n_threads(self.max_n_threads)
-        # Starting joblib threads is expensive: only use one per ~1M values to bin.
-        # This heuristic might need to be re-tuned if the overhead of joblib's
-        # threading backend gets lower.
-        n_threads = max(
-            1,
-            min(
-                (n_features_to_bin * X.shape[0]) // 1_000_000,
-                n_features_to_bin,
-                max_n_threads,
-            ),
-        )
-
-        non_cat_thresholds = Parallel(n_jobs=n_threads, backend="threading")(
-            delayed(_find_binning_thresholds)(
-                X[:, f_idx], max_bins, sample_weight=sample_weight
+        if is_sparse and np.any(self.is_categorical_):
+            raise ValueError(
+                "Categorical features are not supported with sparse input."
             )
-            for f_idx in range(n_features)
-            if not self.is_categorical_[f_idx]
-        )
+
+        if is_sparse:
+            max_n_threads = _openmp_effective_n_threads(self.max_n_threads)
+            n_threads = max(1, min(X.nnz // 1_000_000, n_features, max_n_threads))
+            X_columns = X.tocsc(copy=False)
+
+            def find_sparse_thresholds(f_idx):
+                start, stop = X_columns.indptr[f_idx : f_idx + 2]
+                col_data = X_columns.data[start:stop]
+                row_indices = X_columns.indices[start:stop]
+                return _find_sparse_binning_thresholds(
+                    col_data,
+                    row_indices,
+                    X.shape[0],
+                    max_bins,
+                    sample_weight=sample_weight,
+                )
+
+            non_cat_thresholds = Parallel(n_jobs=n_threads, backend="threading")(
+                delayed(find_sparse_thresholds)(f_idx) for f_idx in range(n_features)
+            )
+        else:
+            n_features_to_bin = sum(
+                not self.is_categorical_[f_idx] for f_idx in range(n_features)
+            )
+            max_n_threads = _openmp_effective_n_threads(self.max_n_threads)
+            # Starting joblib threads is expensive: only use one per ~1M values to bin.
+            # This heuristic might need to be re-tuned if the overhead of joblib's
+            # threading backend gets lower.
+            n_threads = max(
+                1,
+                min(
+                    (n_features_to_bin * X.shape[0]) // 1_000_000,
+                    n_features_to_bin,
+                    max_n_threads,
+                ),
+            )
+
+            non_cat_thresholds = Parallel(n_jobs=n_threads, backend="threading")(
+                delayed(_find_binning_thresholds)(
+                    X[:, f_idx], max_bins, sample_weight=sample_weight
+                )
+                for f_idx in range(n_features)
+                if not self.is_categorical_[f_idx]
+            )
         non_cat_idx = 0
         for f_idx in range(n_features):
             if self.is_categorical_[f_idx]:
@@ -328,6 +391,16 @@ class _BinMapper(TransformerMixin, BaseEstimator):
                 non_cat_idx += 1
 
         self.n_bins_non_missing_ = np.array(n_bins_non_missing, dtype=np.uint32)
+        threshold_lengths = np.fromiter(
+            (thresholds.size for thresholds in self.bin_thresholds_),
+            dtype=np.intp,
+            count=n_features,
+        )
+        flat_thresholds = np.concatenate(self.bin_thresholds_)
+        feature_indices = np.repeat(np.arange(n_features), threshold_lengths)
+        self.zero_bin_idx_ = np.bincount(
+            feature_indices[flat_thresholds < 0], minlength=n_features
+        ).astype(np.uint8)
         return self
 
     def transform(self, X):
@@ -342,20 +415,51 @@ class _BinMapper(TransformerMixin, BaseEstimator):
 
         Parameters
         ----------
-        X : array-like of shape (n_samples, n_features)
-            The data to bin.
+        X : array-like or SciPy sparse matrix/array of shape
+            (n_samples, n_features)
+            The numeric data to bin. Sparse input is normalized to canonical CSR.
 
         Returns
         -------
-        X_binned : array-like of shape (n_samples, n_features)
-            The binned data (fortran-aligned).
+        X_binned : ndarray or CSR sparse matrix/array of shape
+            (n_samples, n_features)
+            The binned data. Dense output is Fortran-aligned; sparse output
+            stores ordinary bins at the input's CSR positions. Absent entries
+            use the corresponding feature's bin for numeric zero.
         """
-        X = check_array(X, dtype=[X_DTYPE], ensure_all_finite=False)
+        is_sparse = sparse.issparse(X)
+        if is_sparse:
+            X = _validate_sparse_input(X)
+        else:
+            X = check_array(X, dtype=[X_DTYPE], ensure_all_finite=False)
         check_is_fitted(self)
         if X.shape[1] != self.n_bins_non_missing_.shape[0]:
             raise ValueError(
                 "This estimator was fitted with {} features but {} got passed "
                 "to transform()".format(self.n_bins_non_missing_.shape[0], X.shape[1])
+            )
+
+        if is_sparse:
+            max_n_threads = _openmp_effective_n_threads(self.max_n_threads)
+            n_threads = max(1, min(round(X.shape[0] / 2000), max_n_threads))
+            offsets = np.zeros(X.shape[1] + 1, dtype=np.int64)
+            np.cumsum(
+                [len(thresholds) for thresholds in self.bin_thresholds_],
+                out=offsets[1:],
+            )
+            flat_thresholds = np.concatenate(self.bin_thresholds_)
+            binned_data = np.empty(X.data.shape, dtype=X_BINNED_DTYPE)
+            _map_sparse_to_bins(
+                X.data,
+                X.indices,
+                flat_thresholds,
+                offsets,
+                self.missing_values_bin_idx_,
+                n_threads,
+                binned_data,
+            )
+            return type(X)(
+                (binned_data, X.indices, X.indptr), shape=X.shape, copy=False
             )
 
         max_n_threads = _openmp_effective_n_threads(self.max_n_threads)
