@@ -1479,8 +1479,6 @@ def label_ranking_average_precision_score(y_true, y_score, *, sample_weight=None
     if not issparse(y_true):
         y_true = csr_array(y_true)
 
-    y_score = -y_score
-
     n_samples, n_labels = y_true.shape
 
     out = 0.0
@@ -1493,8 +1491,9 @@ def label_ranking_average_precision_score(y_true, y_score, *, sample_weight=None
             aux = 1.0
         else:
             scores_i = y_score[i]
-            rank = rankdata(scores_i, "max")[relevant]
-            L = rankdata(scores_i[relevant], "max")
+            rank = n_labels - rankdata(scores_i, "min") + 1
+            rank = rank[relevant]
+            L = relevant.size - rankdata(scores_i[relevant], "min") + 1
             aux = (L / rank).mean()
 
         if sample_weight is not None:
@@ -1784,7 +1783,9 @@ def _tie_averaged_dcg(y_true, y_score, discount_cumsum):
     European conference on information retrieval (pp. 414-421). Springer,
     Berlin, Heidelberg.
     """
-    _, inv, counts = np.unique(-y_score, return_inverse=True, return_counts=True)
+    _, inv, counts = np.unique(y_score, return_inverse=True, return_counts=True)
+    inv = len(counts) - 1 - inv
+    counts = counts[::-1]
     ranked = np.zeros(len(counts))
     np.add.at(ranked, inv, y_true)
     ranked /= counts

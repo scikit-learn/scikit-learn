@@ -1863,6 +1863,23 @@ def check_alternative_lrap_implementation(
     assert_almost_equal(score_lrap, score_my_lrap)
 
 
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.uint32, np.uint64])
+@pytest.mark.parametrize(
+    "scores, expected",
+    [
+        ([0, 1], 1.0),
+        ([1, 0], 0.5),
+    ],
+)
+def test_lrap_unsigned_y_score(dtype, scores, expected):
+    y_true = np.array([[0, 1]])
+    y_score = np.array([scores], dtype=dtype)
+
+    assert label_ranking_average_precision_score(y_true, y_score) == pytest.approx(
+        expected
+    )
+
+
 @pytest.mark.parametrize(
     "check",
     (
@@ -2076,6 +2093,22 @@ def test_ranking_loss_ties_handling():
     assert_almost_equal(label_ranking_loss([[1, 0, 0]], [[0.25, 0.5, 0.5]]), 1)
     assert_almost_equal(label_ranking_loss([[1, 0, 1]], [[0.25, 0.5, 0.5]]), 1)
     assert_almost_equal(label_ranking_loss([[1, 1, 0]], [[0.25, 0.5, 0.5]]), 1)
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.uint32, np.uint64])
+@pytest.mark.parametrize(
+    "scores, expected",
+    [
+        ([0, 1], 1.0),
+        ([1, 0], 0.0),
+    ],
+)
+def test_dcg_ndcg_unsigned_y_score(dtype, scores, expected):
+    y_true = np.array([[0, 1]])
+    y_score = np.array([scores], dtype=dtype)
+
+    assert dcg_score(y_true, y_score, k=1) == pytest.approx(expected)
+    assert ndcg_score(y_true, y_score, k=1) == pytest.approx(expected)
 
 
 def test_dcg_score():
