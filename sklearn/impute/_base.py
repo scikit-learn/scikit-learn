@@ -476,11 +476,11 @@ class SimpleImputer(_BaseImputer):
             if not self.keep_empty_features:
                 if SCIPY_VERSION_BELOW_1_12:
                     for i in range(missing_mask.shape[1]):
-                        if all(missing_mask[:, [i]].data):
+                        if not n_implicit_zeros[i] and all(missing_mask[:, [i]].data):
                             statistics[i] = np.nan
                 else:
                     for i in range(missing_mask.shape[1]):
-                        if all(missing_mask[:, i].data):
+                        if not n_implicit_zeros[i] and all(missing_mask[:, i].data):
                             statistics[i] = np.nan
 
         else:

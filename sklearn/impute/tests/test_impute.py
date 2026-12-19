@@ -458,6 +458,19 @@ def test_imputation_constant_float(array_constructor, keep_empty_features):
     assert_allclose_dense_sparse(X_trans, X_true)
 
 
+@pytest.mark.parametrize("array_constructor", CSR_CONTAINERS + [np.asarray])
+def test_imputation_constant_keeps_features_with_implicit_zeros(array_constructor):
+    # Features whose non-missing values are all zero are not empty and must be
+    # kept with sparse input, as with dense input.
+    X = np.array([[0, np.nan, np.nan], [0, 0, np.nan], [0, 0, np.nan]])
+    X_true = np.array([[0, -1], [0, 0], [0, 0]])
+
+    imputer = SimpleImputer(strategy="constant", fill_value=-1)
+    X_trans = imputer.fit_transform(array_constructor(X))
+
+    assert_allclose_dense_sparse(X_trans, array_constructor(X_true))
+
+
 @pytest.mark.parametrize("marker", [None, np.nan, "NAN", "", 0])
 @pytest.mark.parametrize("keep_empty_features", [True, False])
 def test_imputation_constant_object(marker, keep_empty_features):
