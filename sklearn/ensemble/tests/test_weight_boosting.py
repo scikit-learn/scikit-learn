@@ -9,6 +9,7 @@ from sklearn import datasets
 from sklearn.base import BaseEstimator, clone
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import AdaBoostClassifier, AdaBoostRegressor
+from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.model_selection import GridSearchCV, train_test_split
 from sklearn.svm import SVC, SVR
@@ -222,6 +223,37 @@ def test_importances():
 
     assert importances.shape[0] == 10
     assert (importances[:3, np.newaxis] >= importances[3:]).all()
+
+
+@pytest.mark.parametrize("Estimator", [AdaBoostClassifier, AdaBoostRegressor])
+def test_feature_importances_not_fitted(Estimator):
+    with pytest.raises(NotFittedError):
+        Estimator().feature_importances_
+
+
+@pytest.mark.parametrize(
+    "Estimator, base_estimator, X, y",
+    [
+        (AdaBoostClassifier, LogisticRegression(), iris.data, iris.target),
+        (AdaBoostRegressor, LinearRegression(), diabetes.data, diabetes.target),
+    ],
+)
+def test_feature_importances_missing_attribute(Estimator, base_estimator, X, y):
+    estimator = Estimator(base_estimator).fit(X, y)
+    err_msg = "Unable to compute feature importances since estimator does not have"
+
+    with pytest.raises(AttributeError, match=err_msg):
+        estimator.feature_importances_
+
+
+@pytest.mark.parametrize("Estimator", [AdaBoostClassifier, AdaBoostRegressor])
+@pytest.mark.parametrize("estimators", [[], None])
+def test_feature_importances_empty_estimators(Estimator, estimators):
+    estimator = Estimator()
+    estimator.estimators_ = estimators
+
+    with pytest.raises(ValueError, match="Estimator not fitted"):
+        estimator.feature_importances_
 
 
 def test_adaboost_classifier_sample_weight_error():
