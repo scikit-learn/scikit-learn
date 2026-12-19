@@ -35,6 +35,14 @@ cdef enum:
     # It corresponds to the maximum representable value for
     # 32-bit signed integers (i.e. 2^31 - 1).
     RAND_R_MAX = 2147483647
+    # With gap safe screening, coordinate descent computes the duality gap and screens
+    # at the latest every GAP_CHECK_FREQ-th iteration (epoch).
+    # Note that these periodic computations never stop the solver, they only screen.
+    # This is a trade-off: Lasso could return a few iterations earlier if it also
+    # checked for convergence. For the Newton-CD solvers, the inner convergence
+    # criterion (currently the gap) is not the outer one that counts ultimately, and
+    # returning early can stall the outer iterations.
+    GAP_CHECK_FREQ = 10
 
 
 cdef inline uint32_t rand_int(uint32_t end, uint32_t* random_state) noexcept nogil:
@@ -480,6 +488,7 @@ def enet_coordinate_descent(
     cdef floating d_w_j
     cdef floating gap = tol + 1.0
     cdef floating d_w_tol = tol
+    cdef bint may_stop
     cdef floating dual_norm_XtA
     cdef floating radius
     cdef floating y_norm2
@@ -580,14 +589,20 @@ def enet_coordinate_descent(
 
                 w_max = fmax(w_max, fabs(w[j]))
 
-            if (
+            may_stop = (
                 w_max == 0.0
                 or d_w_max / w_max <= d_w_tol
                 or n_iter == max_iter - 1
                 or n_active <= 1  # We have an analytical exact solution.
+            )
+            if may_stop or (
+                do_screening and n_iter % GAP_CHECK_FREQ == GAP_CHECK_FREQ - 1
             ):
-                # The biggest coordinate update of this iteration was smaller than the
-                # tolerance: check the duality gap as ultimate stopping criterion.
+                # If may_stop, the biggest coordinate update of this iteration was
+                # smaller than the tolerance: check the duality gap as ultimate
+                # stopping criterion.
+                # Otherwise, this is a periodic computation of the duality gap that
+                # only serves the screening further below.
                 # We want to stop in case the gap is small enough but not exactly 0
                 # only because of floating point arithmetic, and therefore set
                 # gap_smaller_eps=True.
@@ -595,7 +610,7 @@ def enet_coordinate_descent(
                     n_samples, n_features, w, alpha, beta, X, R, XtA, positive,
                     gap_smaller_eps=True,
                 )
-                if gap <= tol:
+                if may_stop and gap <= tol:
                     # return if we reached desired tolerance
                     break
 
@@ -988,6 +1003,7 @@ def enet_coordinate_descent_sparse(
     cdef floating d_w_j
     cdef floating gap = tol + 1.0
     cdef floating d_w_tol = tol
+    cdef bint may_stop
     cdef floating dual_norm_XtA
     cdef floating radius
     cdef floating y_norm2
@@ -1169,14 +1185,20 @@ def enet_coordinate_descent_sparse(
 
                 w_max = fmax(w_max, fabs(w[j]))
 
-            if (
+            may_stop = (
                 w_max == 0.0
                 or d_w_max / w_max <= d_w_tol
                 or n_iter == max_iter - 1
                 or n_active <= 1  # We have an analytical exact solution.
+            )
+            if may_stop or (
+                do_screening and n_iter % GAP_CHECK_FREQ == GAP_CHECK_FREQ - 1
             ):
-                # The biggest coordinate update of this iteration was smaller than the
-                # tolerance: check the duality gap as ultimate stopping criterion.
+                # If may_stop, the biggest coordinate update of this iteration was
+                # smaller than the tolerance: check the duality gap as ultimate
+                # stopping criterion.
+                # Otherwise, this is a periodic computation of the duality gap that
+                # only serves the screening further below.
                 # We want to stop in case the gap is small enough but not exactly 0
                 # only because of floating point arithmetic, and therefore set
                 # gap_smaller_eps=True.
@@ -1200,7 +1222,7 @@ def enet_coordinate_descent_sparse(
                     gap_smaller_eps=True,
                 )
 
-                if gap <= tol:
+                if may_stop and gap <= tol:
                     # return if we reached desired tolerance
                     break
 
@@ -1420,6 +1442,7 @@ def enet_coordinate_descent_gram(
     cdef floating d_w_j
     cdef floating gap = tol + 1.0
     cdef floating d_w_tol = tol
+    cdef bint may_stop
     cdef floating dual_norm_XtA
     cdef unsigned int n_active = n_features
     cdef uint32_t[::1] active_set
@@ -1518,14 +1541,20 @@ def enet_coordinate_descent_gram(
                 if fabs(w[j]) > w_max:
                     w_max = fabs(w[j])
 
-            if (
+            may_stop = (
                 w_max == 0.0
                 or d_w_max / w_max <= d_w_tol
                 or n_iter == max_iter - 1
                 or n_active <= 1  # We have an analytical exact solution.
+            )
+            if may_stop or (
+                do_screening and n_iter % GAP_CHECK_FREQ == GAP_CHECK_FREQ - 1
             ):
-                # The biggest coordinate update of this iteration was smaller than the
-                # tolerance: check the duality gap as ultimate stopping criterion.
+                # If may_stop, the biggest coordinate update of this iteration was
+                # smaller than the tolerance: check the duality gap as ultimate
+                # stopping criterion.
+                # Otherwise, this is a periodic computation of the duality gap that
+                # only serves the screening further below.
                 # We want to stop in case the gap is small enough but not exactly 0
                 # only because of floating point arithmetic, and therefore set
                 # gap_smaller_eps=True.
@@ -1534,7 +1563,7 @@ def enet_coordinate_descent_gram(
                     gap_smaller_eps=True,
                 )
 
-                if gap <= tol:
+                if may_stop and gap <= tol:
                     # return if we reached desired tolerance
                     break
 
@@ -1914,6 +1943,7 @@ def enet_coordinate_descent_multi_task(
     cdef floating W_j_abs_max
     cdef floating gap = tol + 1.0
     cdef floating d_w_tol = tol
+    cdef bint may_stop
     cdef floating dual_norm_XtA
     cdef floating radius
     cdef floating y_norm2
@@ -2129,14 +2159,20 @@ def enet_coordinate_descent_multi_task(
                 if W_j_abs_max > w_max:
                     w_max = W_j_abs_max
 
-            if (
+            may_stop = (
                 w_max == 0.0
                 or d_w_max / w_max <= d_w_tol
                 or n_iter == max_iter - 1
                 or n_active <= 1  # We have an analytical exact solution.
+            )
+            if may_stop or (
+                do_screening and n_iter % GAP_CHECK_FREQ == GAP_CHECK_FREQ - 1
             ):
-                # The biggest coordinate update of this iteration was smaller than the
-                # tolerance: check the duality gap as ultimate stopping criterion.
+                # If may_stop, the biggest coordinate update of this iteration was
+                # smaller than the tolerance: check the duality gap as ultimate
+                # stopping criterion.
+                # Otherwise, this is a periodic computation of the duality gap that
+                # only serves the screening further below.
                 # We want to stop in case the gap is small enough but not exactly 0
                 # only because of floating point arithmetic, and therefore set
                 # gap_smaller_eps=True.
@@ -2162,7 +2198,7 @@ def enet_coordinate_descent_multi_task(
                     XtA_row_norms=XtA_row_norms,
                     gap_smaller_eps=True,
                 )
-                if gap <= tol:
+                if may_stop and gap <= tol:
                     # return if we reached desired tolerance
                     break
 
@@ -2637,6 +2673,7 @@ def enet_coordinate_descent_multinomial(
     cdef floating d_w_j
     cdef floating gap = tol + 1.0
     cdef floating d_w_tol = tol
+    cdef bint may_stop
     cdef floating dual_norm_XtA
     cdef floating radius
     cdef floating y_norm2
@@ -3015,9 +3052,19 @@ def enet_coordinate_descent_multinomial(
 
                 # time_r += time(NULL) - tic
 
-            if w_max == 0.0 or d_w_max / w_max <= d_w_tol or n_iter == max_iter - 1:
-                # The biggest coordinate update of this iteration was smaller than the
-                # tolerance: check the duality gap as ultimate stopping criterion.
+            may_stop = (
+                w_max == 0.0
+                or d_w_max / w_max <= d_w_tol
+                or n_iter == max_iter - 1
+            )
+            if may_stop or (
+                do_screening and n_iter % GAP_CHECK_FREQ == GAP_CHECK_FREQ - 1
+            ):
+                # If may_stop, the biggest coordinate update of this iteration was
+                # smaller than the tolerance: check the duality gap as ultimate
+                # stopping criterion.
+                # Otherwise, this is a periodic computation of the duality gap that
+                # only serves the screening further below.
                 if fit_intercept:
                     # Apply the postponed intercept updates:
                     # LD_R -= LDL @ d_w0 = sw_proba * (d_w0 - proba @ d_w0)
@@ -3047,13 +3094,13 @@ def enet_coordinate_descent_multinomial(
                     is_init=False,
                     gap_smaller_eps=True,
                 )
-                if verbose:
+                if verbose and may_stop:
                     with gil:
                         print(
                             f"  inner coordinate descent solver at iter {n_iter} "
                             f"checks for gap={float(gap)} <= tol={float(tol)} ? {gap <= tol}"
                         )
-                if gap <= tol:
+                if may_stop and gap <= tol:
                     # return if we reached desired tolerance
                     break
 
