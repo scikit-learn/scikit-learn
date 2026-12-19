@@ -7,9 +7,11 @@ at which the fix is no longer needed.
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+import math
 import platform
 import struct
 import sys
+from numbers import Integral
 
 import numpy as np
 import scipy
@@ -284,21 +286,28 @@ if not SCIPY_VERSION_BELOW_1_12:
         rng=None,
         data_sampler=None,
     ):
-        # TODO: Remove when Scipy 1.15 is the minimum supported version, together
-        # with the `random_state` parameter, and pass `rng=rng` directly.
         rng = random_state if rng is None else rng
         if rng is None or isinstance(rng, np.random.Generator):
-            rng_kwarg = _scipy_rng_kwarg(rng)
+            # TODO: Remove when Scipy 1.15 is the minimum supported version and
+            # pass `rng=rng` directly.
+            X = scipy.sparse.random_array(
+                shape,
+                density=density,
+                format=format,
+                dtype=dtype,
+                data_sampler=data_sampler,
+                **_scipy_rng_kwarg(rng),
+            )
         else:
-            rng_kwarg = {"random_state": rng}
-        X = scipy.sparse.random_array(
-            shape,
-            density=density,
-            format=format,
-            dtype=dtype,
-            data_sampler=data_sampler,
-            **rng_kwarg,
-        )
+            # SciPy's `rng` can't reproduce the random numbers of an int seed or
+            # a `np.random.RandomState`, so sample like `scipy.sparse.random_array`.
+            rng = np.random.RandomState(rng) if isinstance(rng, Integral) else rng
+            n_nonzero = round(density * math.prod(shape))
+            ind = rng.choice(math.prod(shape), size=n_nonzero, replace=False)
+            coords = np.unravel_index(ind, shape, order="F")
+            sampler = rng.uniform if data_sampler is None else data_sampler
+            data = sampler(size=n_nonzero).astype(dtype, copy=False)
+            X = scipy.sparse.coo_array((data, coords), shape=shape).asformat(format)
         _ensure_sparse_index_int32(X)
         return X
 
