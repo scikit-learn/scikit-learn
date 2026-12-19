@@ -969,13 +969,22 @@ class OrthogonalMatchingPursuitCV(RegressorMixin, LinearModel):
     verbose : bool or int, default=False
         Sets the verbosity amount.
 
+    refit : bool, default=True
+        If set to ``True``, refits the estimator on the whole dataset using the
+        selected number of non-zero coefficients. If set to ``False``, only
+        cross-validation is performed to determine ``n_nonzero_coefs_``, and
+        predictions are not available.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     intercept_ : float or ndarray of shape (n_targets,)
-        Independent term in decision function.
+        Independent term in decision function. Only available if ``refit=True``.
 
     coef_ : ndarray of shape (n_features,) or (n_targets, n_features)
-        Parameter vector (w in the problem formulation).
+        Parameter vector (w in the problem formulation). Only available if
+        ``refit=True``.
 
     n_nonzero_coefs_ : int
         Estimated number of non-zero coefficients giving the best mean squared
@@ -984,6 +993,7 @@ class OrthogonalMatchingPursuitCV(RegressorMixin, LinearModel):
     n_iter_ : int or array-like
         Number of active features across every target for the model refit with
         the best hyperparameters got by cross-validating across all folds.
+        Only available if ``refit=True``.
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
@@ -1035,6 +1045,7 @@ class OrthogonalMatchingPursuitCV(RegressorMixin, LinearModel):
         "cv": ["cv_object"],
         "n_jobs": [Integral, None],
         "verbose": ["verbose"],
+        "refit": ["boolean"],
     }
 
     def __init__(
@@ -1046,6 +1057,7 @@ class OrthogonalMatchingPursuitCV(RegressorMixin, LinearModel):
         cv=None,
         n_jobs=None,
         verbose=False,
+        refit=True,
     ):
         self.copy = copy
         self.fit_intercept = fit_intercept
@@ -1053,6 +1065,7 @@ class OrthogonalMatchingPursuitCV(RegressorMixin, LinearModel):
         self.cv = cv
         self.n_jobs = n_jobs
         self.verbose = verbose
+        self.refit = refit
 
     @_fit_context(prefer_skip_nested_validation=True)
     def fit(self, X, y, **fit_params):
@@ -1115,14 +1128,15 @@ class OrthogonalMatchingPursuitCV(RegressorMixin, LinearModel):
         )
         best_n_nonzero_coefs = np.argmin(mse_folds.mean(axis=0)) + 1
         self.n_nonzero_coefs_ = best_n_nonzero_coefs
-        omp = OrthogonalMatchingPursuit(
-            n_nonzero_coefs=best_n_nonzero_coefs,
-            fit_intercept=self.fit_intercept,
-        ).fit(X, y)
+        if self.refit:
+            omp = OrthogonalMatchingPursuit(
+                n_nonzero_coefs=best_n_nonzero_coefs,
+                fit_intercept=self.fit_intercept,
+            ).fit(X, y)
 
-        self.coef_ = omp.coef_
-        self.intercept_ = omp.intercept_
-        self.n_iter_ = omp.n_iter_
+            self.coef_ = omp.coef_
+            self.intercept_ = omp.intercept_
+            self.n_iter_ = omp.n_iter_
         return self
 
     def get_metadata_routing(self):

@@ -1704,6 +1704,7 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
         "positive": ["boolean"],
         "random_state": ["random_state"],
         "selection": [StrOptions({"cyclic", "random"})],
+        "refit": ["boolean"],
     }
 
     @abstractmethod
@@ -1722,6 +1723,7 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
         positive=False,
         random_state=None,
         selection="cyclic",
+        refit=True,
     ):
         self.eps = eps
         self.alphas = alphas
@@ -1736,6 +1738,7 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
         self.positive = positive
         self.random_state = random_state
         self.selection = selection
+        self.refit = refit
 
     @abstractmethod
     def _get_estimator(self):
@@ -1885,6 +1888,7 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
             ]
         path_params.pop("cv", None)
         path_params.pop("n_jobs", None)
+        path_params.pop("refit", None)
 
         n_l1_ratio = len(l1_ratios)
 
@@ -1987,32 +1991,34 @@ class LinearModelCV(MultiOutputLinearModel, ABC):
             self.alphas_ = np.asarray(alphas[0])
 
         # Refit the model with the parameters selected
-        X, y = _set_order(X, y, order="F")
-        common_params = {
-            name: value
-            for name, value in self.get_params().items()
-            if name in model.get_params()
-        }
-        model.set_params(**common_params)
-        model.alpha = best_alpha
-        model.l1_ratio = best_l1_ratio
-        model.copy_X = copy_X
-        precompute = getattr(self, "precompute", None)
-        if isinstance(precompute, str) and precompute == "auto":
-            model.precompute = False
+        if self.refit:
+            X, y = _set_order(X, y, order="F")
+            common_params = {
+                name: value
+                for name, value in self.get_params().items()
+                if name in model.get_params()
+            }
+            model.set_params(**common_params)
+            model.alpha = best_alpha
+            model.l1_ratio = best_l1_ratio
+            model.copy_X = copy_X
+            precompute = getattr(self, "precompute", None)
+            if isinstance(precompute, str) and precompute == "auto":
+                model.precompute = False
 
-        if sample_weight is None:
-            # MultiTaskElasticNetCV does not (yet) support sample_weight, even
-            # not sample_weight=None.
-            model.fit(X, y)
-        else:
-            model.fit(X, y, sample_weight=sample_weight)
+            if sample_weight is None:
+                # MultiTaskElasticNetCV does not (yet) support sample_weight, even
+                # not sample_weight=None.
+                model.fit(X, y)
+            else:
+                model.fit(X, y, sample_weight=sample_weight)
+            self.coef_ = model.coef_
+            self.intercept_ = model.intercept_
+            self.dual_gap_ = model.dual_gap_
+            self.n_iter_ = model.n_iter_
+
         if not hasattr(self, "l1_ratio"):
             del self.l1_ratio_
-        self.coef_ = model.coef_
-        self.intercept_ = model.intercept_
-        self.dual_gap_ = model.dual_gap_
-        self.n_iter_ = model.n_iter_
         return self
 
     def get_metadata_routing(self):
@@ -2136,16 +2142,26 @@ class LassoCV(RegressorMixin, LinearModelCV):
         (setting to 'random') often leads to significantly faster convergence
         especially when tol is higher than 1e-4.
 
+    refit : bool, default=True
+        If set to ``True``, refits the estimator on the whole dataset using the
+        selected regularization parameter. If set to ``False``, only
+        cross-validation is performed to determine ``alpha_``, ``alphas_``, and
+        ``mse_path_``, and predictions are not available.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     alpha_ : float
         The amount of penalization chosen by cross validation.
 
     coef_ : ndarray of shape (n_features,) or (n_targets, n_features)
-        Parameter vector (w in the cost function formula).
+        Parameter vector (w in the cost function formula). Only available if
+        ``refit=True``.
 
     intercept_ : float or ndarray of shape (n_targets,)
-        Independent term in decision function.
+        Independent term in decision function. Only available if
+        ``refit=True``.
 
     mse_path_ : ndarray of shape (n_alphas, n_folds)
         Mean square error for the test set on each fold, varying alpha.
@@ -2155,11 +2171,12 @@ class LassoCV(RegressorMixin, LinearModelCV):
 
     dual_gap_ : float or ndarray of shape (n_targets,)
         The dual gap at the end of the optimization for the optimal alpha
-        (``alpha_``).
+        (``alpha_``). Only available if ``refit=True``.
 
     n_iter_ : int
         Number of iterations run by the coordinate descent solver to reach
-        the specified tolerance for the optimal alpha.
+        the specified tolerance for the optimal alpha. Only available if
+        ``refit=True``.
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
@@ -2233,6 +2250,7 @@ class LassoCV(RegressorMixin, LinearModelCV):
         positive=False,
         random_state=None,
         selection="cyclic",
+        refit=True,
     ):
         super().__init__(
             eps=eps,
@@ -2248,6 +2266,7 @@ class LassoCV(RegressorMixin, LinearModelCV):
             positive=positive,
             random_state=random_state,
             selection=selection,
+            refit=refit,
         )
 
     def _get_estimator(self):
@@ -2390,6 +2409,14 @@ class ElasticNetCV(RegressorMixin, LinearModelCV):
         (setting to 'random') often leads to significantly faster convergence
         especially when tol is higher than 1e-4.
 
+    refit : bool, default=True
+        If set to ``True``, refits the estimator on the whole dataset using the
+        selected regularization parameters. If set to ``False``, only
+        cross-validation is performed to determine ``alpha_``, ``l1_ratio_``,
+        ``alphas_``, and ``mse_path_``, and predictions are not available.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     alpha_ : float
@@ -2400,10 +2427,12 @@ class ElasticNetCV(RegressorMixin, LinearModelCV):
         cross validation.
 
     coef_ : ndarray of shape (n_features,) or (n_targets, n_features)
-        Parameter vector (w in the cost function formula).
+        Parameter vector (w in the cost function formula). Only available if
+        ``refit=True``.
 
     intercept_ : float or ndarray of shape (n_targets, n_features)
-        Independent term in the decision function.
+        Independent term in the decision function. Only available if
+        ``refit=True``.
 
     mse_path_ : ndarray of shape (n_l1_ratio, n_alpha, n_folds)
         Mean square error for the test set on each fold, varying l1_ratio and
@@ -2414,10 +2443,12 @@ class ElasticNetCV(RegressorMixin, LinearModelCV):
 
     dual_gap_ : float
         The dual gaps at the end of the optimization for the optimal alpha.
+        Only available if ``refit=True``.
 
     n_iter_ : int
         Number of iterations run by the coordinate descent solver to reach
-        the specified tolerance for the optimal alpha.
+        the specified tolerance for the optimal alpha. Only available if
+        ``refit=True``.
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
@@ -2506,6 +2537,7 @@ class ElasticNetCV(RegressorMixin, LinearModelCV):
         positive=False,
         random_state=None,
         selection="cyclic",
+        refit=True,
     ):
         self.l1_ratio = l1_ratio
         self.eps = eps
@@ -2521,6 +2553,7 @@ class ElasticNetCV(RegressorMixin, LinearModelCV):
         self.positive = positive
         self.random_state = random_state
         self.selection = selection
+        self.refit = refit
 
     def _get_estimator(self):
         return ElasticNet()
@@ -3110,14 +3143,24 @@ class MultiTaskElasticNetCV(RegressorMixin, LinearModelCV):
         (setting to 'random') often leads to significantly faster convergence
         especially when tol is higher than 1e-4.
 
+    refit : bool, default=True
+        If set to ``True``, refits the estimator on the whole dataset using the
+        selected regularization parameters. If set to ``False``, only
+        cross-validation is performed to determine ``alpha_``, ``l1_ratio_``,
+        ``alphas_``, and ``mse_path_``, and predictions are not available.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     intercept_ : ndarray of shape (n_targets,)
-        Independent term in decision function.
+        Independent term in decision function. Only available if
+        ``refit=True``.
 
     coef_ : ndarray of shape (n_targets, n_features)
         Parameter vector (W in the cost function formula).
         Note that ``coef_`` stores the transpose of ``W``, ``W.T``.
+        Only available if ``refit=True``.
 
     alpha_ : float
         The amount of penalization chosen by cross validation.
@@ -3134,10 +3177,12 @@ class MultiTaskElasticNetCV(RegressorMixin, LinearModelCV):
 
     n_iter_ : int
         Number of iterations run by the coordinate descent solver to reach
-        the specified tolerance for the optimal alpha.
+        the specified tolerance for the optimal alpha. Only available if
+        ``refit=True``.
 
     dual_gap_ : float
         The dual gap at the end of the optimization for the optimal alpha.
+        Only available if ``refit=True``.
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
@@ -3204,6 +3249,7 @@ class MultiTaskElasticNetCV(RegressorMixin, LinearModelCV):
         n_jobs=None,
         random_state=None,
         selection="cyclic",
+        refit=True,
     ):
         self.l1_ratio = l1_ratio
         self.eps = eps
@@ -3217,6 +3263,7 @@ class MultiTaskElasticNetCV(RegressorMixin, LinearModelCV):
         self.n_jobs = n_jobs
         self.random_state = random_state
         self.selection = selection
+        self.refit = refit
 
     def _get_estimator(self):
         return MultiTaskElasticNet()
@@ -3309,14 +3356,24 @@ class MultiTaskLassoCV(RegressorMixin, LinearModelCV):
         (setting to 'random') often leads to significantly faster convergence
         especially when tol is higher than 1e-4.
 
+    refit : bool, default=True
+        If set to ``True``, refits the estimator on the whole dataset using the
+        selected regularization parameter. If set to ``False``, only
+        cross-validation is performed to determine ``alpha_``, ``alphas_``, and
+        ``mse_path_``, and predictions are not available.
+
+        .. versionadded:: 1.11
+
     Attributes
     ----------
     intercept_ : ndarray of shape (n_targets,)
-        Independent term in decision function.
+        Independent term in decision function. Only available if
+        ``refit=True``.
 
     coef_ : ndarray of shape (n_targets, n_features)
         Parameter vector (W in the cost function formula).
         Note that ``coef_`` stores the transpose of ``W``, ``W.T``.
+        Only available if ``refit=True``.
 
     alpha_ : float
         The amount of penalization chosen by cross validation.
@@ -3329,10 +3386,12 @@ class MultiTaskLassoCV(RegressorMixin, LinearModelCV):
 
     n_iter_ : int
         Number of iterations run by the coordinate descent solver to reach
-        the specified tolerance for the optimal alpha.
+        the specified tolerance for the optimal alpha. Only available if
+        ``refit=True``.
 
     dual_gap_ : float
         The dual gap at the end of the optimization for the optimal alpha.
+        Only available if ``refit=True``.
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
@@ -3399,6 +3458,7 @@ class MultiTaskLassoCV(RegressorMixin, LinearModelCV):
         n_jobs=None,
         random_state=None,
         selection="cyclic",
+        refit=True,
     ):
         super().__init__(
             eps=eps,
@@ -3412,6 +3472,7 @@ class MultiTaskLassoCV(RegressorMixin, LinearModelCV):
             n_jobs=n_jobs,
             random_state=random_state,
             selection=selection,
+            refit=refit,
         )
 
     def _get_estimator(self):

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from sklearn.datasets import make_sparse_coded_signal
-from sklearn.exceptions import ConvergenceWarning
+from sklearn.exceptions import ConvergenceWarning, NotFittedError
 from sklearn.linear_model import (
     LinearRegression,
     OrthogonalMatchingPursuit,
@@ -269,3 +269,25 @@ def test_omp_gram_numerical_consistency():
         G.astype(np.float32), Xy.astype(np.float64), n_nonzero_coefs=5
     )
     assert_allclose(coef_32, coef_64)
+
+
+def test_omp_cv_refit_false(monkeypatch):
+    """Check `refit=False` selects `n_nonzero_coefs_` without final refit."""
+    y_1d = y[:, 0]
+    est_refit = OrthogonalMatchingPursuitCV(cv=3, refit=True).fit(X, y_1d)
+    est_no_refit = OrthogonalMatchingPursuitCV(cv=3, refit=False)
+
+    def _fail_refit(*args, **kwargs):
+        raise AssertionError("Final refit should not be called when refit=False")
+
+    monkeypatch.setattr(OrthogonalMatchingPursuit, "fit", _fail_refit)
+    est_no_refit.fit(X, y_1d)
+
+    assert est_no_refit.n_nonzero_coefs_ == est_refit.n_nonzero_coefs_
+    for attr in ("coef_", "intercept_", "n_iter_"):
+        assert not hasattr(est_no_refit, attr)
+
+    with pytest.raises(NotFittedError, match="refit=False"):
+        est_no_refit.predict(X)
+    with pytest.raises(NotFittedError, match="refit=False"):
+        est_no_refit.score(X, y_1d)
