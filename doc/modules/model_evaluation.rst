@@ -88,6 +88,7 @@ mean                :ref:`Gamma deviance <mean_tweedie_deviance>`        strictl
 mean                :ref:`Tweedie deviance <mean_tweedie_deviance>`      depends on ``power``  ``predict``, depends on ``power``
 median              :ref:`absolute error <mean_absolute_error>`          all reals             ``predict``, all reals
 quantile            :ref:`pinball loss <pinball_loss>`                   all reals             ``predict``, all reals
+mean, variance      :ref:`Gaussian log loss <mean_gaussian_log_loss>`    all reals             ``predict`` and ``return_std``, all reals and strictly positive
 mode                no consistent one exists                             reals
 ==================  ===================================================  ====================  =================================
 
@@ -2469,7 +2470,8 @@ The :mod:`sklearn.metrics` module implements several loss, score, and utility
 functions to measure regression performance. Some of those have been enhanced
 to handle the multioutput case: :func:`mean_squared_error`,
 :func:`mean_absolute_error`, :func:`r2_score`,
-:func:`explained_variance_score`, :func:`mean_pinball_loss`, :func:`d2_pinball_score`
+:func:`explained_variance_score`, :func:`mean_pinball_loss`,
+:func:`mean_gaussian_log_loss`, :func:`d2_pinball_score`
 and :func:`d2_absolute_error_score`.
 
 
@@ -3000,6 +3002,86 @@ explained in the example linked below.
   for an example of using the pinball loss to evaluate and tune the
   hyper-parameters of quantile regression models on data with non-symmetric
   noise and outliers.
+
+.. _mean_gaussian_log_loss:
+
+Gaussian log loss
+-----------------
+
+The :func:`mean_gaussian_log_loss` function evaluates regression models that predict
+a mean and a standard deviation for each sample, such as
+:class:`~sklearn.gaussian_process.GaussianProcessRegressor`,
+:class:`~sklearn.linear_model.BayesianRidge` and
+:class:`~sklearn.linear_model.ARDRegression` with ``predict(X, return_std=True)``.
+It is the mean negative log-likelihood of the observed targets under Gaussian
+predictive distributions:
+
+.. math::
+
+  \text{L}(y, \hat{y}, \hat{\sigma}) = \frac{1}{n_\text{samples}}
+  \sum_{i=0}^{n_\text{samples}-1} \left[ \frac{1}{2}\log(2\pi\hat{\sigma}_i^2)
+  + \frac{(y_i - \hat{y}_i)^2}{2\hat{\sigma}_i^2} \right]
+
+Lower values are better. The loss can be negative and has no lower bound. It
+depends on the unit of the target: rescaling the target by a factor `a` adds
+`log(a)`, so only compare models evaluated on the same target.
+
+Unlike :func:`mean_squared_error`, this loss penalizes a standard deviation that is
+too small (overconfident predictions) as well as one that is too large
+(underconfident predictions). With a standard deviation of 1 everywhere, it equals
+`0.5 * log(2 * pi) + 0.5 * MSE`.
+
+The loss `L` defined above is an affine function of the Dawid-Sebastiani score
+(DSS), in the form where lower is better: `DSS = 2 * L - log(2 * pi)`. Both rank
+models identically. The Dawid-Sebastiani score depends on the predictive
+distribution only through its mean and variance, and it is a strictly consistent
+scoring function for that pair on distributions with finite variance, so the loss is
+meaningful without assuming that the predictive distributions are Gaussian
+[Dawid1999]_ [Gneiting2007]_ [Fissler2019]_.
+
+The function takes a standard deviation, not a variance, and cannot detect a
+mistake. If you have a variance `var`, pass `np.sqrt(var)`.
+
+When the targets are noisy, the standard deviation must describe the target
+including observation noise. For
+:class:`~sklearn.gaussian_process.GaussianProcessRegressor`, this means that the
+kernel needs a :class:`~sklearn.gaussian_process.kernels.WhiteKernel` term. The
+noise variance given through the `alpha` parameter is not included in the returned
+standard deviation. With a scalar `alpha` and the default `normalize_y=False`, pass
+`np.sqrt(y_std**2 + alpha)` to include it.
+
+The mean standardized log loss (MSLL) of [RW2006]_ is the difference between this
+loss and the loss of a trivial model that predicts the mean and the standard
+deviation of the training targets. A negative value means that the model is better
+than the trivial model.
+
+  >>> import numpy as np
+  >>> from sklearn.metrics import mean_gaussian_log_loss
+  >>> y_true = [3, -0.5, 2, 7]
+  >>> y_pred = [2.5, 0.0, 2, 8]
+  >>> y_std = np.array([0.5, 0.5, 1.0, 2.0])
+  >>> mean_gaussian_log_loss(y_true, y_pred, y_std)
+  1.026...
+  >>> mean_gaussian_log_loss(y_true, y_pred, 0.1 * y_std)  # overconfident
+  26.56...
+  >>> mean_gaussian_log_loss(y_true, y_pred, 10 * y_std)  # underconfident
+  3.051...
+  >>> y_train = np.array([1.0, 2.0, 4.0, 5.0])
+  >>> trivial = mean_gaussian_log_loss(
+  ...     y_true, np.full(4, y_train.mean()), np.full(4, y_train.std())
+  ... )
+  >>> mean_gaussian_log_loss(y_true, y_pred, y_std) - trivial
+  -1.812...
+
+.. rubric:: References
+
+.. [Dawid1999] A. P. Dawid and P. Sebastiani. :doi:`Coherent dispersion criteria
+    for optimal experimental design <10.1214/aos/1018031101>`.
+    The Annals of Statistics 27(1) (1999), pp. 65-81.
+
+.. [Fissler2019] T. Fissler and J. F. Ziegel. :doi:`Order-sensitivity and
+    equivariance of scoring functions <10.1214/19-EJS1552>`.
+    Electronic Journal of Statistics 13(1) (2019), pp. 1166-1211.
 
 .. _d2_score:
 

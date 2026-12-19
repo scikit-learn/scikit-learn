@@ -786,6 +786,7 @@ API_REFERENCE = {
                     "mean_absolute_error",
                     "mean_absolute_percentage_error",
                     "mean_gamma_deviance",
+                    "mean_gaussian_log_loss",
                     "mean_pinball_loss",
                     "mean_poisson_deviance",
                     "mean_squared_error",
