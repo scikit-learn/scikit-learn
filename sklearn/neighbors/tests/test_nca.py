@@ -20,7 +20,7 @@ from sklearn.neighbors import NeighborhoodComponentsAnalysis
 from sklearn.preprocessing import LabelEncoder
 from sklearn.utils import check_random_state
 from sklearn.utils._testing import assert_allclose
-from sklearn.utils.fixes import CSR_CONTAINERS
+from sklearn.utils.fixes import CSR_CONTAINERS, _scipy_rng_kwarg
 from sklearn.utils.validation import validate_data
 
 rng = check_random_state(0)
@@ -116,7 +116,7 @@ def test_finite_differences(global_random_seed):
         return nca._loss_grad_lbfgs(M, X, mask)[1]
 
     # compare the gradient to a finite difference approximation
-    diff = check_grad(fun, grad, M.ravel())
+    diff = check_grad(fun, grad, M.ravel(), **_scipy_rng_kwarg(None, old_name="seed"))
     assert diff == pytest.approx(0.0, abs=1e-4)
 
 

@@ -38,7 +38,7 @@ from sklearn.utils._testing import (
     skip_if_32bit,
     skip_if_use_threading_backend_with_high_parallelism,
 )
-from sklearn.utils.fixes import CSR_CONTAINERS, LIL_CONTAINERS
+from sklearn.utils.fixes import CSR_CONTAINERS, LIL_CONTAINERS, _scipy_rng_kwarg
 
 x = np.linspace(0, 1, 10)
 xx, yy = np.meshgrid(x, x)
@@ -234,7 +234,10 @@ def test_gradient():
     def grad(params):
         return _kl_divergence(params, P, alpha, n_samples, n_components)[1]
 
-    assert_almost_equal(check_grad(fun, grad, X_embedded.ravel()), 0.0, decimal=5)
+    diff = check_grad(
+        fun, grad, X_embedded.ravel(), **_scipy_rng_kwarg(None, old_name="seed")
+    )
+    assert_almost_equal(diff, 0.0, decimal=5)
 
 
 def test_trustworthiness():

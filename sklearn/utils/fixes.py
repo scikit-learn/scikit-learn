@@ -7,9 +7,11 @@ at which the fix is no longer needed.
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+import math
 import platform
 import struct
 import sys
+from numbers import Integral
 
 import numpy as np
 import scipy
@@ -250,6 +252,27 @@ def _get_additional_lbfgs_options_dict(key, value):
     return {} if sp_version >= parse_version("1.15") else {key: value}
 
 
+# TODO: Remove when Scipy 1.15 is the minimum supported version and pass
+# `rng=...` directly. SciPy 1.15 renamed the `random_state` argument of
+# functions such as `scipy.sparse.linalg.svds` to `rng` (SPEC 7).
+# Since SciPy PR https://github.com/scipy/scipy/pull/26277
+# SciPy warns when `random_state` is used, or when no RNG is passed after the
+# global NumPy RNG was seeded with `np.random.seed`. See
+# https://github.com/scikit-learn/scikit-learn/issues/35770
+def _scipy_rng_kwarg(rng, old_name="random_state"):
+    """Return `{"rng": rng}`, or `{old_name: rng}` for SciPy < 1.15.
+
+    `old_name` is the argument's name before SciPy 1.15, e.g. `"seed"` for
+    `scipy.optimize.check_grad`.
+
+    For SciPy >= 1.15, `rng` is passed to `np.random.default_rng`, so only pass
+    `None` or a `np.random.Generator`: a `np.random.RandomState` instance raises
+    an error with NumPy < 2.2 and gives different random numbers with
+    NumPy >= 2.2.
+    """
+    return {old_name: rng} if SCIPY_VERSION_BELOW_1_15 else {"rng": rng}
+
+
 # TODO: Replace when Scipy 1.12 is the minimum supported version
 #       fixes for transitioning scipy.sparse function names
 if not SCIPY_VERSION_BELOW_1_12:
@@ -266,14 +289,28 @@ if not SCIPY_VERSION_BELOW_1_12:
         rng=None,
         data_sampler=None,
     ):
-        X = scipy.sparse.random_array(
-            shape,
-            density=density,
-            format=format,
-            dtype=dtype,
-            random_state=rng or random_state,
-            data_sampler=data_sampler,
-        )
+        rng = random_state if rng is None else rng
+        if rng is None or isinstance(rng, np.random.Generator):
+            # TODO: Remove when Scipy 1.15 is the minimum supported version and
+            # pass `rng=rng` directly.
+            X = scipy.sparse.random_array(
+                shape,
+                density=density,
+                format=format,
+                dtype=dtype,
+                data_sampler=data_sampler,
+                **_scipy_rng_kwarg(rng),
+            )
+        else:
+            # SciPy's `rng` can't reproduce the random numbers of an int seed or
+            # a `np.random.RandomState`, so sample like `scipy.sparse.random_array`.
+            rng = np.random.RandomState(rng) if isinstance(rng, Integral) else rng
+            n_nonzero = round(density * math.prod(shape))
+            ind = rng.choice(math.prod(shape), size=n_nonzero, replace=False)
+            coords = np.unravel_index(ind, shape, order="F")
+            sampler = rng.uniform if data_sampler is None else data_sampler
+            data = sampler(size=n_nonzero).astype(dtype, copy=False)
+            X = scipy.sparse.coo_array((data, coords), shape=shape).asformat(format)
         _ensure_sparse_index_int32(X)
         return X
 
