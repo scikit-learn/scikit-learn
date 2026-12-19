@@ -128,7 +128,7 @@ class _BaseEncoder(TransformerMixin, BaseEstimator):
                 cats = np.array(cats[order])
                 cats_sorted = np.array(cats, dtype=object)
                 # handling the special case for None
-                cats_sorted[cats_sorted is None] = np.nan
+                cats_sorted[np.equal(cats_sorted, None)] = np.nan
                 self.sorter_categories += np.argsort(
                     cats_sorted.tolist(), kind="stable"
                 ).astype(np.int64)
