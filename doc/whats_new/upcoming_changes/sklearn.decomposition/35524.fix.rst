@@ -1,0 +1,4 @@
+- Fixed an issue with random word selection in
+  :class:`decomposition.LatentDirichletAllocation` where process-based
+  parallelism would choose the same random documents in each step, and threaded
+  parallelism would have inconsistent randomness across different workers.
