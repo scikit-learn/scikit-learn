@@ -14,7 +14,7 @@ from sklearn.utils._testing import (
     assert_array_almost_equal,
     assert_array_equal,
 )
-from sklearn.utils.fixes import CSR_CONTAINERS
+from sklearn.utils.fixes import CSR_CONTAINERS, _scipy_rng_kwarg
 
 
 def make_regression_with_outliers(n_samples=50, n_features=20):
@@ -56,11 +56,12 @@ def test_huber_gradient():
     rng = np.random.RandomState(1)
     X, y = make_regression_with_outliers()
     sample_weight = rng.randint(1, 3, (y.shape[0]))
+    args = (X, y, 0.01, 0.1, sample_weight)
 
-    def loss_func(x, *args):
+    def loss_func(x):
         return _huber_loss_and_gradient(x, *args)[0]
 
-    def grad_func(x, *args):
+    def grad_func(x):
         return _huber_loss_and_gradient(x, *args)[1]
 
     # Check using optimize.check_grad that the gradients are equal.
@@ -70,7 +71,7 @@ def test_huber_gradient():
             w = rng.randn(n_features)
             w[-1] = np.abs(w[-1])
             grad_same = optimize.check_grad(
-                loss_func, grad_func, w, X, y, 0.01, 0.1, sample_weight
+                loss_func, grad_func, w, **_scipy_rng_kwarg(None, old_name="seed")
             )
             assert_almost_equal(grad_same, 1e-6, 4)
 
