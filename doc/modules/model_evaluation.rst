@@ -1737,10 +1737,10 @@ class with the greater label for each output.
 And the decision values do not require such processing.
 
   >>> from sklearn.linear_model import RidgeClassifierCV
-  >>> clf = RidgeClassifierCV().fit(X, y)
+  >>> clf = RidgeClassifierCV(alphas=np.logspace(-6, 6, 13)).fit(X, y)
   >>> y_score = clf.decision_function(X)
   >>> roc_auc_score(y, y_score, average=None)
-  array([0.82, 0.85, 0.93, 0.87, 0.94])
+  array([0.82, 0.84, 0.93, 0.87, 0.94])
 
 .. rubric:: Examples
 

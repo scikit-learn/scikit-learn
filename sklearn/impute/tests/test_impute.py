@@ -689,6 +689,10 @@ def test_iterative_imputer_imputation_order(imputation_order):
 @pytest.mark.parametrize(
     "estimator", [None, DummyRegressor(), BayesianRidge(), ARDRegression(), RidgeCV()]
 )
+@pytest.mark.filterwarnings(
+    "ignore:The optimal value for the regularization"
+    ":sklearn.exceptions.ConvergenceWarning"
+)
 def test_iterative_imputer_estimators(estimator):
     rng = np.random.RandomState(0)
 
