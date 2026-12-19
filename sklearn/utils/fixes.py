@@ -250,6 +250,22 @@ def _get_additional_lbfgs_options_dict(key, value):
     return {} if sp_version >= parse_version("1.15") else {key: value}
 
 
+# TODO: Remove when Scipy 1.15 is the minimum supported version and pass
+# `rng=...` directly. SciPy 1.15 renamed the `random_state` argument of
+# functions such as `scipy.sparse.linalg.svds` to `rng` (SPEC 7).
+# Since SciPy PR https://github.com/scipy/scipy/pull/26277
+# SciPy warns when `random_state` is used, or when no RNG is passed after the
+# global NumPy RNG was seeded with `np.random.seed`. See
+# https://github.com/scikit-learn/scikit-learn/issues/35770
+def _scipy_rng_kwarg(rng):
+    """Return `{"rng": rng}`, or `{"random_state": rng}` for SciPy < 1.15.
+
+    For SciPy >= 1.15, `rng` is passed to `np.random.default_rng`, so it must
+    not be a `np.random.RandomState` instance.
+    """
+    return {"random_state": rng} if SCIPY_VERSION_BELOW_1_15 else {"rng": rng}
+
+
 # TODO: Replace when Scipy 1.12 is the minimum supported version
 #       fixes for transitioning scipy.sparse function names
 if not SCIPY_VERSION_BELOW_1_12:
