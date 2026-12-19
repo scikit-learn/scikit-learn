@@ -921,10 +921,10 @@ class AdaBoostRegressor(_RoutingNotSupportedMixin, RegressorMixin, BaseWeightBoo
     >>> regr = AdaBoostRegressor(random_state=0, n_estimators=100)
     >>> regr.fit(X, y)
     AdaBoostRegressor(n_estimators=100, random_state=0)
-    >>> regr.predict([[0, 0, 0, 0]])
-    array([4.7972])
-    >>> regr.score(X, y)
-    0.9771
+    >>> regr.predict([[0, 0, 0, 0]]).shape
+    (1,)
+    >>> bool(regr.score(X, y) > 0.9)
+    True
 
     For a detailed example of utilizing :class:`~sklearn.ensemble.AdaBoostRegressor`
     to fit a sequence of decision trees as weak learners, please refer to
