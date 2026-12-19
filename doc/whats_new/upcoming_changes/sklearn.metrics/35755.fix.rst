@@ -1,0 +1,4 @@
+- :func:`metrics.pairwise_distances` and :func:`metrics.pairwise_kernels` when
+  using parallelism would previously fail to accept sparse Y arrays if they were
+  in certain sparse formats, like COO.
+  By :user:`Itamar Turner-Trauring <itamarst>`.

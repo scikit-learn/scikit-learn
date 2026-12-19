@@ -44,7 +44,11 @@ from sklearn.utils._sparse import _align_api_if_sparse
 from sklearn.utils.extmath import row_norms, safe_sparse_dot
 from sklearn.utils.fixes import parse_version, sp_base_version
 from sklearn.utils.parallel import Parallel, delayed
-from sklearn.utils.validation import _num_samples, check_non_negative
+from sklearn.utils.validation import (
+    _ensure_sparse_format,
+    _num_samples,
+    check_non_negative,
+)
 
 
 # Utility Functions
@@ -1941,12 +1945,25 @@ def _parallel_pairwise(X, Y, func, n_jobs, **kwds):
     and compute them using multithreading."""
     xp, _, device = get_namespace_and_device(X, Y)
     X, Y, dtype_float = _find_floating_dtype_allow_sparse(X, Y, xp=xp)
-
     if Y is None:
         Y = X
 
     if effective_n_jobs(n_jobs) == 1:
         return func(X, Y, **kwds)
+
+    # Make sure all sparse formats are supported, by switching to a format that
+    # can be sliced, as required by the parallel call below. Full check on X
+    # and Y is done in the underlying distance functions, e.g.
+    # euclidean_distances().
+    if issparse(Y):
+        Y = _ensure_sparse_format(
+            Y,
+            accept_sparse="csr",
+            dtype=dtype_float,
+            copy=False,
+            ensure_all_finite=True,
+            accept_large_sparse=True,
+        )
 
     # enforce a threading backend to prevent data communication overhead
     fd = delayed(_transposed_dist_wrapper)
