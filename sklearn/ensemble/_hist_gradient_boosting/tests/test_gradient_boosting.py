@@ -1394,19 +1394,19 @@ def test_class_weights():
     clf = HistGradientBoostingClassifier(
         min_samples_leaf=2, random_state=0, max_depth=2
     )
-    sample_weight = np.ones(shape=(n_samples))
-    sample_weight[y_is_1] = 3.0
-    clf.fit(X, y, sample_weight=sample_weight)
+    y_str = np.array(["a", "b"])[y]
+    sample_weight = np.array([1.0, 3.0])[y]
+    clf.fit(X, y_str, sample_weight=sample_weight)
 
-    class_weight = {0: 1.0, 1: 3.0}
+    class_weight = {"a": 1.0, "b": 3.0}
     clf_class_weighted = clone(clf).set_params(class_weight=class_weight)
-    clf_class_weighted.fit(X, y)
+    clf_class_weighted.fit(X, y_str)
 
     assert_allclose(clf.decision_function(X), clf_class_weighted.decision_function(X))
 
     # Check that sample_weight and class_weight are multiplicative
-    clf.fit(X, y, sample_weight=sample_weight**2)
-    clf_class_weighted.fit(X, y, sample_weight=sample_weight)
+    clf.fit(X, y_str, sample_weight=sample_weight**2)
+    clf_class_weighted.fit(X, y_str, sample_weight=sample_weight)
     assert_allclose(clf.decision_function(X), clf_class_weighted.decision_function(X))
 
     # Make imbalanced dataset
