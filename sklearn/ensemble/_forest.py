@@ -37,10 +37,12 @@ Single and multi-output problems are both handled.
 
 import threading
 from abc import ABCMeta, abstractmethod
+from contextlib import closing, nullcontext
 from numbers import Integral
 from warnings import warn
 
 import numpy as np
+from joblib.parallel import get_active_backend
 from scipy.sparse import hstack as sparse_hstack
 from scipy.sparse import issparse
 
@@ -52,6 +54,7 @@ from sklearn.base import (
     _fit_context,
     is_classifier,
 )
+from sklearn.callback import CallbackSupportMixin, with_callbacks
 from sklearn.ensemble._base import BaseEnsemble, _partition_estimators
 from sklearn.ensemble._bootstrap import _get_n_samples_bootstrap
 from sklearn.exceptions import DataConversionWarning
@@ -140,6 +143,9 @@ def _parallel_build_trees(
     verbose=0,
     class_weight=None,
     n_samples_bootstrap=None,
+    missing_values_in_feature_mask=None,
+    categorical_counts=None,
+    return_index=False,
 ):
     """
     Private function used to fit a single tree in parallel."""
@@ -163,10 +169,11 @@ def _parallel_build_trees(
     else:
         tree._fit_validated(X, y, sample_weight, **fit_kwargs)
 
-    return tree
+    return (tree_idx, tree) if return_index else tree
 
 
 class BaseForest(
+    CallbackSupportMixin, MultiOutputMixin, BaseEnsemble, metaclass=ABCMeta,
     _TreeInputValidationMixin, MultiOutputMixin, BaseEnsemble, metaclass=ABCMeta
 ):
     """
@@ -206,6 +213,7 @@ class BaseForest(
         warm_start=False,
         class_weight=None,
         max_samples=None,
+        max_iter,
     ):
         super().__init__(
             estimator=estimator,
@@ -221,6 +229,22 @@ class BaseForest(
         self.warm_start = warm_start
         self.class_weight = class_weight
         self.max_samples = max_samples
+        self.max_iter = max_iter
+
+    def set_callbacks(self, *callbacks):
+        """Set callbacks for the estimator.
+
+        Parameters
+        ----------
+        *callbacks : callback instances
+            The callbacks to set.
+
+        Returns
+        -------
+        self : estimator instance
+            The estimator instance itself.
+        """
+        return super().set_callbacks(*callbacks)
 
     def apply(self, X):
         """
@@ -286,6 +310,7 @@ class BaseForest(
 
         return sparse_hstack(indicators).tocsr(), n_nodes_ptr
 
+    @with_callbacks
     @_fit_context(prefer_skip_nested_validation=True)
     def fit(self, X, y, sample_weight=None):
         """
@@ -314,6 +339,12 @@ class BaseForest(
         self : object
             Fitted estimator.
         """
+
+        callback_X, callback_y = X, y
+        callback_metadata = (
+            {"sample_weight": sample_weight} if sample_weight is not None else None
+        )
+
         # Validate or convert input data
         X, y, sample_weight, fit_kwargs = self._validate_and_preprocess_input(
             X, y, sample_weight, reset=True, check_input=True
@@ -326,6 +357,76 @@ class BaseForest(
                 "Refitting would re-encode categories and invalidate splits "
                 "learned by trees from earlier iterations."
             )
+
+        if has_categorical:
+            if issparse(X):
+                raise NotImplementedError(
+                    "Categorical features not supported with sparse inputs"
+                )
+            # Capture feature names on the original dataframe-like input before
+            # categorical encoding converts X to a NumPy array.
+            validate_data(
+                self,
+                X,
+                y,
+                multi_output=True,
+                reset=True,
+                skip_check_array=True,
+            )
+            X = self._preprocess_X(X, reset=True)
+            # Feature names were already stored from the original dataframe above.
+            # Encoding turns X into a plain ndarray with no names.
+            # validate_data(reset=True) would treat that as "no feature names"
+            # and delete feature_names_in_.
+            X, y = validate_data(
+                self,
+                X,
+                y,
+                multi_output=True,
+                dtype=np.float32,
+                ensure_all_finite=False,
+                reset=False,
+            )
+        else:
+            self._categorical_encoder = None
+            self._preprocessor = None
+            self._categorical_counts = None
+            X, y = validate_data(
+                self,
+                X,
+                y,
+                multi_output=True,
+                accept_sparse="csc",
+                dtype=np.float32,
+                ensure_all_finite=False,
+            )
+        n_existing = len(getattr(self, "estimators_", [])) if self.warm_start else 0
+        callback_ctx = self._init_callback_context(
+            max_subtasks=max(self.n_estimators - n_existing, 0),
+            sequential_subtasks=False,
+        )
+        callback_ctx.call_on_fit_task_begin(
+            estimator=self, X=callback_X, y=callback_y, metadata=callback_metadata
+        )
+
+        # _compute_missing_values_in_feature_mask checks if X has missing values and
+        # will raise an error if the underlying tree base estimator can't handle missing
+        # values. Only the criterion is required to determine if the tree supports
+        # missing values.
+        estimator = type(self.estimator)(criterion=self.criterion)
+        missing_values_in_feature_mask = (
+            estimator._compute_missing_values_in_feature_mask(
+                X, estimator_name=self.__class__.__name__
+            )
+        )
+
+        if sample_weight is not None:
+            sample_weight = _check_sample_weight(sample_weight, X)
+
+        if issparse(X):
+            # Pre-sort indices to avoid that each individual tree of the
+            # ensemble sorts the indices.
+            X.sort_indices()
 
         y = np.atleast_1d(y)
         if y.ndim == 2 and y.shape[1] == 1:
@@ -421,10 +522,36 @@ class BaseForest(
             # that case. However, for joblib 0.12+ we respect any
             # parallel_backend contexts set at a higher level,
             # since correctness does not rely on using threads.
-            trees = Parallel(
+            has_callbacks = bool(getattr(self, "_skl_callbacks", []))
+            stream_results = (
+                has_callbacks
+                and get_active_backend(prefer="threads")[0].supports_return_generator
+            )
+            if has_callbacks:
+                if not stream_results:
+                    warn(
+                        "The active parallel backend does not support streaming tree "
+                        "results; tree completion callbacks will run after all trees "
+                        "have been built.",
+                        UserWarning,
+                    )
+                tree_contexts = [
+                    callback_ctx.subcontext(task_name="tree", task_id=i)
+                    for i in range(len(trees))
+                ]
+                for tree_ctx in tree_contexts:
+                    tree_ctx.call_on_fit_task_begin(
+                        estimator=self,
+                        X=callback_X,
+                        y=callback_y,
+                        metadata=callback_metadata,
+                    )
+
+            results = Parallel(
                 n_jobs=self.n_jobs,
                 verbose=self.verbose,
                 prefer="threads",
+                return_as="generator_unordered" if stream_results else "list",
             )(
                 delayed(_parallel_build_trees)(
                     t,
@@ -438,9 +565,35 @@ class BaseForest(
                     verbose=self.verbose,
                     class_weight=self.class_weight,
                     n_samples_bootstrap=n_samples_bootstrap,
+                    missing_values_in_feature_mask=missing_values_in_feature_mask,
+                    categorical_counts=self._categorical_counts,
+                    return_index=has_callbacks,
                 )
                 for i, t in enumerate(trees)
             )
+
+            if has_callbacks:
+                built_trees = [None] * len(trees)
+                warned_stop = False
+                with closing(results) if stream_results else nullcontext(results):
+                    for i, tree in results:
+                        built_trees[i] = tree
+                        stop = tree_contexts[i].call_on_fit_task_end(
+                            estimator=self,
+                            X=callback_X,
+                            y=callback_y,
+                            metadata=callback_metadata,
+                        )
+                        if stop and not warned_stop:
+                            warn(
+                                "Stopping forest fitting from a tree callback is not "
+                                "supported when trees are built in parallel.",
+                                UserWarning,
+                            )
+                            warned_stop = True
+                trees = built_trees
+            else:
+                trees = results
 
             # Collect newly grown trees
             self.estimators_.extend(trees)
@@ -474,6 +627,16 @@ class BaseForest(
         if hasattr(self, "classes_") and self.n_outputs_ == 1:
             self.n_classes_ = self.n_classes_[0]
             self.classes_ = self.classes_[0]
+
+        callback_ctx.call_on_fit_task_end(
+            estimator=self,
+            X=callback_X,
+            y=callback_y,
+            metadata=callback_metadata,
+            reconstruction_attributes=(
+                None if isinstance(self, TransformerMixin) else {}
+            ),
+        )
 
         return self
 
@@ -681,6 +844,7 @@ class ForestClassifier(ClassifierMixin, BaseForest, metaclass=ABCMeta):
         warm_start=False,
         class_weight=None,
         max_samples=None,
+        max_iter=None,
     ):
         super().__init__(
             estimator=estimator,
@@ -694,6 +858,7 @@ class ForestClassifier(ClassifierMixin, BaseForest, metaclass=ABCMeta):
             warm_start=warm_start,
             class_weight=class_weight,
             max_samples=max_samples,
+            max_iter=max_iter,
         )
 
     @staticmethod
@@ -966,6 +1131,7 @@ class ForestRegressor(RegressorMixin, BaseForest, metaclass=ABCMeta):
         verbose=0,
         warm_start=False,
         max_samples=None,
+        max_iter=None,
     ):
         super().__init__(
             estimator,
@@ -978,6 +1144,7 @@ class ForestRegressor(RegressorMixin, BaseForest, metaclass=ABCMeta):
             verbose=verbose,
             warm_start=warm_start,
             max_samples=max_samples,
+            max_iter=max_iter,
         )
 
     def predict(self, X):
@@ -2923,6 +3090,7 @@ class RandomTreesEmbedding(TransformerMixin, BaseForest):
         random_state=None,
         verbose=0,
         warm_start=False,
+        max_iter=None,
     ):
         super().__init__(
             estimator=ExtraTreeRegressor(),
@@ -2945,6 +3113,7 @@ class RandomTreesEmbedding(TransformerMixin, BaseForest):
             verbose=verbose,
             warm_start=warm_start,
             max_samples=None,
+            max_iter=max_iter,
         )
 
         self.max_depth = max_depth
