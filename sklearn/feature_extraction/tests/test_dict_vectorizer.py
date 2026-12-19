@@ -40,6 +40,21 @@ def test_dictvectorizer(sparse, dtype, sort, iterable):
         assert v.feature_names_ == sorted(v.feature_names_)
 
 
+@pytest.mark.parametrize("fit_transform", [True, False])
+def test_dict_vectorizer_sparse_zeros(fit_transform):
+    # Non-regression test for #14718
+    data = [{"a": 1, "b": 1, "c": 0}, {"a": 0, "b": 1, "c": 1}]
+    vectorizer = DictVectorizer()
+    if fit_transform:
+        result = vectorizer.fit_transform(data)
+    else:
+        result = vectorizer.fit(data).transform(data)
+
+    assert_array_equal(vectorizer.get_feature_names_out(), ["a", "b", "c"])
+    assert_array_equal(result.toarray(), [[1, 1, 0], [0, 1, 1]])
+    assert result.nnz == 4
+
+
 def test_feature_selection():
     # make two feature dicts with two useful features and a bunch of useless
     # ones, in terms of chi2
