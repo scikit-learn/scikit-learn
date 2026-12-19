@@ -17,6 +17,7 @@ from sklearn._loss.loss import HalfSquaredError
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model._base import _pre_fit
 from sklearn.linear_model._cd_fast import (
+    GAP_CHECK_FREQ,
     enet_coordinate_descent,
     enet_coordinate_descent_gram,
     enet_coordinate_descent_multinomial,
@@ -1207,11 +1208,11 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
         # Yuan, Ho, Lin (2012).
         if n_inner_iter == 0:
             self.inner_tol *= 0.1
-        elif n_inner_iter <= 4:  # Yuan, Ho, Lin (2012) use n_inner_iter <= 1
+        elif n_inner_iter <= GAP_CHECK_FREQ:
+            # The inner solver stopped at its first opportunity, i.e. at the latest at
+            # its first periodic check of the dual gap. Without tightening, the outer
+            # iterations can stall. Yuan, Ho, Lin (2012) use n_inner_iter <= 1.
             self.inner_tol *= 0.25
-        # TODO(newton-cd): Check if the following improves convergence
-        # elif n_inner_iter <= 8:
-        #     self.inner_tol *= 0.5
 
         if self.verbose >= 2:
             print(
@@ -1564,11 +1565,11 @@ class NewtonCDSolver(NewtonSolver):
         # Yuan, Ho, Lin (2012).
         if n_inner_iter == 0:
             self.inner_tol *= 0.1
-        elif n_inner_iter <= 4:  # Yuan, Ho, Lin (2012) use n_inner_iter <= 1
+        elif n_inner_iter <= GAP_CHECK_FREQ:
+            # The inner solver stopped at its first opportunity, i.e. at the latest at
+            # its first periodic check of the dual gap. Without tightening, the outer
+            # iterations can stall. Yuan, Ho, Lin (2012) use n_inner_iter <= 1.
             self.inner_tol *= 0.25
-        # elif n_inner_iter <= 8:
-        #     # TODO(newton-cd): Check if this improves convergence
-        #     self.inner_tol *= 0.5
 
         if self.verbose >= 2:
             print(

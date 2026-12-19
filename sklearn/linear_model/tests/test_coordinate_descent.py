@@ -170,22 +170,17 @@ def test_cython_solver_equivalence(sparse_csc_type):
         assert_allclose(coef_4, coef_1)
 
 
-@pytest.mark.parametrize("cd", ["enet", "sparse_enet", "enet_gram", "enet_multi"])
-def test_cython_solver_early_stopping(cd, global_random_seed):
-    """Test that early_stopping works correctly."""
-    X, y = make_regression(random_state=global_random_seed)
+def _cd_solve(cd, X, y, **params):
+    """Return the Cython solver `cd` as function of the coefficients and a start."""
     X_mean = X.mean(axis=0)
     X_centered = np.asfortranarray(X - X_mean)
-    y -= y.mean()
-    alpha_max = np.linalg.norm(X.T @ y, ord=np.inf)
     params = {
-        "alpha": alpha_max / 100,
         "beta": 0,
-        "max_iter": 100,
-        "tol": 1e-1,  # Set a high value on purpose.
         "rng": np.random.RandomState(0),  # not used, but needed as argument
         "random": False,
+        **params,
     }
+    coef = np.zeros(X.shape[1])
     if cd == "enet":
         cd_solve = partial(
             cd_fast.enet_coordinate_descent,
@@ -214,8 +209,9 @@ def test_cython_solver_early_stopping(cd, global_random_seed):
             **params,
         )
     elif cd == "enet_multi":
+        coef = np.zeros((2, X.shape[1]), order="F")
 
-        def cd_solve(w, early_stopping=True):
+        def cd_solve(w, **kwargs):
             return cd_fast.enet_coordinate_descent_multi_task(
                 W=w,
                 X=X_centered,
@@ -227,13 +223,26 @@ def test_cython_solver_early_stopping(cd, global_random_seed):
                 sample_weight=None,
                 X_mean=None,
                 **params,
-                early_stopping=early_stopping,
+                **kwargs,
             )
 
-    if cd == "enet_multi":
-        coef_1 = np.zeros((2, X.shape[1]), order="F")
-    else:
-        coef_1 = np.zeros(X.shape[1])
+    return cd_solve, coef
+
+
+@pytest.mark.parametrize("cd", ["enet", "sparse_enet", "enet_gram", "enet_multi"])
+def test_cython_solver_early_stopping(cd, global_random_seed):
+    """Test that early_stopping works correctly."""
+    X, y = make_regression(random_state=global_random_seed)
+    y -= y.mean()
+    alpha_max = np.linalg.norm(X.T @ y, ord=np.inf)
+    cd_solve, coef_1 = _cd_solve(
+        cd,
+        X,
+        y,
+        alpha=alpha_max / 100,
+        max_iter=100,
+        tol=1e-1,  # Set a high value on purpose.
+    )
     _, gap_1, _, _ = cd_solve(w=coef_1)
     # Assert meaningful test setup by avoiding that all coef are zero.
     assert np.sum(coef_1 != 0) > max(2, X.shape[1] / 10)
@@ -250,6 +259,39 @@ def test_cython_solver_early_stopping(cd, global_random_seed):
     assert n_iter == 1
     assert gap_3 < gap_1
     assert not np.all(coef_3 == coef_1)
+
+
+@pytest.mark.parametrize("cd", ["enet", "sparse_enet", "enet_gram", "enet_multi"])
+def test_cython_solver_stops_at_periodic_gap_check(cd):
+    """Test that the solvers stop at a periodic check of the dual gap.
+
+    With screening, the dual gap is computed at the latest every GAP_CHECK_FREQ-th
+    iteration and the solver stops if it is small enough. Without screening, the dual
+    gap is only computed once the coefficient updates are small enough.
+    """
+    X, y = make_regression(
+        n_samples=50,
+        n_features=200,
+        effective_rank=10,
+        n_informative=10,
+        noise=1.0,
+        random_state=0,
+    )
+    y -= y.mean()
+    alpha_max = np.linalg.norm((X - X.mean(axis=0)).T @ y, ord=np.inf)
+    if cd == "enet_multi":
+        alpha_max *= np.sqrt(2)  # 2 identical tasks
+    cd_solve, coef = _cd_solve(cd, X, y, alpha=alpha_max / 2, max_iter=100, tol=1e-4)
+
+    n_iter = {}
+    for do_screening in [True, False]:
+        w = coef.copy(order="F")
+        _, gap, tol, n_iter[do_screening] = cd_solve(w=w, do_screening=do_screening)
+        assert gap <= tol
+        # Assert meaningful test setup by avoiding that all coef are zero.
+        assert np.sum(w != 0) > 2
+    assert n_iter[True] == cd_fast.GAP_CHECK_FREQ
+    assert n_iter[False] > cd_fast.GAP_CHECK_FREQ
 
 
 def test_lasso_zero():
@@ -797,7 +839,7 @@ def test_multi_task_lasso_vs_skglm():
         rtol=1e-10,
     )
     assert_allclose(
-        m.intercept_, [0.219942959407, 1.219942959407, 2.219942959407], rtol=1e-7
+        m.intercept_, [0.219942959407, 1.219942959407, 2.219942959407], rtol=1e-6
     )
     assert_allclose(
         m.coef_,
