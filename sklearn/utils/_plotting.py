@@ -1,7 +1,6 @@
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 import warnings
-from collections.abc import Mapping
 
 import numpy as np
 
@@ -105,37 +104,22 @@ class _BinaryClassifierCurveDisplayMixin:
         check_consistent_length(X, y, sample_weight)
 
     @staticmethod
-    def _get_legend_metric(curve_kwargs, n_curves, metric):
-        """Generate legend information dictionary and expand `metric` if required."""
-        if not isinstance(curve_kwargs, list) and n_curves > 1:
-            if metric:
-                legend_metric = {"mean": np.mean(metric), "std": np.std(metric)}
-            else:
-                legend_metric = {"mean": None, "std": None}
-        else:
-            metric = metric if metric is not None else [None] * n_curves
-            legend_metric = {"metric": metric}
-        return metric, legend_metric
+    def _get_legend_label(metric, name, metric_name, std=None):
+        """Format label "name (metric_name = metric +/- std)", omitting if None."""
+        if metric is None:
+            return name
+        summary = f"{metric_name} = {metric:0.2f}"
+        if std is not None:
+            summary += f" +/- {std:0.2f}"
+        return summary if name is None else f"{name} ({summary})"
 
-    @staticmethod
-    def _get_legend_label(curve_legend_metric, curve_name, legend_metric_name):
-        """Helper to get legend label using `name` and `legend_metric`"""
-        if curve_legend_metric is not None and curve_name is not None:
-            label = f"{curve_name} ({legend_metric_name} = {curve_legend_metric:0.2f})"
-        elif curve_legend_metric is not None:
-            label = f"{legend_metric_name} = {curve_legend_metric:0.2f}"
-        elif curve_name is not None:
-            label = curve_name
-        else:
-            label = None
-        return label
-
-    @staticmethod
+    @classmethod
     def _validate_curve_kwargs(
+        cls,
         n_curves,
         name,
-        legend_metric,
-        legend_metric_name,
+        metric,
+        metric_name,
         curve_kwargs,
         default_curve_kwargs=None,
         default_multi_curve_kwargs=None,
@@ -144,20 +128,25 @@ class _BinaryClassifierCurveDisplayMixin:
     ):
         """Get validated line kwargs for each curve.
 
+        When `n_curves > 1` and `curve_kwargs` is not a list, all curves share the
+        same appearance, so a single legend entry is created (on the first curve)
+        summarising `metric` as mean +/- std. Otherwise each curve gets its own
+        legend entry.
+
         Parameters
         ----------
         n_curves : int
             Number of curves.
 
-        name : list of str or None
+        name : str, list of str or None
             Name for labeling legend entries.
 
-        legend_metric : dict
-            Dictionary with "mean" and "std" keys, or "metric" key of metric
-            values for each curve. If None, "label" will not contain metric values.
+        metric : list of float or None
+            Metric value for each curve. If None, labels will not contain metric
+            values.
 
-        legend_metric_name : str
-            Name of the summary value provided in `legend_metrics`.
+        metric_name : str
+            Name of the metric, used in the legend label.
 
         curve_kwargs : dict or list of dict or None
             Dictionary with keywords passed to the matplotlib's `plot` function
@@ -179,97 +168,81 @@ class _BinaryClassifierCurveDisplayMixin:
 
         **kwargs : dict
             Deprecated. Keyword arguments to be passed to matplotlib's `plot`.
+
+        Returns
+        -------
+        curve_kwargs : list of dict
+            Validated kwargs, including "label", for each curve.
         """
-        # TODO: Remove once kwargs deprecated on all displays
-        if curve_kwargs and kwargs:
-            raise ValueError(
-                "Cannot provide both `curve_kwargs` and `kwargs`. `**kwargs` is "
-                f"deprecated and will be removed in {removed_version}. Pass all "
-                "matplotlib arguments to `curve_kwargs` as a dictionary."
-            )
-        if kwargs:
-            warnings.warn(
-                f"`**kwargs` is deprecated and will be removed in {removed_version}. "
-                "Pass all matplotlib arguments to `curve_kwargs` as a dictionary "
-                "instead.",
-                FutureWarning,
-            )
-            curve_kwargs = kwargs
+        curve_kwargs = _check_deprecated_curve_kwargs(
+            curve_kwargs, kwargs, removed_version
+        )
 
-        if isinstance(curve_kwargs, list) and len(curve_kwargs) != n_curves:
-            raise ValueError(
-                f"`curve_kwargs` must be None, a dictionary or a list of length "
-                f"{n_curves}. Got: {curve_kwargs}."
-            )
-
-        # Ensure valid `name` and `curve_kwargs` combination.
-        if (
-            isinstance(name, list)
-            and len(name) != 1
-            and not isinstance(curve_kwargs, list)
-        ):
-            raise ValueError(
-                "To avoid labeling individual curves that have the same appearance, "
-                f"`curve_kwargs` should be a list of {n_curves} dictionaries. "
-                "Alternatively, set `name` to `None` or a single string to label "
-                "a single legend entry for all curves."
-            )
-
-        # Ensure `name` is of the correct length
-        if isinstance(name, str):
-            name = [name]
-        if isinstance(name, list) and len(name) == 1:
-            name = name * n_curves
-        name = [None] * n_curves if name is None else name
-
-        # Ensure `curve_kwargs` is of correct length
-        if isinstance(curve_kwargs, Mapping):
-            curve_kwargs = [curve_kwargs] * n_curves
-        elif curve_kwargs is None:
-            curve_kwargs = [{}] * n_curves
-
-        if default_curve_kwargs is None:
-            default_curve_kwargs = {}
-        if default_multi_curve_kwargs is None:
-            default_multi_curve_kwargs = {}
-
-        if n_curves > 1:
-            default_curve_kwargs.update(default_multi_curve_kwargs)
-
-        labels = []
-        if "mean" in legend_metric:
-            label_aggregate = _BinaryClassifierCurveDisplayMixin._get_legend_label(
-                legend_metric["mean"], name[0], legend_metric_name
-            )
-            # Note: "std" always `None` when "mean" is `None` - no metric value added
-            # to label in this case
-            if legend_metric["std"] is not None:
-                # Add the "+/- std" to the end (in brackets if name provided)
-                if name[0] is not None:
-                    label_aggregate = (
-                        label_aggregate[:-1] + f" +/- {legend_metric['std']:0.2f})"
-                    )
-                else:
-                    label_aggregate = (
-                        label_aggregate + f" +/- {legend_metric['std']:0.2f}"
-                    )
-            # Add `label` for first curve only, set to `None` for remaining curves
-            labels.extend([label_aggregate] + [None] * (n_curves - 1))
-        else:
-            for curve_legend_metric, curve_name in zip(legend_metric["metric"], name):
-                labels.append(
-                    _BinaryClassifierCurveDisplayMixin._get_legend_label(
-                        curve_legend_metric, curve_name, legend_metric_name
-                    )
+        per_curve_style = isinstance(curve_kwargs, list)
+        if per_curve_style:
+            if len(curve_kwargs) != n_curves:
+                raise ValueError(
+                    "`curve_kwargs` must be None, a dictionary or a list of length "
+                    f"{n_curves}. Got: {curve_kwargs}."
                 )
+        else:
+            if isinstance(name, list) and len(name) != 1:
+                raise ValueError(
+                    "To avoid labeling individual curves that have the same "
+                    f"appearance, `curve_kwargs` should be a list of {n_curves} "
+                    "dictionaries. Alternatively, set `name` to `None` or a single "
+                    "string to label a single legend entry for all curves."
+                )
+            curve_kwargs = [curve_kwargs or {}] * n_curves
 
-        curve_kwargs_ = [
-            _validate_style_kwargs(
-                {"label": label, **default_curve_kwargs}, curve_kwargs[fold_idx]
-            )
-            for fold_idx, label in enumerate(labels)
+        if isinstance(name, list) and len(name) == 1:
+            name = name[0]
+        names = name if isinstance(name, list) else [name] * n_curves
+
+        defaults = {**(default_curve_kwargs or {})}
+        if n_curves > 1:
+            defaults.update(default_multi_curve_kwargs or {})
+
+        # Multiple curves but single summary legend entry, on the first curve only
+        if n_curves > 1 and not per_curve_style:
+            if metric is not None:
+                mean, std = np.mean(metric), np.std(metric)
+            else:
+                mean, std = None, None
+            labels = [cls._get_legend_label(mean, names[0], metric_name, std)]
+            labels += [None] * (n_curves - 1)
+        else:
+            # Single curve, or per curve legend entries
+            metrics = metric if metric is not None else [None] * n_curves
+            labels = [
+                cls._get_legend_label(curve_metric, curve_name, metric_name)
+                for curve_metric, curve_name in zip(metrics, names)
+            ]
+
+        return [
+            _validate_style_kwargs({"label": label, **defaults}, kw)
+            for label, kw in zip(labels, curve_kwargs)
         ]
-        return curve_kwargs_
+
+
+# TODO: Remove once kwargs deprecated on all displays
+def _check_deprecated_curve_kwargs(curve_kwargs, kwargs, removed_version):
+    """Return `curve_kwargs`, falling back to deprecated `**kwargs` with a warning."""
+    if not kwargs:
+        return curve_kwargs
+    if curve_kwargs:
+        raise ValueError(
+            "Cannot provide both `curve_kwargs` and `kwargs`. `**kwargs` is "
+            f"deprecated and will be removed in {removed_version}. Pass all "
+            "matplotlib arguments to `curve_kwargs` as a dictionary."
+        )
+    warnings.warn(
+        f"`**kwargs` is deprecated and will be removed in {removed_version}. "
+        "Pass all matplotlib arguments to `curve_kwargs` as a dictionary "
+        "instead.",
+        FutureWarning,
+    )
+    return kwargs
 
 
 def _validate_score_name(score_name, scoring, negate_score):
