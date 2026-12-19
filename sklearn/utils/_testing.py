@@ -1366,6 +1366,9 @@ def _array_api_for_tests(array_namespace, device_name=None, dtype_name=None):
     if os.environ.get("SCIPY_ARRAY_API") is None:
         raise SkipTest("SCIPY_ARRAY_API is not set: not checking array_api input")
 
+    if array_namespace == "cupy" and not array_mod.cuda.is_available():
+        raise SkipTest("CuPy test requires cuda, which is not available")
+
     from sklearn.externals.array_api_compat import get_namespace
 
     # First create an array using the chosen array module and then get the
@@ -1415,11 +1418,6 @@ def _array_api_for_tests(array_namespace, device_name=None, dtype_name=None):
             raise SkipTest(
                 "Skipping XPU device test because no XPU device is available"
             )
-    elif array_namespace == "cupy":  # pragma: nocover
-        import cupy
-
-        if cupy.cuda.runtime.getDeviceCount() == 0:
-            raise SkipTest("CuPy test requires cuda, which is not available")
     elif array_namespace == "array_api_strict":
         # device_name can be a string ("CPU_DEVICE", "device1") or a Device object
         # from yield_mixed_namespace_input_permutations
