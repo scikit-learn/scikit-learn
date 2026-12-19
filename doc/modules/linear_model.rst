@@ -901,11 +901,13 @@ computed directly with one of the functions :func:`lars_path` or
   increased in a direction equiangular to each one's correlations with
   the residual.
 
-  Instead of giving a vector result, the LARS solution consists of a
-  curve denoting the solution for each value of the :math:`\ell_1` norm of the
-  parameter vector. The full coefficients path is stored in the array
-  ``coef_path_`` of shape `(n_features, n_alphas + 1)`. The first
-  column is always zero.
+  Rather than returning only a single coefficient vector, LARS computes a
+  piecewise-linear path of coefficient vectors as the :math:`\ell_1` penalty
+  (equivalently, the :math:`\ell_1` norm of the coefficients) varies. The
+  coefficients at each critical point along that path are stored in
+  ``coef_path_`` of shape `(n_features, n_alphas + 1)`. The first column is
+  always zero. The fitted attribute ``coef_`` holds the coefficient vector for
+  the selected model (corresponding to the chosen ``alpha``).
 
 .. _omp:
 
