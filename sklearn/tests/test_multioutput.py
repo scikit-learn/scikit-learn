@@ -213,6 +213,7 @@ def test_multi_output_classification_partial_fit_parallelism():
         assert est1 is not est2
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 # check multioutput has predict_proba
 def test_hasattr_multi_output_predict_proba():
     # default SGDClassifier has loss='hinge'
@@ -229,6 +230,7 @@ def test_hasattr_multi_output_predict_proba():
     assert hasattr(multi_target_linear, "predict_proba")
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 # check predict_proba passes
 def test_multi_output_predict_proba():
     sgd_linear_clf = SGDClassifier(random_state=1, max_iter=5)
@@ -471,6 +473,7 @@ def test_multi_output_not_fitted_error(response_method):
         getattr(moc, response_method)(X)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 def test_multi_output_delegate_predict_proba():
     """Check the behavior for the delegation of predict_proba to the underlying
     estimator"""
@@ -546,6 +549,7 @@ def test_classifier_chain_fit_and_predict_with_sparse_data(csr_container):
     assert_array_equal(Y_pred_sparse, Y_pred_dense)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
 def test_classifier_chain_vs_independent_models():
     # Verify that an ensemble of classifier chains (each of length
     # N) can achieve a higher Jaccard similarity score than N independent
@@ -639,6 +643,7 @@ def test_base_chain_random_order():
             assert_array_almost_equal(est1.coef_, est2.coef_)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
 @pytest.mark.parametrize(
     "chain_type, chain_method",
     [
@@ -724,6 +729,7 @@ def test_multioutput_estimator_with_fit_params(estimator, dataset):
         assert "some_param" in dummy_estimator._fit_params
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 def test_regressor_chain_w_fit_params():
     # Make sure fit_params are properly propagated to the sub-estimators
     rng = np.random.RandomState(0)

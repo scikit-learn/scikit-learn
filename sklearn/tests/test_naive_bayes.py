@@ -862,6 +862,7 @@ def test_alpha(csr_container):
     assert_array_almost_equal(nb.predict_proba(X), prob)
 
 
+@pytest.mark.filterwarnings("ignore:alpha too small will result in numeric errors")
 def test_alpha_vector():
     X = np.array([[1, 0], [1, 1]])
     y = np.array([0, 1])
