@@ -1,0 +1,5 @@
+- Fixed :class:`cluster.SpectralCoclustering` and
+  :class:`cluster.SpectralBiclustering` with `svd_method="arpack"` to sort singular
+  vectors in descending order before discarding the largest ones (and return
+  `n_components` vectors in the fallback), matching `svd_method="randomized"`.
+  By :user:`Roger Salcedo <fr0stR>` and :user:`Gyorgy Kovacs <gykovacs>`.

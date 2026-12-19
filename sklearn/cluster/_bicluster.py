@@ -149,7 +149,8 @@ class BaseSpectral(BiclusterMixin, BaseEstimator, metaclass=ABCMeta):
             )
 
         elif self.svd_method == "arpack":
-            u, _, vt = svds(array, k=n_components, ncv=self.n_svd_vecs)
+            u, s, vt = svds(array, k=n_components, ncv=self.n_svd_vecs)
+            order = np.argsort(-s)
             if np.any(np.isnan(vt)):
                 # some eigenvalues of A * A.T are negative, causing
                 # sqrt() to be np.nan. This causes some vectors in vt
@@ -158,14 +159,19 @@ class BaseSpectral(BiclusterMixin, BaseEstimator, metaclass=ABCMeta):
                 random_state = check_random_state(self.random_state)
                 # initialize with [-1,1] as in ARPACK
                 v0 = random_state.uniform(-1, 1, A.shape[0])
-                _, v = eigsh(A, ncv=self.n_svd_vecs, v0=v0)
-                vt = v.T
+                w, v = eigsh(A, k=n_components, ncv=self.n_svd_vecs, v0=v0)
+                vt = v[:, np.argsort(-w)].T
+            else:
+                vt = vt[order]
             if np.any(np.isnan(u)):
                 A = safe_sparse_dot(array, array.T)
                 random_state = check_random_state(self.random_state)
                 # initialize with [-1,1] as in ARPACK
                 v0 = random_state.uniform(-1, 1, A.shape[0])
-                _, u = eigsh(A, ncv=self.n_svd_vecs, v0=v0)
+                w, u = eigsh(A, k=n_components, ncv=self.n_svd_vecs, v0=v0)
+                u = u[:, np.argsort(-w)]
+            else:
+                u = u[:, order]
 
         assert_all_finite(u)
         assert_all_finite(vt)
