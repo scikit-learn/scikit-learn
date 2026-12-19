@@ -2607,3 +2607,23 @@ def test_ordinal_encoder_frequency_max_categories():
     ).fit(X)
     assert_array_equal(enc.categories_[0], ["a", "c", "b"])
     assert_array_equal(enc.transform([["a"], ["c"], ["b"]]), [[0], [1], [1]])
+
+
+def test_ordinal_encoder_frequency_infrequent_counts_same_sub_max_cat():
+    """Testing the behavior of the max_categories and categories which have at or less
+    than the max_categories"""
+    X = np.array([["z"] * 5 + ["a"] * 3 + ["b"] * 3], dtype=object).T
+    enc = OrdinalEncoder(categories="decreasing_frequency", max_categories=3).fit(X)
+    assert_array_equal(enc.categories_[0], ["z", "a", "b"])
+    assert_array_equal(enc.transform([["z"], ["a"], ["b"]]), [[0], [2], [1]])
+    assert_array_equal(enc.infrequent_categories_[0], ["a"])
+
+
+def test_ordinal_encoder_frequency_None_np_nan():
+    """Testing the behavior of np.nan and None"""
+    # a:5, b:3, c:1, d:1  -> categories_: [a, b, c, d]
+    X = np.array([[None] * 5 + ["a"] * 3 + [np.nan] * 2], dtype=object).T
+    enc = OrdinalEncoder(
+        categories="decreasing_frequency", encoded_missing_value=-2
+    ).fit(X)
+    assert_array_equal(enc.transform([["a"], [None], [np.nan]]), [[0], [1], [-2]])

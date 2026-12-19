@@ -97,6 +97,7 @@ class _BaseEncoder(TransformerMixin, BaseEstimator):
                 )
 
         self.categories_ = []
+        self.sorter_categories = [0] * n_features
         category_counts = []
         compute_counts = return_counts or self._infrequent_enabled
 
@@ -124,8 +125,13 @@ class _BaseEncoder(TransformerMixin, BaseEstimator):
                     n_non_missing -= 1
                 order = np.lexsort((cats[:n_non_missing], -counts[:n_non_missing]))
                 order = np.concatenate([order, np.arange(n_non_missing, len(cats))])
-                cats = cats[order]
-
+                cats = np.array(cats[order])
+                cats_sorted = np.array(cats, dtype=object)
+                # handling the special case for None
+                cats_sorted[cats_sorted is None] = np.nan
+                self.sorter_categories += np.argsort(
+                    cats_sorted.tolist(), kind="stable"
+                ).astype(np.int64)
                 if compute_counts:
                     category_counts.append(counts[order])
             else:
@@ -186,9 +192,7 @@ class _BaseEncoder(TransformerMixin, BaseEstimator):
                         raise ValueError(msg)
                 if compute_counts:
                     category_counts.append(_get_counts(Xi, cats))
-
             self.categories_.append(cats)
-
         output = {"n_samples": n_samples}
         if return_counts:
             output["category_counts"] = category_counts
@@ -231,10 +235,9 @@ class _BaseEncoder(TransformerMixin, BaseEstimator):
             if self.categories == "decreasing_frequency" and np.issubdtype(
                 Xi.dtype, np.number
             ):
-                sorter = np.argsort(self.categories_[i], kind="stable")
-                codes = _encode(Xi, uniques=self.categories_[i][sorter])
+                codes = _encode(Xi, uniques=self.categories_[i][self.sorter_categories])
                 known = codes != -1
-                codes[known] = sorter[codes[known]]
+                codes[known] = self.sorter_categories[codes[known]]
                 X_int[:, i] = codes
             else:
                 X_int[:, i] = _encode(Xi, uniques=self.categories_[i])
@@ -1313,7 +1316,9 @@ class OrdinalEncoder(OneToOneFeatureMixin, _BaseEncoder):
            value is 0 ,the second one is 1),time breaks are resolved by using
            the values themselves with np.lexsort(vals,counts). If max_categories
            is enabled it will drop the categories staring from the least encountered
-           till the criterion is met.
+           till the criterion is met.None currently goes last even when it’s the
+           most frequent value,and it still gets an ordinary code. Only np.nan
+           uses encoded_missing_value.
         - 'auto' : Determine categories automatically from the training data.
         - list : ``categories[i]`` holds the categories expected in the ith
           column. The passed categories should not mix strings and numeric
