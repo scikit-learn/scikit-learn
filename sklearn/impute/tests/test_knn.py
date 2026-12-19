@@ -1,11 +1,14 @@
 import numpy as np
 import pytest
+from joblib import parallel_config
 
 from sklearn import config_context
 from sklearn.impute import KNNImputer
+from sklearn.impute import _knn as knn_module
 from sklearn.metrics.pairwise import nan_euclidean_distances, pairwise_distances
 from sklearn.neighbors import KNeighborsRegressor
-from sklearn.utils._testing import assert_allclose
+from sklearn.utils._testing import assert_allclose, assert_array_equal
+from sklearn.utils.parallel import delayed
 
 
 @pytest.mark.parametrize("weights", ["uniform", "distance"])
@@ -568,3 +571,195 @@ def test_knn_imputer_distance_weighted_not_enough_neighbors(na, working_memory):
 def test_knn_tags(na, allow_nan):
     knn = KNNImputer(missing_values=na)
     assert knn.__sklearn_tags__().input_tags.allow_nan == allow_nan
+
+
+def _make_data_for_n_jobs(na, seed=0):
+    """Training and test data covering the different imputation code paths."""
+    rng = np.random.RandomState(seed)
+    X_train = rng.uniform(1, 10, size=(60, 8))
+    X_train[rng.uniform(size=X_train.shape) < 0.3] = na
+    X_test = rng.uniform(1, 10, size=(25, 8))
+    X_test[rng.uniform(size=X_test.shape) < 0.3] = na
+    for X in (X_train, X_test):
+        # sample with no defined distance: imputed with the training means
+        X[0] = na
+        # feature always missing during training
+        X[:, 1] = na
+        # feature observed in fewer training samples than n_neighbors
+        X[4:, 2] = na
+    # feature only missing for the sample with no defined distance
+    X_train[1:, 3] = rng.uniform(1, 10, size=59)
+    X_test[1:, 3] = rng.uniform(1, 10, size=24)
+    return X_train, X_test
+
+
+@pytest.fixture
+def always_use_threads(monkeypatch):
+    """Dispatch all the chunks to threads when `n_jobs > 1`, even small ones."""
+    monkeypatch.setattr(knn_module, "_MIN_DISTANCES_FOR_THREADS", 0)
+    monkeypatch.setattr(knn_module, "_MIN_DISTANCES_FOR_TASK", 1)
+
+
+@pytest.mark.parametrize("na", [np.nan, -1])
+@pytest.mark.parametrize(
+    "weights",
+    ["uniform", "distance", lambda dist: 1 / (1 + dist)],
+    ids=["uniform", "distance", "callable"],
+)
+@pytest.mark.parametrize(
+    "params", [{}, {"add_indicator": True, "keep_empty_features": True}]
+)
+# The distances of a sample to the 60 training samples take 480 bytes: with
+# `working_memory=0.004`, a chunk has 8 samples and a thread imputes at most 2
+# samples at a time for `n_jobs=3`.
+@pytest.mark.parametrize("working_memory", [None, 0.004])
+def test_knn_imputer_n_jobs_consistency(
+    always_use_threads, na, weights, params, working_memory
+):
+    """Check that `n_jobs` does not change the imputed values."""
+    X_train, X_test = _make_data_for_n_jobs(na)
+
+    with config_context(working_memory=working_memory):
+        imputer = KNNImputer(missing_values=na, weights=weights, **params)
+        X_train_imputed = imputer.fit_transform(X_train)
+        X_test_imputed = imputer.transform(X_test)
+
+        imputer.set_params(n_jobs=3)
+        assert_array_equal(imputer.fit_transform(X_train), X_train_imputed)
+        assert_array_equal(imputer.transform(X_test), X_test_imputed)
+
+
+def test_knn_imputer_n_jobs_callable_metric(always_use_threads):
+    """Check the consistency of the imputed values with a callable metric."""
+
+    def nan_manhattan(x, y, *, missing_values=np.nan):
+        return np.nansum(np.abs(x - y))
+
+    X_train, X_test = _make_data_for_n_jobs(np.nan)
+
+    # chunks of 8 samples
+    with config_context(working_memory=0.004):
+        imputer = KNNImputer(metric=nan_manhattan).fit(X_train)
+        X_test_imputed = imputer.transform(X_test)
+        imputer.set_params(n_jobs=2)
+        assert_array_equal(imputer.transform(X_test), X_test_imputed)
+
+
+def test_knn_imputer_n_jobs_working_memory(always_use_threads, monkeypatch):
+    """Check that `working_memory` limits the samples imputed at the same time."""
+    X_train, _ = _make_data_for_n_jobs(np.nan)
+    imputer = KNNImputer().fit(X_train)
+    # 6 values to impute for each sample
+    X_test = np.random.RandomState(0).uniform(1, 10, size=(24, 8))
+    X_test[:, 2:] = np.nan
+
+    n_samples_imputed_at_once = []
+    calc_impute = KNNImputer._calc_impute
+
+    def recording_calc_impute(self, dist_pot_donors, *args):
+        n_samples_imputed_at_once.append(len(dist_pot_donors))
+        return calc_impute(self, dist_pot_donors, *args)
+
+    monkeypatch.setattr(KNNImputer, "_calc_impute", recording_calc_impute)
+
+    # The distances of a sample to the 60 training samples take 480 bytes:
+    # a chunk has 8 samples.
+    with config_context(working_memory=0.004):
+        X_test_imputed = imputer.transform(X_test)
+        assert max(n_samples_imputed_at_once) == 8
+
+        # Each of the 3 threads imputes at most 2 samples at a time: together,
+        # they do not impute more than the 8 samples of a chunk.
+        n_samples_imputed_at_once.clear()
+        imputer.set_params(n_jobs=3)
+        assert_array_equal(imputer.transform(X_test), X_test_imputed)
+        assert max(n_samples_imputed_at_once) == 2
+
+
+# chunks of 8 samples for `working_memory=0.004`
+@pytest.mark.parametrize("working_memory", [None, 0.004])
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_knn_imputer_n_jobs_copy(always_use_threads, working_memory, dtype):
+    """Check the behavior of `copy` when imputing with several threads."""
+    X_train, X_test = _make_data_for_n_jobs(np.nan)
+    X_train, X_test = X_train.astype(dtype), X_test.astype(dtype)
+
+    with config_context(working_memory=working_memory):
+        # copy=True leaves the input data untouched
+        X_train_copy, X_test_copy = X_train.copy(), X_test.copy()
+        imputer = KNNImputer(n_jobs=2).fit(X_train_copy)
+        X_test_imputed = imputer.transform(X_test_copy)
+        assert_array_equal(X_train_copy, X_train)
+        assert_array_equal(X_test_copy, X_test)
+
+        # copy=False imputes X_test in place with the same values
+        X_test_inplace = X_test.copy()
+        imputer = KNNImputer(copy=False, n_jobs=2).fit(X_train.copy())
+        assert_array_equal(imputer.transform(X_test_inplace), X_test_imputed)
+        valid_mask = ~np.isnan(X_train).all(axis=0)
+        assert_array_equal(X_test_inplace[:, valid_mask], X_test_imputed)
+
+        # copy=False when the same array is used in fit and in transform: the
+        # imputed values are written in the training data while it is used to
+        # impute the next chunks.
+        X_sequential, X_parallel = X_train.copy(), X_train.copy()
+        X_sequential_imputed = KNNImputer(copy=False).fit_transform(X_sequential)
+        X_parallel_imputed = KNNImputer(copy=False, n_jobs=2).fit_transform(X_parallel)
+        assert_array_equal(X_parallel_imputed, X_sequential_imputed)
+        assert_array_equal(X_parallel, X_sequential)
+
+
+def test_knn_imputer_n_jobs_parallel_backend(always_use_threads):
+    """Check that the imputation does not depend on the joblib backend.
+
+    The samples are imputed in place: a backend based on processes would leave
+    the missing values untouched.
+    """
+    X_train, X_test = _make_data_for_n_jobs(np.nan)
+    imputer = KNNImputer().fit(X_train)
+    X_test_imputed = imputer.transform(X_test)
+
+    with parallel_config(backend="loky", n_jobs=2):
+        assert_array_equal(imputer.transform(X_test), X_test_imputed)
+
+
+def test_knn_imputer_n_jobs_sequential_fallback(monkeypatch):
+    """Check when the imputation of a chunk of samples is dispatched to threads."""
+    X_train, _ = _make_data_for_n_jobs(np.nan)
+    # 6 values to impute for each of the 24 samples: 8640 distances to the 60
+    # training samples to go through, 1440 for each column to impute.
+    X_test = np.random.RandomState(0).uniform(1, 10, size=(24, 8))
+    X_test[:, 2:] = np.nan
+    imputer = KNNImputer().fit(X_train)
+    X_test_imputed = imputer.transform(X_test)
+    imputer.set_params(n_jobs=2)
+
+    dispatched_tasks = []
+
+    def counting_delayed(function):
+        dispatched_tasks.append(function)
+        return delayed(function)
+
+    monkeypatch.setattr(knn_module, "delayed", counting_delayed)
+
+    def n_dispatched_tasks(min_distances_threads, min_distances_task, **config):
+        monkeypatch.setattr(
+            knn_module, "_MIN_DISTANCES_FOR_THREADS", min_distances_threads
+        )
+        monkeypatch.setattr(knn_module, "_MIN_DISTANCES_FOR_TASK", min_distances_task)
+        dispatched_tasks.clear()
+        with config_context(**config):
+            assert_array_equal(imputer.transform(X_test), X_test_imputed)
+        return len(dispatched_tasks)
+
+    # sequential imputation with the default thresholds
+    assert n_dispatched_tasks(10**7, 10**5) == 0
+    # not enough distances in the chunk
+    assert n_dispatched_tasks(10**4, 10**3) == 0
+    # not enough distances for each column on average
+    assert n_dispatched_tasks(10**3, 10**4) == 0
+    assert n_dispatched_tasks(10**3, 10**3) > 0
+    # A chunk has 8 samples with `working_memory=0.004`, which is not enough
+    # for 2 threads to impute at least 5 samples (300 distances) at a time.
+    assert n_dispatched_tasks(0, 300, working_memory=0.004) == 0
+    assert n_dispatched_tasks(0, 240, working_memory=0.004) > 0
