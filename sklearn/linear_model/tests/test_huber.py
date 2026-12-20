@@ -14,7 +14,7 @@ from sklearn.utils._testing import (
     assert_array_almost_equal,
     assert_array_equal,
 )
-from sklearn.utils.fixes import CSR_CONTAINERS
+from sklearn.utils.fixes import CSR_CONTAINERS, parse_version, sp_version
 
 
 def make_regression_with_outliers(n_samples=50, n_features=20):
@@ -64,13 +64,14 @@ def test_huber_gradient():
         return _huber_loss_and_gradient(x, *args)[1]
 
     # Check using optimize.check_grad that the gradients are equal.
+    rng_kwargs = {"rng": 0} if sp_version >= parse_version("1.15") else {}
     for _ in range(5):
         # Check for both fit_intercept and otherwise.
         for n_features in [X.shape[1] + 1, X.shape[1] + 2]:
             w = rng.randn(n_features)
             w[-1] = np.abs(w[-1])
             grad_same = optimize.check_grad(
-                loss_func, grad_func, w, X, y, 0.01, 0.1, sample_weight
+                loss_func, grad_func, w, X, y, 0.01, 0.1, sample_weight, **rng_kwargs
             )
             assert_almost_equal(grad_same, 1e-6, 4)
 

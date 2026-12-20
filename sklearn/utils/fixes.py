@@ -266,13 +266,20 @@ if not SCIPY_VERSION_BELOW_1_12:
         rng=None,
         data_sampler=None,
     ):
+        seed = random_state if rng is None else rng
+        if sp_version >= parse_version("1.15"):
+            if isinstance(seed, np.random.RandomState):
+                seed = seed.randint(0, np.iinfo(np.int32).max)
+            rng_kwargs = {"rng": seed}
+        else:
+            rng_kwargs = {"random_state": seed}
         X = scipy.sparse.random_array(
             shape,
             density=density,
             format=format,
             dtype=dtype,
-            random_state=rng or random_state,
             data_sampler=data_sampler,
+            **rng_kwargs,
         )
         _ensure_sparse_index_int32(X)
         return X

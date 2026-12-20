@@ -18,6 +18,7 @@ from sklearn.utils._arpack import _init_arpack_v0
 from sklearn.utils._array_api import _cov, array_device, get_namespace
 from sklearn.utils._param_validation import Interval, RealNotInt, StrOptions
 from sklearn.utils.extmath import _randomized_svd, fast_logdet, svd_flip
+from sklearn.utils.fixes import parse_version, sp_version
 from sklearn.utils.sparsefuncs import _implicit_column_offset, mean_variance_axis
 from sklearn.utils.validation import check_is_fitted, validate_data
 
@@ -705,7 +706,10 @@ class PCA(_BasePCA):
 
         if svd_solver == "arpack":
             v0 = _init_arpack_v0(min(X.shape), random_state)
-            U, S, Vt = svds(X_centered, k=n_components, tol=self.tol, v0=v0)
+            svds_kwargs = {"rng": None} if sp_version >= parse_version("1.15") else {}
+            U, S, Vt = svds(
+                X_centered, k=n_components, tol=self.tol, v0=v0, **svds_kwargs
+            )
             # svds doesn't abide by scipy.linalg.svd/randomized_svd
             # conventions, so reverse its outputs.
             S = S[::-1]
