@@ -98,20 +98,31 @@ def f_oneway(*args):
             if a.format not in ("csr", "csc"):
                 a = a.tocsr()
             a = a.astype(np.float64, copy=False)
+            # The variance must use the sum of entries at each coordinate.
+            if not a.has_canonical_format:
+                a = a.copy()
+                a.sum_duplicates()
             mean, var = mean_variance_axis(a, axis=0)
+            correction = 0.0
         else:
             a = np.asarray(a, dtype=np.float64)
             if a.ndim == 1:
                 a = a[:, None]
-            mean, var = a.mean(axis=0), a.var(axis=0)
-        means.append(mean)
+            # A rounded class mean can leave a nonzero residual mean.
+            # Keep this correction until the common offset is removed.
+            mean = a.mean(axis=0)
+            centered = a - mean
+            correction = centered.mean(axis=0)
+            var = centered.var(axis=0)
+        if not means:
+            reference = mean
+        means.append((mean - reference) + correction)
         counts.append(a.shape[0])
         sswn = sswn + a.shape[0] * var
 
     # A single feature in one group can be shared across the other groups'
     # columns. Broadcast only the summaries, not the observations.
     means = np.stack(np.broadcast_arrays(*means))
-    means -= means[0].copy()
     grand_mean = np.average(means, axis=0, weights=counts)
     ssbn = np.tensordot(counts, (means - grand_mean) ** 2, axes=1)
     dfbn = n_classes - 1

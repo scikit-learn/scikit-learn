@@ -50,6 +50,31 @@ def test_f_classif_large_offset(container):
     assert not SelectFpr(alpha=0.05).fit(container(X), y).get_support()[0]
 
 
+def test_f_classif_rounded_class_means():
+    # All samples are representable after the shift, but their class means
+    # lie halfway between consecutive float64 values.
+    X = np.arange(4.0)[:, None]
+    y = [0, 0, 1, 1]
+    assert_allclose(f_classif(X + 2**52, y), f_classif(X, y))
+
+
+def test_f_classif_different_class_offsets():
+    # Centering all samples on the first observation would erase the
+    # within-class variation in the second group.
+    X = np.array([1e18, 1e18, 1.0, 2.0])[:, None]
+    f, _ = f_classif(X, [0, 0, 1, 1])
+    assert_allclose(f, [4e36])
+
+
+@pytest.mark.parametrize("container", CSR_CONTAINERS)
+def test_f_oneway_duplicate_entries(container):
+    # The first observation is stored as two entries in the same column.
+    X = container(([1.0, 2.0, 4.0], [0, 0, 0], [0, 2, 3]), shape=(2, 1))
+    Y = container([[6.0], [7.0]])
+    assert_allclose(f_oneway(X, Y), stats.f_oneway(X.toarray(), Y.toarray()))
+    assert X.nnz == 3
+
+
 def test_f_oneway_vs_scipy_stats():
     # Test that our f_oneway gives the same result as scipy.stats
     rng = np.random.RandomState(0)
