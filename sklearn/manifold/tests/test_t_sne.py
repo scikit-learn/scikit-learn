@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 from numpy.testing import assert_allclose
-from scipy.optimize import check_grad
+from scipy.optimize import approx_fprime
 from scipy.spatial.distance import pdist, squareform
 
 from sklearn import config_context
@@ -38,7 +38,7 @@ from sklearn.utils._testing import (
     skip_if_32bit,
     skip_if_use_threading_backend_with_high_parallelism,
 )
-from sklearn.utils.fixes import CSR_CONTAINERS, LIL_CONTAINERS, _scipy_rng_kwarg
+from sklearn.utils.fixes import CSR_CONTAINERS, LIL_CONTAINERS
 
 x = np.linspace(0, 1, 10)
 xx, yy = np.meshgrid(x, x)
@@ -234,8 +234,8 @@ def test_gradient():
     def grad(params):
         return _kl_divergence(params, P, alpha, n_samples, n_components)[1]
 
-    diff = check_grad(
-        fun, grad, X_embedded.ravel(), **_scipy_rng_kwarg(None, old_name="seed")
+    diff = np.linalg.norm(
+        grad(X_embedded.ravel()) - approx_fprime(X_embedded.ravel(), fun)
     )
     assert_almost_equal(diff, 0.0, decimal=5)
 
