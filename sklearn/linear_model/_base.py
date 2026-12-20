@@ -26,6 +26,8 @@ from sklearn.utils._array_api import (
     _asarray_with_order,
     _average,
     _expit,
+    _get_fitted_attribute,
+    _stores_fitted_attributes_as_numpy,
     check_same_namespace,
     get_namespace,
     get_namespace_and_device,
@@ -383,12 +385,19 @@ class LinearClassifierMixin(ClassifierMixin):
             this class would be predicted.
         """
         check_is_fitted(self)
-        xp, _ = get_namespace(X)
-        check_same_namespace(X, self, attribute="coef_", method="decision_function")
-
+        # TODO(#34604): remove this once all estimators store fitted attributes as
+        # NumPy.
+        if not _stores_fitted_attributes_as_numpy(self):
+            check_same_namespace(X, self, attribute="coef_", method="decision_function")
         X = validate_data(self, X, accept_sparse="csr", reset=False)
-        coef_T = self.coef_.T if self.coef_.ndim == 2 else self.coef_
-        scores = safe_sparse_dot(X, coef_T, dense_output=True) + self.intercept_
+
+        # Everything follows `X`: the fitted attributes are moved to its namespace.
+        xp, _, device = get_namespace_and_device(X)
+        coef = _get_fitted_attribute(self, "coef_", xp, device)
+        intercept = _get_fitted_attribute(self, "intercept_", xp, device)
+
+        coef_T = coef.T if coef.ndim == 2 else coef
+        scores = safe_sparse_dot(X, coef_T, dense_output=True) + intercept
         return (
             xp.reshape(scores, (-1,))
             if (scores.ndim > 1 and scores.shape[1] == 1)
@@ -409,7 +418,10 @@ class LinearClassifierMixin(ClassifierMixin):
         y_pred : ndarray of shape (n_samples,)
             Vector containing the class labels for each sample.
         """
-        check_same_namespace(X, self, attribute="coef_", method="predict")
+        # TODO(#34604): remove this once all estimators store fitted attributes as
+        # NumPy.
+        if not _stores_fitted_attributes_as_numpy(self):
+            check_same_namespace(X, self, attribute="coef_", method="predict")
         xp, _, device = get_namespace_and_device(X)
         scores = self.decision_function(X)
         if len(scores.shape) == 1:
