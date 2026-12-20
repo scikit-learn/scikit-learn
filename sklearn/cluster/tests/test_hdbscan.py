@@ -617,3 +617,25 @@ def test_hdbscan_cosine_metric_invalid_algorithm(invalid_algo):
     hdbscan = HDBSCAN(metric="cosine", algorithm=invalid_algo)
     with pytest.raises(ValueError, match="cosine is not a valid metric"):
         hdbscan.fit_predict(X)
+
+
+@pytest.mark.parametrize("cluster_selection_method", ["eom", "leaf"])
+@pytest.mark.parametrize("cluster_selection_epsilon", [1.0, 2.0])
+def test_hdbscan_cluster_selection_epsilon_traverse_upwards(
+    cluster_selection_method, cluster_selection_epsilon
+):
+    """Non-regression test for gh-35473.
+
+    Ensure `traverse_upwards` extracts scalar values instead of 1-element
+    arrays (which raise TypeError in NumPy >= 2.4).
+    """
+    X_small = np.array([[0.0], [0.01], [1.0], [1.01]])
+    labels = HDBSCAN(
+        min_cluster_size=2,
+        cluster_selection_epsilon=cluster_selection_epsilon,
+        cluster_selection_method=cluster_selection_method,
+    ).fit_predict(X_small)
+    assert set(labels) == {0, 1}
+    assert labels[0] == labels[1]
+    assert labels[2] == labels[3]
+    assert labels[0] != labels[2]
