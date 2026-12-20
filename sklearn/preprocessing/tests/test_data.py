@@ -1510,7 +1510,7 @@ def test_quantile_transform_subsampling():
 
     # sparse support
 
-    X = _sparse_random_array((n_samples, 1), density=0.99, format="csc", random_state=0)
+    X = _sparse_random_array((n_samples, 1), density=0.99, format="csc", rng=0)
     inf_norm_arr = []
     for random_state in range(ROUND):
         transformer = QuantileTransformer(
