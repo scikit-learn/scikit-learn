@@ -20,9 +20,9 @@ from sklearn.utils import shuffle as util_shuffle
 from sklearn.utils._param_validation import Interval, StrOptions, validate_params
 from sklearn.utils._sparse import _align_api_if_sparse
 from sklearn.utils.fixes import (
+    _ensure_sparse_index_int32,
     _sparse_diags_array,
     _sparse_eye_array,
-    _sparse_random_array,
 )
 from sklearn.utils.random import sample_without_replacement
 
@@ -1815,14 +1815,14 @@ def make_sparse_spd_matrix(
     random_state = check_random_state(random_state)
 
     chol = -_sparse_eye_array(n_dim)
-    aux = _sparse_random_array(
-        shape=(n_dim, n_dim),
-        density=1 - alpha,
-        data_sampler=lambda size: random_state.uniform(
-            low=smallest_coef, high=largest_coef, size=size
-        ),
-        random_state=random_state,
-    )
+    # Sample with `random_state` directly: SciPy's `rng` argument cannot
+    # reproduce the random numbers of a `np.random.RandomState`.
+    n_nonzero = round((1 - alpha) * (n_dim * n_dim))
+    ind = random_state.choice(n_dim * n_dim, size=n_nonzero, replace=False)
+    row, col = np.unravel_index(ind, (n_dim, n_dim), order="F")
+    data = random_state.uniform(low=smallest_coef, high=largest_coef, size=n_nonzero)
+    aux = sp.coo_array((data, (row, col)), shape=(n_dim, n_dim))
+    _ensure_sparse_index_int32(aux)
     # We need to avoid "coo" format because it does not support slicing
     aux = sp.tril(aux, k=-1, format="csc")
 
