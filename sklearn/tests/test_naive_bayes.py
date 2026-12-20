@@ -170,6 +170,24 @@ def test_gnb_extreme_sample_weight_scale(dtype, weight_scale, x_scale):
         assert_allclose(clf.class_prior_, expected.class_prior_, atol=0)
 
 
+def test_gnb_unbalanced_sample_weight():
+    # The smaller normalized weight underflows in float32, but its
+    # contributions to both the mean and variance are representable.
+    X = np.array([[1e13], [0], [1], [2]], dtype=np.float32)
+    y = np.array([0, 0, 1, 1])
+    weights = np.array([1e-25, 1e25, 1, 1], dtype=np.float32)
+    expected = GaussianNB(var_smoothing=0).fit(X.astype(np.float64), y, weights)
+    clf = GaussianNB(var_smoothing=0).fit(X, y, weights)
+    online = GaussianNB(var_smoothing=0)
+    for batch in ([0, 2], [1, 3]):
+        online.partial_fit(
+            X[batch], y[batch], classes=[0, 1], sample_weight=weights[batch]
+        )
+    for model in (clf, online):
+        assert_allclose(model.theta_, expected.theta_, atol=0)
+        assert_allclose(model.var_, expected.var_, atol=0)
+
+
 def test_gnb_negative_sample_weight():
     # The first two weights almost cancel, leaving a tiny positive class sum.
     X = [[0], [1], [10], [11]]
