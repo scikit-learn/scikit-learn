@@ -364,9 +364,13 @@ class IncrementalPCA(_BasePCA):
         self.var_ = col_var
         self.explained_variance_ = explained_variance[: self.n_components_]
         self.explained_variance_ratio_ = explained_variance_ratio[: self.n_components_]
-        # we already checked `self.n_components <= n_samples` above
-        if self.n_components_ not in (n_samples, n_features):
-            self.noise_variance_ = explained_variance[self.n_components_ :].mean()
+        if self.n_components_ < min(n_features, n_total_samples):
+            total_var = np.sum(col_var * n_total_samples) / (n_total_samples - 1)
+            self.noise_variance_ = max(
+                0.0,
+                float(total_var - np.sum(self.explained_variance_))
+                / (min(n_features, n_total_samples) - self.n_components_),
+            )
         else:
             self.noise_variance_ = 0.0
         return self

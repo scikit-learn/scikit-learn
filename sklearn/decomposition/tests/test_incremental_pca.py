@@ -348,6 +348,16 @@ def test_explained_variances():
         assert_almost_equal(pca.noise_variance_, ipca.noise_variance_, decimal=prec)
 
 
+def test_incremental_pca_noise_variance_multiple_batches():
+    # Non-regression test for #35557: noise_variance_ should not shrink with more batches
+    rng = np.random.RandomState(0)
+    X = rng.standard_normal((1000, 20))
+    pca = PCA(n_components=5).fit(X)
+    for batch_size in (1000, 200, 50):
+        ipca = IncrementalPCA(n_components=5, batch_size=batch_size).fit(X)
+        assert_almost_equal(ipca.noise_variance_, pca.noise_variance_, decimal=1)
+
+
 def test_singular_values(global_random_seed):
     # Check that the IncrementalPCA output has the correct singular values
 
