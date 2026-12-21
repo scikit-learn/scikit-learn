@@ -1,6 +1,5 @@
 - :class:`cluster.SpectralBiclustering` and :class:`cluster.SpectralCoclustering`
   with `svd_method="arpack"` now use `random_state` to initialize
-  :func:`scipy.sparse.linalg.svds`. Previously, the starting vector was drawn
-  from NumPy's global random state, so results were not exactly reproducible
-  with a fixed `random_state`.
+  :func:`scipy.sparse.linalg.svds`. Previously, the starting vector was not
+  controlled by `random_state`, so results could differ between runs.
   By :user:`Virgil Chan <virchan>`.
