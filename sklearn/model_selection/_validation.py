@@ -25,7 +25,7 @@ from sklearn.metrics import check_scoring, get_scorer_names
 from sklearn.metrics._scorer import _MultimetricScorer
 from sklearn.model_selection._split import check_cv
 from sklearn.preprocessing import LabelEncoder
-from sklearn.utils import Bunch, _safe_indexing, check_random_state, indexable
+from sklearn.utils import Bunch, check_random_state, indexable, safe_indexing
 from sklearn.utils._array_api import (
     array_device,
     get_namespace,
@@ -1592,7 +1592,8 @@ def permutation_test_score(
 
         `(C + 1) / (n_permutations + 1)`
 
-        Where C is the number of permutations whose score >= the true score.
+        Where C is the number of permutations whose score >= the true score,
+        up to a small relative tolerance for floating point rounding errors.
 
         The best possible p-value is 1/(n_permutations + 1), the worst is 1.0.
 
@@ -1712,7 +1713,8 @@ def permutation_test_score(
         for _ in range(n_permutations)
     )
     permutation_scores = np.array(permutation_scores)
-    pvalue = (np.sum(permutation_scores >= score) + 1.0) / (n_permutations + 1)
+    tol = 10 * np.finfo(score.dtype).eps * np.abs(score)
+    pvalue = (np.sum(permutation_scores >= score - tol) + 1.0) / (n_permutations + 1)
     return score, permutation_scores, pvalue
 
 
@@ -1753,7 +1755,7 @@ def _shuffle(y, groups, random_state):
         for group in np.unique(groups):
             this_mask = groups == group
             indices[this_mask] = random_state.permutation(indices[this_mask])
-    return _safe_indexing(y, indices)
+    return safe_indexing(y, indices)
 
 
 @validate_params(

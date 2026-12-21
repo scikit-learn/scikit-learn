@@ -643,7 +643,7 @@ def test_target_colors_cmap(
     import matplotlib as mpl
 
     X, y = make_blobs(n_samples=150, centers=n_classes, n_features=2, random_state=42)
-    clf = LogisticRegression().fit(X, y)
+    clf = LogisticRegression(max_iter=1000).fit(X, y)
 
     disp = DecisionBoundaryDisplay.from_estimator(
         clf,

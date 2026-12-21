@@ -18,6 +18,7 @@ from sklearn.base import (
 from sklearn.exceptions import UnsetMetadataPassedError
 from sklearn.linear_model import LinearRegression
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.tests.metadata_routing_common import (
     ConsumingClassifier,
     ConsumingRegressor,
@@ -1535,3 +1536,32 @@ def test_explicitly_defined_set_method_request_is_not_overriden():
 
     # This should work as usual since the method is explicitly defined.
     B().set_score_request(sample_weight=True)
+
+
+@config_context(enable_metadata_routing=True)
+def test_request_sample_weight_False():
+    """Regression test for requesting sample weight as False and fitting without it.
+
+    Fitting without sample_weight should run fine, while internally StandardScaler will
+    call `process_routing` with `sample_weight=None`.
+
+    This corresponds to the case request_value=False in the following test.
+    """
+    StandardScaler().set_fit_request(sample_weight=False).fit(X)
+
+
+@config_context(enable_metadata_routing=True)
+@pytest.mark.parametrize("request_value", [True, False, None, "alias"])
+def test_process_routing_ignores_sample_weight_none(request_value):
+    """`sample_weight=None` is not metadata: it is neither validated nor routed."""
+    estimator = ConsumingRegressor().set_fit_request(sample_weight=request_value)
+    router = MetaRegressor(estimator=estimator)
+
+    routed_params = process_routing(router, "fit", sample_weight=None)
+    assert routed_params.estimator.fit == {}
+
+    # When the sample weights are explicitly not requested, passing non-None weights
+    # should raise.
+    if request_value is False:
+        with pytest.raises(TypeError, match="not routed to any object"):
+            process_routing(router, "fit", sample_weight=my_weights)
