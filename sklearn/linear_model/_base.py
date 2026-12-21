@@ -889,10 +889,18 @@ def _pre_fit(
             # recompute Gram
             precompute = "auto"
             Xy = None
-        elif check_gram:
-            # If we're going to use the user's precomputed gram matrix, we
-            # do a quick check to make sure its not totally bogus.
-            _check_precomputed_gram_matrix(X, precompute, X_offset, X_scale)
+        else:
+            # The solvers read the Gram matrix according to the shape of X, so its
+            # shape is checked even with check_gram=False.
+            if np.shape(precompute) != (n_features, n_features):
+                raise ValueError(
+                    "Gram matrix passed in via 'precompute' parameter has shape "
+                    f"{np.shape(precompute)}, expected ({n_features}, {n_features})."
+                )
+            if check_gram:
+                # If we're going to use the user's precomputed gram matrix, we
+                # do a quick check to make sure its not totally bogus.
+                _check_precomputed_gram_matrix(X, precompute, X_offset, X_scale)
 
     # precompute if n_samples > n_features
     if isinstance(precompute, str) and precompute == "auto":
@@ -905,6 +913,12 @@ def _pre_fit(
 
     if not hasattr(precompute, "__array__"):
         Xy = None  # cannot use Xy if precompute is not Gram
+
+    if hasattr(precompute, "__array__") and Xy is not None:
+        # As for the Gram matrix, the solvers read Xy according to the shape of X.
+        Xy_shape = (n_features,) if y.ndim == 1 else (n_features, y.shape[1])
+        if np.shape(Xy) != Xy_shape:
+            raise ValueError(f"Xy has shape {np.shape(Xy)}, expected {Xy_shape}.")
 
     if hasattr(precompute, "__array__") and Xy is None:
         common_dtype = np.result_type(X.dtype, y.dtype)
