@@ -1049,7 +1049,18 @@ def fetch_openml(
         )
 
     data_description = _get_data_description_by_id(data_id, data_home)
-    if data_description["status"] != "active":
+    if data_description["status"] == "in_preparation":
+        warn(
+            "Version {} of dataset {} is in preparation, meaning that it has "
+            "not been approved by OpenML yet. This does not mean that issues "
+            "have been found in the dataset. More information: "
+            "https://www.openml.org/search?type=data&id={}".format(
+                data_description["version"],
+                data_description["name"],
+                data_description["id"],
+            )
+        )
+    elif data_description["status"] != "active":
         warn(
             "Version {} of dataset {} is inactive, meaning that issues have "
             "been found in the dataset. Try using a newer version from "
