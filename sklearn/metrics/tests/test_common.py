@@ -138,11 +138,11 @@ from sklearn.utils.validation import _num_samples, check_random_state
 #
 #   - REGRESSION_METRICS: all regression metrics.
 #   - CLASSIFICATION_METRICS: all classification metrics
-#     which compare a ground truth and the estimated targets as returned by a
-#     classifier.
+#     which compare a ground truth and the estimated targets as returned by
+#     classifier.predict.
 #   - CONTINUOUS_CLASSIFICATION_METRICS: all classification metrics which
-#     compare a ground truth and a continuous score, e.g. estimated
-#     probabilities or decision function (format might vary)
+#     compare a ground truth and a continuous score, either from predict_proba
+#     or decision_function (format might vary)
 #   - CURVE_METRICS: all metrics that output arrays for plotting performance curves
 #     from continuous classification scores.
 #
@@ -178,8 +178,8 @@ REGRESSION_METRICS = {
 }
 
 
-def normalized_confusion_matrix(*args, **kwargs):
-    cm = confusion_matrix(*args, **kwargs)
+def normalized_confusion_matrix(y_true, y_pred, *, labels=None, sample_weight=None):
+    cm = confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
     xp, _, device = get_namespace_and_device(cm)
     dtype_float = _max_precision_float_dtype(xp, device)
     # Only float allowed in __truediv__ in array API strict
@@ -239,7 +239,9 @@ CLASSIFICATION_METRICS = {
 }
 
 
-def precision_recall_curve_padded_thresholds(*args, **kwargs):
+def precision_recall_curve_padded_thresholds(
+    y_true, y_score, *, pos_label=None, sample_weight=None
+):
     """
     The dimensions of precision-recall pairs and the threshold array as
     returned by the precision_recall_curve do not match. See
@@ -252,7 +254,9 @@ def precision_recall_curve_padded_thresholds(*args, **kwargs):
     As a workaround we pad the threshold array with NaN values to match
     the dimension of precision and recall arrays respectively.
     """
-    precision, recall, thresholds = precision_recall_curve(*args, **kwargs)
+    precision, recall, thresholds = precision_recall_curve(
+        y_true, y_score, pos_label=pos_label, sample_weight=sample_weight
+    )
 
     xp, _, device = get_namespace_and_device(precision, recall, thresholds)
     dtype_float = _max_precision_float_dtype(xp, device)
@@ -349,6 +353,17 @@ PAIRWISE_METRICS = {
     "pairwise_distances_chunked": pairwise_distances_chunked,
 }
 
+
+def _metrics_with_param(param, metrics=ALL_METRICS):
+    """Names of the metrics with parameter `param`, except partials that set it."""
+    return {
+        name
+        for name, metric in metrics.items()
+        if param in signature(metric).parameters
+        and param not in getattr(metric, "keywords", {})
+    }
+
+
 # Lists of metrics with common properties
 # ---------------------------------------
 # Lists of metrics with common properties are used to test systematically some
@@ -400,14 +415,12 @@ METRIC_UNDEFINED_MULTICLASS = {
     "det_curve",
     # average='samples' only supports multilabel
     "multilabel_confusion_matrix_sample",
-    "samples_average_precision_score",
     "samples_f0.5_score",
     "samples_f1_score",
     "samples_f2_score",
     "samples_precision_score",
     "samples_recall_score",
     "samples_jaccard_score",
-    "samples_roc_auc",
 }
 
 # Metric undefined with "binary" or "multiclass" input
@@ -416,88 +429,24 @@ METRIC_UNDEFINED_BINARY_MULTICLASS = METRIC_UNDEFINED_BINARY.union(
 )
 
 # Metrics with an "average" argument
-METRICS_WITH_AVERAGING = {
-    "precision_score",
-    "recall_score",
-    "f1_score",
-    "f2_score",
-    "f0.5_score",
-    "jaccard_score",
-}
+METRICS_WITH_AVERAGING = _metrics_with_param("average", CLASSIFICATION_METRICS)
 
 # Threshold-based metrics with an "average" argument
-CONTINUOUS_CLASSIFICATION_METRICS_WITH_AVERAGING = {
-    "roc_auc_score",
-    "average_precision_score",
-    "partial_roc_auc",
-}
+CONTINUOUS_CLASSIFICATION_METRICS_WITH_AVERAGING = _metrics_with_param(
+    "average", CONTINUOUS_CLASSIFICATION_METRICS
+)
 
-# Metrics with a "pos_label" argument
-METRICS_WITH_POS_LABEL = {
-    "confusion_matrix_at_thresholds",
-    "roc_curve",
-    "precision_recall_curve",
-    "det_curve",
-    "brier_score_loss",
-    "d2_brier_score",
-    "precision_score",
-    "recall_score",
-    "f1_score",
-    "f2_score",
-    "f0.5_score",
-    "jaccard_score",
-    "average_precision_score",
-    "weighted_average_precision_score",
-    "micro_average_precision_score",
-    "samples_average_precision_score",
-}
+# Metrics with a "pos_label" argument. For classification metrics, `pos_label` is
+# only used with the default average="binary", which excludes the averaged variants.
+METRICS_WITH_POS_LABEL = _metrics_with_param("pos_label") - (
+    set(CLASSIFICATION_METRICS) - METRICS_WITH_AVERAGING
+)
 
 # Metrics with a "labels" argument
-# TODO: Handle multi_class metrics that has a labels argument as well as a
-# decision function argument. e.g hinge_loss
-METRICS_WITH_LABELS = {
-    "confusion_matrix",
-    "normalized_confusion_matrix",
-    "precision_score",
-    "recall_score",
-    "f1_score",
-    "f2_score",
-    "f0.5_score",
-    "jaccard_score",
-    "weighted_f0.5_score",
-    "weighted_f1_score",
-    "weighted_f2_score",
-    "weighted_precision_score",
-    "weighted_recall_score",
-    "weighted_jaccard_score",
-    "micro_f0.5_score",
-    "micro_f1_score",
-    "micro_f2_score",
-    "micro_precision_score",
-    "micro_recall_score",
-    "micro_jaccard_score",
-    "macro_f0.5_score",
-    "macro_f1_score",
-    "macro_f2_score",
-    "macro_precision_score",
-    "macro_recall_score",
-    "macro_jaccard_score",
-    "multilabel_confusion_matrix",
-    "multilabel_confusion_matrix_sample",
-    "cohen_kappa_score",
-    "log_loss",
-    "d2_log_loss_score",
-    "brier_score_loss",
-    "d2_brier_score",
-}
+METRICS_WITH_LABELS = _metrics_with_param("labels")
 
-# Metrics with a "normalize" option
-METRICS_WITH_NORMALIZE_OPTION = {
-    "accuracy_score",
-    "log_loss",
-    "top_k_accuracy_score",
-    "zero_one_loss",
-}
+# Metrics with a "normalize" option. The one of confusion_matrix is not a boolean.
+METRICS_WITH_NORMALIZE_OPTION = _metrics_with_param("normalize") - {"confusion_matrix"}
 
 # Threshold-based metrics with "multilabel-indicator" format support
 CONTINUOUS_MULTILABEL_METRICS = {
@@ -509,6 +458,10 @@ CONTINUOUS_MULTILABEL_METRICS = {
     "samples_roc_auc",
     "micro_roc_auc",
     "partial_roc_auc",
+    "ovr_roc_auc",
+    "weighted_ovr_roc_auc",
+    "ovo_roc_auc",
+    "weighted_ovo_roc_auc",
     "average_precision_score",
     "weighted_average_precision_score",
     "samples_average_precision_score",
@@ -588,8 +541,8 @@ SYMMETRIC_METRICS = {
     "jaccard_score",
     "samples_jaccard_score",
     "f1_score",
-    "micro_f1_score",
     "macro_f1_score",
+    "samples_f1_score",
     "weighted_recall_score",
     "mean_squared_log_error",
     "mean_tweedie_deviance",
@@ -635,10 +588,15 @@ NOT_SYMMETRIC_METRICS = {
     "weighted_precision_score",
     "weighted_jaccard_score",
     "multilabel_confusion_matrix",
+    "multilabel_confusion_matrix_sample",
     "macro_f0.5_score",
     "macro_f2_score",
     "macro_precision_score",
     "macro_recall_score",
+    "samples_f0.5_score",
+    "samples_f2_score",
+    "samples_precision_score",
+    "samples_recall_score",
     "hinge_loss",
     "mean_gamma_deviance",
     "mean_poisson_deviance",
@@ -652,7 +610,8 @@ NOT_SYMMETRIC_METRICS = {
 }
 
 
-# No Sample weight support
+# No sample weight support. This set is deliberately not derived from the signatures:
+# a new metric without `sample_weight` should fail the tests, not be skipped silently.
 METRICS_WITHOUT_SAMPLE_WEIGHT = {
     "max_error",
     "ovo_roc_auc",
@@ -692,7 +651,6 @@ METRICS_SAMPLEWISE = {
 
 # Metrics that do not *yet* support array API inputs
 METRICS_NOT_SUPPORTING_ARRAY_API = {
-    "coverage_error",
     "dcg_score",
     "distance_metrics",
     "haversine_distances",
@@ -727,13 +685,57 @@ def _require_log1p_targets(y1, y2):
     return y1, y2
 
 
+@pytest.mark.parametrize("name", sorted(ALL_METRICS))
+def test_supported_target_types(name):
+    # Check that the sets above, which state the supported types of targets, are in
+    # line with the metrics: a metric raises exactly for the unsupported types.
+    rng = check_random_state(0)
+    n_samples, n_classes = 30, 3
+    y_binary_true, y_binary_pred = rng.randint(2, size=(2, n_samples))
+    y_multiclass_true, y_multiclass_pred = rng.randint(n_classes, size=(2, n_samples))
+    y_multilabel_true, y_multilabel_pred = rng.randint(
+        2, size=(2, n_samples, n_classes)
+    )
+    y_score = rng.uniform(size=(n_samples, n_classes))
+    y_proba = y_score / y_score.sum(axis=1, keepdims=True)
+    multilabel_metrics = MULTILABELS_METRICS | CONTINUOUS_MULTILABEL_METRICS
+    # y_true, y_pred, y_score, whether this type of target is supported
+    targets = [
+        (
+            y_binary_true,
+            y_binary_pred,
+            y_score[:, 0],
+            name not in METRIC_UNDEFINED_BINARY,
+        ),
+        (
+            y_multiclass_true,
+            y_multiclass_pred,
+            y_proba,
+            name not in METRIC_UNDEFINED_MULTICLASS,
+        ),
+        (y_multilabel_true, y_multilabel_pred, y_score, name in multilabel_metrics),
+    ]
+    if name in REGRESSION_METRICS:
+        # Multioutput. Strictly positive targets are valid for all regression metrics.
+        targets = [(y_score + 1, y_proba + 1, None, name in MULTIOUTPUT_METRICS)]
+
+    metric = ignore_warnings(ALL_METRICS[name])
+    for y_true, y_pred, y_score, supported in targets:
+        if name in CURVE_METRICS or name in CONTINUOUS_CLASSIFICATION_METRICS:
+            y_pred = y_score
+        if supported:
+            metric(y_true, y_pred)
+        else:
+            with pytest.raises(ValueError):
+                metric(y_true, y_pred)
+
+
 def test_symmetry_consistency():
     # We shouldn't forget any metrics
     assert (
         SYMMETRIC_METRICS
         | NOT_SYMMETRIC_METRICS
         | set(CONTINUOUS_CLASSIFICATION_METRICS)
-        | METRIC_UNDEFINED_BINARY_MULTICLASS
     ) == set(ALL_METRICS)
 
     assert (SYMMETRIC_METRICS & NOT_SYMMETRIC_METRICS) == set()
@@ -783,9 +785,11 @@ def test_not_symmetric_metric(name):
     # We run several random draws to check that at least of them
     # gives an asymmetric result.
     always_symmetric = True
+    # Metrics that are undefined for binary targets get multilabel targets.
+    shape = (20, 25) if name in METRIC_UNDEFINED_BINARY else (20,)
     for _ in range(5):
-        y_true = random_state.randint(0, 2, size=(20,))
-        y_pred = random_state.randint(0, 2, size=(20,))
+        y_true = random_state.randint(0, 2, size=shape)
+        y_pred = random_state.randint(0, 2, size=shape)
 
         if name in METRICS_REQUIRE_POSITIVE_Y:
             y_true, y_pred = _require_positive_targets(y_true, y_pred)
@@ -1275,7 +1279,7 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
     # class relabeling.
     random_state = check_random_state(0)
     y1 = random_state.randint(0, 2, size=(20,))
-    y2 = random_state.randint(0, 2, size=(20,))
+    y2 = random_state.uniform(size=(20,))
 
     y1_str = np.array(["eggs", "spam"])[y1]
 
@@ -1305,6 +1309,21 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
                     name
                 ),
             )
+
+            if name in METRICS_WITH_LABELS:
+                metric_str = partial(metric_str, labels=["eggs", "spam"])
+                assert_array_equal(
+                    measure_with_number,
+                    metric_str(y1_str, y2),
+                    err_msg=f"{name} with labels failed string vs number invariance "
+                    "test",
+                )
+                assert_array_equal(
+                    measure_with_number,
+                    metric_str(y1_str.astype("O"), y2),
+                    err_msg=f"{name} with labels failed string object vs number "
+                    "invariance test",
+                )
         else:
             # TODO those metrics doesn't support string label yet
             with pytest.raises(ValueError):
@@ -2726,7 +2745,10 @@ def test_mixed_array_api_namespace_input_compliance(
             [[1, 1], [1, 0], [0, 1], [0, 0]],
         ),
         "binary_continuous": ([1, 0, 1, 0], [0.5, 0.2, 0.7, 0.6]),
-        "label_indicator_continuous": ([[1, 0, 1, 0]], [[0.5, 0.2, 0.7, 0.6]]),
+        "label_indicator_continuous": (
+            [[1, 0], [1, 0], [1, 0], [1, 1]],
+            [[0.5, 0.2], [0.7, 0.6], [0.6, 0.4], [0.2, 0.7]],
+        ),
         "regression_integer": ([2, 1, 3, 4], [2, 1, 2, 2]),
         "regression_continuous": ([2.1, 1.0, 3.0, 4.0], [2.2, 1.1, 2.0, 2.0]),
         "regression_multioutput": (
@@ -2835,13 +2857,12 @@ def test_array_api_classification_string_input(metric_name):
     if metric_name in METRICS_WITH_POS_LABEL:
         kwargs["pos_label"] = "a"
 
-    with config_context(array_api_dispatch=True):
-        metric_enabled = metric(y_true, y_pred, **kwargs)
-
     with config_context(array_api_dispatch=False):
         metric_disabled = metric(y_true, y_pred, **kwargs)
 
-    _check_output(metric_enabled, metric_disabled, get_namespace(y_pred)[0], y_pred)
+    with config_context(array_api_dispatch=True):
+        metric_enabled = metric(y_true, y_pred, **kwargs)
+        _check_output(metric_disabled, metric_enabled, get_namespace(y_pred)[0], y_pred)
 
 
 @pytest.mark.parametrize(
@@ -2865,13 +2886,12 @@ def test_array_api_mixed_pandas_integer_input(metric_name):
     if metric_name in METRICS_WITH_POS_LABEL:
         kwargs["pos_label"] = 1
 
-    with config_context(array_api_dispatch=True):
-        metric_enabled = metric(y_true, y_pred, **kwargs)
-
     with config_context(array_api_dispatch=False):
         metric_disabled = metric(y_true, move_to(y_pred, xp=np, device="cpu"), **kwargs)
 
-    _check_output(metric_enabled, metric_disabled, get_namespace(y_pred)[0], y_pred)
+    with config_context(array_api_dispatch=True):
+        metric_enabled = metric(y_true, y_pred, **kwargs)
+        _check_output(metric_disabled, metric_enabled, get_namespace(y_pred)[0], y_pred)
 
 
 @pytest.mark.parametrize(

@@ -25,7 +25,7 @@ from sklearn.metrics import check_scoring, get_scorer_names
 from sklearn.metrics._scorer import _MultimetricScorer
 from sklearn.model_selection._split import check_cv
 from sklearn.preprocessing import LabelEncoder
-from sklearn.utils import _safe_indexing, check_random_state, indexable
+from sklearn.utils import Bunch, check_random_state, indexable, safe_indexing
 from sklearn.utils._array_api import (
     array_device,
     get_namespace,
@@ -40,6 +40,7 @@ from sklearn.utils._param_validation import (
     validate_params,
 )
 from sklearn.utils.metadata_routing import (
+    CALLBACK_METHODS,
     MetadataRouter,
     MethodMapping,
     _manual_routing,
@@ -672,6 +673,7 @@ def _fit_and_score(
     error_score=np.nan,
     caller=None,
     callback_ctx=None,
+    callback_params=None,
 ):
     """Fit estimator and compute scores for a given dataset split.
 
@@ -748,6 +750,9 @@ def _fit_and_score(
     callback_ctx : `CallbackContext` object or None, default=None
         Callback context for the evaluation task.
 
+    callback_params : dict or None, default=None
+        Metadata routed to the callbacks.
+
     Returns
     -------
     result : dict with the following attributes
@@ -799,6 +804,15 @@ def _fit_and_score(
     score_params = score_params if score_params is not None else {}
     score_params_train = _check_method_params(X, params=score_params, indices=train)
     score_params_test = _check_method_params(X, params=score_params, indices=test)
+    if callback_ctx is not None:
+        # Adjust length of callbacks metadata
+        callback_params = callback_params or {}
+        callback_params_checked = {}
+        for hook_name in CALLBACK_METHODS:
+            callback_params_checked[hook_name] = _check_method_params(
+                X, params=callback_params.get(hook_name) or {}, indices=train
+            )
+        callback_params = Bunch(**callback_params_checked)
 
     if parameters is not None:
         # here we clone the parameters, since sometimes the parameters
@@ -812,18 +826,16 @@ def _fit_and_score(
     X_train, y_train = _safe_split(estimator, X, y, train)
     X_test, y_test = _safe_split(estimator, X, y, test, train)
 
-    if (sample_weight := fit_params.get("sample_weight")) is not None:
-        metadata_callbacks = {"sample_weight": sample_weight}
-    else:
-        metadata_callbacks = None
-
     result = {}
 
     try:
         if callback_ctx is not None:
             with callback_ctx.propagate_callback_context(estimator):
                 callback_ctx.call_on_fit_task_begin(
-                    estimator=caller, X=X_train, y=y_train, metadata=metadata_callbacks
+                    estimator=caller,
+                    X=X_train,
+                    y=y_train,
+                    metadata=callback_params.on_fit_task_begin,
                 )
                 if y_train is None:
                     estimator.fit(X_train, **fit_params)
@@ -866,7 +878,10 @@ def _fit_and_score(
     finally:
         if callback_ctx is not None:
             callback_ctx.call_on_fit_task_end(
-                estimator=caller, X=X_train, y=y_train, metadata=metadata_callbacks
+                estimator=caller,
+                X=X_train,
+                y=y_train,
+                metadata=callback_params.on_fit_task_end,
             )
 
     if verbose > 1:
@@ -1491,6 +1506,9 @@ def permutation_test_score(
         are permuted among samples with the same group identifier.
         When not specified, ``y`` values are permuted among all samples.
 
+        A warning is raised if each group has a single value of ``y``, because
+        permuting within groups then leaves ``y`` unchanged.
+
         When a grouped cross-validator is used, the group labels are
         also passed on to the ``split`` method of the cross-validator. The
         cross-validator uses them for grouping the samples  while splitting
@@ -1574,7 +1592,8 @@ def permutation_test_score(
 
         `(C + 1) / (n_permutations + 1)`
 
-        Where C is the number of permutations whose score >= the true score.
+        Where C is the number of permutations whose score >= the true score,
+        up to a small relative tolerance for floating point rounding errors.
 
         The best possible p-value is 1/(n_permutations + 1), the worst is 1.0.
 
@@ -1614,6 +1633,16 @@ def permutation_test_score(
     cv = check_cv(cv, y, classifier=is_classifier(estimator))
     scorer = check_scoring(estimator, scoring=scoring)
     random_state = check_random_state(random_state)
+
+    if groups is not None and _y_constant_within_groups(y, groups):
+        warnings.warn(
+            "Each group in `groups` has a single value of `y`, so permuting `y` "
+            "within groups leaves `y` unchanged and permutation_test_score "
+            "is not meaningful: the p-value is 1 with a deterministic estimator "
+            "and CV, and otherwise only reflects randomness in the CV splits or "
+            "the estimator.",
+            UserWarning,
+        )
 
     if _routing_enabled():
         router = (
@@ -1684,7 +1713,8 @@ def permutation_test_score(
         for _ in range(n_permutations)
     )
     permutation_scores = np.array(permutation_scores)
-    pvalue = (np.sum(permutation_scores >= score) + 1.0) / (n_permutations + 1)
+    tol = 10 * np.finfo(score.dtype).eps * np.abs(score)
+    pvalue = (np.sum(permutation_scores >= score - tol) + 1.0) / (n_permutations + 1)
     return score, permutation_scores, pvalue
 
 
@@ -1707,6 +1737,15 @@ def _permutation_test_score(
     return np.mean(avg_score)
 
 
+def _y_constant_within_groups(y, groups):
+    """Return True if every group holds a single value of y."""
+    y = np.asarray(y)
+    _, first_sample, group_index = np.unique(
+        np.asarray(groups), return_index=True, return_inverse=True
+    )
+    return np.array_equal(y, y[first_sample][group_index.ravel()])
+
+
 def _shuffle(y, groups, random_state):
     """Return a shuffled copy of y eventually shuffle among same groups."""
     if groups is None:
@@ -1716,7 +1755,7 @@ def _shuffle(y, groups, random_state):
         for group in np.unique(groups):
             this_mask = groups == group
             indices[this_mask] = random_state.permutation(indices[this_mask])
-    return _safe_indexing(y, indices)
+    return safe_indexing(y, indices)
 
 
 @validate_params(

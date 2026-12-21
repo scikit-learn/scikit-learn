@@ -936,7 +936,7 @@ based on permutation of the features.
    Computational Statistics & Data Analysis, 38, 367-378.
 
 .. [R2007] G. Ridgeway (2006). `Generalized Boosted Models: A guide to the gbm
-   package <https://cran.r-project.org/web/packages/gbm/vignettes/gbm.pdf>`_
+   package <https://cran.r-project.org/web/packages/gbm/vignettes/gbm.html>`_
 
 .. _forest:
 

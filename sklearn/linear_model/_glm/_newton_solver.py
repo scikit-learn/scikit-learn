@@ -5,7 +5,6 @@
 Newton solver for Generalized Linear Models
 """
 
-import math
 import warnings
 from abc import ABC, abstractmethod
 
@@ -42,7 +41,7 @@ def min_norm_subgradient(alpha, gradient, coef, linear_loss):
             sign(f'(x)_j) max(|f'(x)_j| - alpha, 0)  if x_j = 0
 
     for positive alpha. See between equations (26) and (27) in
-    Yuan, Ho, Lin (2011).
+    Yuan, Ho, Lin (2012).
 
     Parameters
     ----------
@@ -63,9 +62,10 @@ def min_norm_subgradient(alpha, gradient, coef, linear_loss):
 
     References
     ----------
-    - Yuan, G., Ho, C., & Lin, C. (2011). "An improved GLMNET for l1-regularized
-      logistic regression." Journal of machine learning research.
-      https://doi.org/10.1145/2020408.2020421
+    - Yuan, G.-X., Ho, C.-H., & Lin, C.-J. (2012). "An Improved GLMNET for
+      L1-regularized Logistic Regression." Journal of Machine Learning Research,
+      13, 1999-2030.
+      https://www.jmlr.org/papers/v13/yuan12a.html
     """
     if alpha == 0:
         return gradient
@@ -152,9 +152,14 @@ class NewtonSolver(ABC):
       https://doi.org/10.1137/130921428
       https://arxiv.org/abs/1206.1623
 
-    - Yuan, G., Ho, C., & Lin, C. (2011). "An improved GLMNET for l1-regularized
-      logistic regression." Journal of machine learning research.
-      https://doi.org/10.1145/2020408.2020421
+    - Yuan, G.-X., Ho, C.-H., & Lin, C.-J. (2012). "An Improved GLMNET for
+      L1-regularized Logistic Regression." Journal of Machine Learning Research,
+      13, 1999-2030.
+      https://www.jmlr.org/papers/v13/yuan12a.html
+
+    - Hager, W.W., & Zhang, H. (2005). "A New Conjugate Gradient Method with Guaranteed
+      Descent and an Efficient Line Search." SIAM J. Optim., 16, 170-192.
+      https://doi.org/10.1137/030601880
 
     Parameters
     ----------
@@ -344,46 +349,44 @@ class NewtonSolver(ABC):
         """
         # line search parameters
         ls_converged = False
-        sigma = 0.00048828125  # 1/2**11, sometimes called c1
-        min_step_reduction = 1e-2  # minimum factor of decrease of alpha per step
-        min_step_length = 1e-12  # absolute minimum value of alpha
+        sigma = 0.00048828125  # 1/2**11, also called c1
         # Remember: dtype follows X, also the dtype of self.loss_value. For Array API
         # support, self.loss_value might be float instead of np.floatXX.
         eps = 16 * np.finfo(X.dtype).eps
         alpha = 1  # initial step size, Newton methods should always try 1 first.
-        alpha_old = 1
 
         self.coef_old = self.coef
         self.loss_value_old = self.loss_value
         self.gradient_old = self.gradient
-        phi_0 = phi_old = self.loss_value_old  # phi(0)
-        phi_prime_0 = self.gradient_times_newton  # phi'(0) = gradient @ coef_newton
 
-        # gradient_times_newton = self.gradient @ self.coef_newton
+        # phi'(0) = gradient_times_newton = self.gradient @ self.coef_newton
         # was computed in inner_solve.
         armijo_term = sigma * self.gradient_times_newton
+        l1_term = 0
         if self.l1_reg_strength > 0:
-            # Add ||coef||_1 - ||coef_old||_1, see Eq. 2.19 and 2.14 of
-            # Lee, Sun, Saunder (2012) "Proximal Newton-Type Methods".
-            L1 = self.linear_loss.l1_penalty(
-                self.coef + self.coef_newton, self.l1_reg_strength
+            # Add ||coef_old + coef_newton||_1 - ||coef_old||_1, see Eq. 2.19 and 2.14
+            # of Lee, Sun, Saunder (2012) "Proximal Newton-Type Methods".
+            # Note that the L1 penalty does not include the intercept.
+            # To avoid cancellation errors for tiny steps, we use, with s = sign(w),
+            #   |w + d| - |w| = max(s * d, -s * d - 2 * |w|)
+            w, _ = self.linear_loss.weight_intercept(self.coef_old)
+            d, _ = self.linear_loss.weight_intercept(self.coef_newton)
+            sd = np.where(w < 0, -d, d)
+            l1_term = self.l1_reg_strength * float(
+                np.sum(np.maximum(sd, -sd - 2 * np.abs(w)))
             )
-            L1_old = self.linear_loss.l1_penalty(self.coef_old, self.l1_reg_strength)
-            armijo_term += sigma * (L1 - L1_old)
+            armijo_term += sigma * l1_term
 
         _, _, raw_prediction_newton = self.linear_loss.weight_intercept_raw(
             self.coef_newton, X
         )
-
-        # np.sum(np.abs(self.gradient_old))
-        sum_abs_grad_old = -1
 
         is_verbose = self.verbose >= 2
         if is_verbose:
             print("  Backtracking Line Search")
             print(f"    eps=16 * finfo.eps={eps}")
 
-        for i in range(21):
+        for i in range(21):  # until and including alpha = 1/2**20 ~ 1e-6
             self.coef = self.coef_old + alpha * self.coef_newton
             raw = self.raw_prediction + alpha * raw_prediction_newton
             self.loss_value, self.gradient = self.linear_loss.loss_gradient(
@@ -432,6 +435,14 @@ class NewtonSolver(ABC):
                     ls_converged = True
                     break
             # 3. Deal with differences around machine precision.
+            # First, catch null steps: If the step is below the floating point
+            # resolution of coef, then coef, loss and gradient do not change at all.
+            # As the checks above did not pass and smaller step sizes do not change
+            # that, the line search has failed.
+            if np.array_equal(self.coef, self.coef_old):
+                if is_verbose:
+                    print("      step does not change coef, stop line search")
+                break
             # 3.1 Check relative loss difference ~ machine precision
             tiny_loss = np.abs(self.loss_value_old * eps)
             check = np.abs(loss_improvement) <= tiny_loss
@@ -441,77 +452,64 @@ class NewtonSolver(ABC):
                     f" {np.abs(loss_improvement)} <= {tiny_loss} {check}"
                 )
             if check:
-                if sum_abs_grad_old < 0:
-                    mnsg_old = min_norm_subgradient(
-                        self.l1_reg_strength,
-                        self.gradient_old,
-                        self.coef_old,
-                        self.linear_loss,
-                    )
-                    sum_abs_grad_old = np.linalg.norm(mnsg_old.ravel(), ord=1)
-                # 3.2 Check sum of absolute gradients as alternative condition.
-                mnsg = min_norm_subgradient(
-                    self.l1_reg_strength, self.gradient, self.coef, self.linear_loss
-                )  # equals gradient if l1_reg_strength = 0.
-                sum_abs_grad = np.linalg.norm(mnsg.ravel(), ord=1)
-                check = sum_abs_grad < sum_abs_grad_old
-                if is_verbose:
-                    print(
-                        "      check sum(|gradient|) < sum(|gradient_old|): "
-                        f"{sum_abs_grad} < {sum_abs_grad_old} {check}"
-                    )
-                if check:
-                    ls_converged = True
-                    break
+                # 3.2 Check the approximate Armijo condition, i.e. the first inequality
+                # of Eq. 4.1 of Hager & Zhang (2005) "A New Conjugate Gradient Method
+                # with Guaranteed Descent and an Efficient Line Search":
+                #   phi'(alpha) <= (2 * sigma - 1) * phi'(0)
+                # (our sigma is their delta, 3.1 is their Eq. 4.2). It is the Armijo
+                # condition with phi replaced by its quadratic interpolant, and
+                # phi'(alpha) can be computed much more precisely than differences of
+                # phi.
+                # With an L1 penalty, phi is not differentiable. We then interpolate
+                # only the smooth part of phi and use the convexity of the L1 norm,
+                # ||w + alpha * d||_1 - ||w||_1 <= alpha * (||w + d||_1 - ||w||_1).
+                # This gives the same condition as above with phi'(alpha) replaced by
+                #   gradient(alpha) @ coef_newton + l1_term
+                # which equals armijo_term / sigma for alpha = 0.
+                # Note that we do not use the second inequality of Eq. 4.1,
+                #   c2 * phi'(0) <= phi'(alpha),
+                # which rejects too short steps. An inexact inner solver, in particular
+                # coordinate descent, may return a Newton step that is much shorter
+                # than optimal, and a backtracking line search could never recover from
+                # such a rejection. Steps that do not change coef at all are caught
+                # above.
+                if armijo_term < 0:
+                    phi_prime_0 = armijo_term / sigma
+                    phi_prime = self.gradient.ravel() @ self.coef_newton.ravel()
+                    phi_prime += l1_term
+                    phi_prime_max = (2 * sigma - 1) * phi_prime_0
+                    check = phi_prime <= phi_prime_max
+                    if is_verbose:
+                        print(
+                            "      check gradient @ newton step <= (2 * sigma - 1) *"
+                            " gradient_old @ newton step: "
+                            f"{phi_prime} <= {phi_prime_max} {check}"
+                        )
+                    if check:
+                        ls_converged = True
+                        break
 
-            # Set a smart new value of alpha, smaller than previous one, larger than 0.
-            # We know that
-            #   - phi(0) = phi_0
-            #   - phi(alpha) = phi_1
-            #   - phi'(0) = phi_prime_0
-            # We fit a quadratic polynomial through those 3 points and take the minimum
-            # alpha as next trial step length.
-            # See Nocedal & Wright 2nd ed. Chapter 3.5, page 58, Eq 3.58.
-            phi_1 = self.loss_value
-            alpha_trial = (
-                -phi_prime_0 * alpha**2 / (2 * (phi_1 - phi_0 - phi_prime_0 * alpha))
-            )
-            if i > 0:
-                # We additionally know phi(alpha_old) = phi_old and use cubic
-                # interpolation.
-                # See Nocedal & Wright 2nd ed. Chapter 3.5, page 58, below Eq 3.58.
-                denom = (alpha_old * alpha) ** 2 * (alpha - alpha_old)
-                vec0 = phi_1 - phi_0 - phi_prime_0 * alpha
-                vec1 = phi_old - phi_0 - phi_prime_0 * alpha_old
-                a = (alpha_old**2 * vec0 - alpha**2 * vec1) / denom
-                b = (alpha**3 * vec1 - alpha_old**3 * vec0) / denom
-                if a != 0 and b**2 - 3 * a * phi_prime_0 >= 0:
-                    alpha_trial = (-b + math.sqrt(b**2 - 3 * a * phi_prime_0)) / (3 * a)
-                # else we keep the quadratic alpha_trial from above
-
-            alpha_old = alpha
-            phi_old = phi_1
-            # Safeguards
-            if alpha_trial >= alpha or alpha_trial <= min_step_length:
-                alpha_trial = 0.5 * alpha
-            # Avoid too large a reduction of alpha.
-            alpha = max(alpha_trial, min_step_reduction * alpha, min_step_length)
-            if alpha == alpha_old:
-                # For example if alpha = alpha_old = min_step_length.
-                # The early exit avoids dividing by denom = 0 in the next iteration.
-                break
+            # Halve the step size. Polynomial interpolation was found to be no better,
+            # see https://github.com/scikit-learn/scikit-learn/issues/35483.
+            alpha *= 0.5
 
         if not ls_converged:
             warnings.warn(
                 (
                     f"Line search of Newton solver {self.__class__.__name__} at"
-                    f" iteration #{self.iteration} did not converge after 21 line "
-                    "search refinement iterations. It will now resort to lbfgs instead."
+                    f" iteration #{self.iteration} did not converge after {i + 1} line"
+                    " search refinement iterations. It will now resort to lbfgs"
+                    " instead."
                 ),
                 ConvergenceWarning,
             )
             if self.verbose:
                 print("  Line search did not converge and resorts to lbfgs instead.")
+            # Restore the state before the line search. The last trial point did not
+            # pass the checks above and might even be non-finite.
+            self.coef = self.coef_old
+            self.loss_value = self.loss_value_old
+            self.gradient = self.gradient_old
             self.use_fallback_lbfgs_solve = True
             return
 
@@ -539,9 +537,9 @@ class NewtonSolver(ABC):
         # 1. Criterion: maximum |gradient| <= tol
         #    With L1 penalty: maximum |minimum-norm subgradient| <= tol
         #    Note: The gradient was already updated in line_search()
-        #    Note: Yuan, Ho, Lin (2011) argue for the L1-norm instead of the
-        #          infinity-norm. We do not find their argument that much convincing
-        #          and, as above, use the infinity norm.
+        #    Note: Yuan, Ho, Lin (2012), see their Eq. (29), argue for the L1-norm
+        #          instead of the infinity-norm. We do not find their argument that
+        #          much convincing and, as above, use the infinity norm.
         mnsg = min_norm_subgradient(
             self.l1_reg_strength, self.gradient, self.coef, self.linear_loss
         )  # equals gradient if l1_reg_strength = 0.
@@ -928,7 +926,7 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
     uses coordinate descent.
     With an L1 penalty, it is better to write down the minimization problem and use
     the 2nd order Taylor approximation only on the smooth parts (loss and L2), see
-    Eq. 13 of Yuan, Ho, Lin (2011)
+    Eq. 13 of Yuan, Ho, Lin (2012)
 
         min 1/2 d' H d + G' d + l1_reg ||coef + d||_1 - l1_reg ||coef||_1
 
@@ -1139,20 +1137,21 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
             Q_centered -= Q0t_Q00_inv @ Q0
             q_centered = q - Q0t_Q00_inv @ q0
 
-        # Which "y" to pass to enet_coordinate_descent_gram? It only effects the
-        # stopping tolerance and the dual gap computation but not the coefficient
-        # updates. A simple np.ones(n_samples) works. But we want to take advantage of
-        # gap safe screening rules. Therefore, a correct dual gap is important.
+        # Which "y_norm2 = y @ y" to pass to enet_coordinate_descent_gram? It only
+        # effects the stopping tolerance and the dual gap computation but not the
+        # coefficient updates. A simple y = np.ones(n_samples) works. But we want to
+        # take advantage of gap safe screening rules. Therefore, a correct dual gap is
+        # important.
         # For 1-d targets we need to write the objective as weighted least squares
         #   1/2 c' H c - q' c = 1/2 ||diag(sqrt(h))(y -  X c)||_2^2 + const
         # This gives
         #   y' diag(h) X c = q' c
         #   y = -g / h + X coef
         if self.linear_loss.base_loss.is_multiclass:
-            # TODO(newton-cd): This is still the simple solution.
-            # Consider to pass correct y_cd=b (see NewtonCDSolver), or ensure at least
-            # ||y||_2 = ||b||_2.
-            y_cd = np.ones(shape=n_samples, dtype=X.dtype)
+            # TODO(newton-cd): This is still the simple solution. It corresponds to
+            # y = np.ones(n_samples). Consider to pass the correct
+            # y_norm2 = ||b||_2^2 = np.sum(b**2) with b as in NewtonCDSolver.
+            y_norm2 = n_samples
         else:
             y_cd = self.raw_prediction.copy()
             mask = self.hess_pointwise != 0
@@ -1161,6 +1160,7 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
                 # As if applying _pre_fit(X, y_cd, ..).
                 y_cd -= np.average(y_cd, axis=0, weights=self.hess_pointwise)
             y_cd *= np.sqrt(self.hess_pointwise)
+            y_norm2 = y_cd @ y_cd
 
         with warnings.catch_warnings():
             # Ignore warnings that add little information for users.
@@ -1171,7 +1171,7 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
                 beta=self.l2_reg_strength,
                 Q=Q_centered,
                 q=q_centered,
-                y=y_cd,  # used in dual gap
+                y_norm2=y_norm2,  # used in dual gap
                 max_iter=1000,  # TODO(newton-cd): improve
                 tol=self.inner_tol,
                 rng=np.random.RandomState(0),
@@ -1203,10 +1203,11 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
         else:
             self.coef_newton = w - self.coef
 
-        # Tighten inner stopping criterion, see Chapter 6.1 of "An Improved GLMNET".
+        # Tighten inner stopping criterion, see Section 5.2, Eq. (28), of
+        # Yuan, Ho, Lin (2012).
         if n_inner_iter == 0:
             self.inner_tol *= 0.1
-        elif n_inner_iter <= 4:  # "An Improved GLMNET" uses n_inner_iter <= 1
+        elif n_inner_iter <= 4:  # Yuan, Ho, Lin (2012) use n_inner_iter <= 1
             self.inner_tol *= 0.25
         # TODO(newton-cd): Check if the following improves convergence
         # elif n_inner_iter <= 8:
@@ -1268,7 +1269,7 @@ class NewtonCDSolver(NewtonSolver):
     uses coordinate descent.
     With an L1 penalty, it is better to write down the minimization problem and use
     the 2nd order Taylor approximation only on the smooth parts (loss and L2), see
-    Eq. 13 of Yuan, Ho, Lin (2011)
+    Eq. 13 of Yuan, Ho, Lin (2012)
 
         min 1/2 d' H d + G' d + l1_reg ||coef + d||_1 - l1_reg ||coef||_1
 
@@ -1559,10 +1560,11 @@ class NewtonCDSolver(NewtonSolver):
             # Set self.coef_newton.
             self.coef_newton = w - self.coef
 
-        # Tighten inner stopping criterion, see Chapter 6.1 of "An Improved GLMNET".
+        # Tighten inner stopping criterion, see Section 5.2, Eq. (28), of
+        # Yuan, Ho, Lin (2012).
         if n_inner_iter == 0:
             self.inner_tol *= 0.1
-        elif n_inner_iter <= 4:  # "An Improved GLMNET" uses n_inner_iter <= 1
+        elif n_inner_iter <= 4:  # Yuan, Ho, Lin (2012) use n_inner_iter <= 1
             self.inner_tol *= 0.25
         # elif n_inner_iter <= 8:
         #     # TODO(newton-cd): Check if this improves convergence

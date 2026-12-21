@@ -36,6 +36,7 @@ from sklearn.utils._array_api import (
     _swapaxes,
     _validate_diagonal_args,
     array_device,
+    assert_same_namespace_and_device,
     check_same_namespace,
     get_namespace,
     get_namespace_and_device,
@@ -190,6 +191,40 @@ def test_move_to_sparse():
             move_to(sparse1, numpy_array, xp=xp_torch, device=device_cpu)
         with pytest.raises(TypeError, match=msg):
             move_to(sparse1, None, xp=xp_torch, device=device_cpu)
+
+
+@pytest.mark.parametrize(
+    "array",
+    [
+        pytest.param(
+            numpy.ma.masked_array([1.0, 2.0], mask=[True, False]), id="masked array"
+        ),
+        pytest.param(numpy.float64(3.0), id="numpy scalar"),
+        pytest.param(
+            numpy.rec.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f8")]),
+            id="recarray",
+        ),
+    ],
+)
+def test_move_to_numpy_leaves_numpy_untouched(array):
+    """NumPy inputs are returned as-is when the target namespace is NumPy.
+
+    The general conversion path round trips through dlpack, which returns a plain
+    ``ndarray`` and so would drop the mask of a masked array, for example of
+    ``GridSearchCV.cv_results_["param_*"]`` moved with ``move_estimator_to``.
+    """
+    assert move_to(array, xp=np_compat, device="cpu") is array
+    assert move_to(array, xp=numpy, device=None) is array
+
+
+def test_move_to_numpy_leaves_numpy_untouched_mixed_inputs():
+    """NumPy inputs are returned as-is when mixed with `None` and sparse inputs."""
+    masked = numpy.ma.masked_array([1.0, 2.0], mask=[True, False])
+    X_sparse = sp.csr_matrix(numpy.eye(2))
+    out = move_to(masked, None, X_sparse, xp=numpy, device="cpu")
+    assert out[0] is masked
+    assert out[1] is None
+    assert out[2] is X_sparse
 
 
 def test_move_to_numpy_negative_strides_to_torch():
@@ -408,6 +443,25 @@ def test_device_inspection():
         assert array1.device == array_device(array1)
         assert array1.device == array_device(array1, array2)
         assert array1.device == array_device(array1, array1, array2)
+
+
+def test_assert_same_namespace_and_device():
+    xp, cpu = _array_api_for_tests("array_api_strict", "CPU_DEVICE")
+    _, device1 = _array_api_for_tests("array_api_strict", "device1")
+    X_np = numpy.asarray([1.0, 2.0])
+    X_xp = xp.asarray(X_np, device=cpu)
+
+    assert_same_namespace_and_device(X_xp, X_xp)
+
+    # Name taken from the caller's local variable
+    msg = "`X_np` is in the wrong namespace, expected: array_api_strict, got: numpy"
+    with pytest.raises(AssertionError, match=msg):
+        assert_same_namespace_and_device(X_np, X_xp)
+
+    X_device1 = xp.asarray(X_np, device=device1)
+    msg = "`my_name` is in the wrong device, expected:"
+    with pytest.raises(AssertionError, match=msg):
+        assert_same_namespace_and_device(X_device1, X_xp, name="my_name")
 
 
 @pytest.mark.parametrize(
@@ -788,25 +842,37 @@ def test_fill_diagonal(array, array_namespace, device_name, dtype_name):
     assert_array_equal(move_to(array_xp, xp=numpy, device="cpu"), array_np)
 
 
+@pytest.mark.parametrize("array", ["standard", "transposed", "non-contiguous"])
 @pytest.mark.parametrize(
     "array_namespace, device_name, dtype_name",
     yield_namespace_device_dtype_combinations(),
 )
-def test_add_to_diagonal(array_namespace, device_name, dtype_name):
+def test_add_to_diagonal(array, array_namespace, device_name, dtype_name):
     """Check `_add_to_diagonal` consistent between array API xp and numpy namespace."""
     xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
     np_xp, _ = _array_api_for_tests("numpy", device_name=None)
 
-    array_np = numpy.zeros((3, 4), dtype=dtype_name)
-    array_xp = xp.asarray(array_np.copy(), device=device)
+    array_np = numpy.arange(20, dtype=dtype_name).reshape(4, 5)
 
-    add_val = [1, 2, 3]
-    with config_context(array_api_dispatch=False):
-        _fill_diagonal(array_np, value=add_val, xp=np_xp)
-    with config_context(array_api_dispatch=True):
-        _fill_diagonal(array_xp, value=add_val, xp=xp)
+    if array == "transposed":
+        array_xp = xp.asarray(array_np.copy(), device=device).T
+        array_np = array_np.T
+    elif array == "non-contiguous":
+        array_xp = xp.asarray(array_np.copy(), device=device)[::2, ::2]
+        array_np = array_np[::2, ::2]
+    else:
+        array_xp = xp.asarray(array_np.copy(), device=device)
 
-    assert_array_equal(move_to(array_xp, xp=numpy, device="cpu"), array_np)
+    for add_val in [
+        1,  # scalar
+        list(range(1, min(array_np.shape) + 1)),  # array-like
+    ]:
+        with config_context(array_api_dispatch=False):
+            _add_to_diagonal(array_np, value=add_val, xp=np_xp)
+        with config_context(array_api_dispatch=True):
+            _add_to_diagonal(array_xp, value=add_val, xp=xp)
+
+        assert_array_equal(move_to(array_xp, xp=numpy, device="cpu"), array_np)
 
 
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
