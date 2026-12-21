@@ -1959,9 +1959,9 @@ def _parallel_pairwise(X, Y, func, n_jobs, **kwds):
         Y = _ensure_sparse_format(
             Y,
             accept_sparse="csr",
-            dtype=dtype_float,
+            dtype=None,
             copy=False,
-            ensure_all_finite=True,
+            ensure_all_finite=False,
             accept_large_sparse=True,
         )
 

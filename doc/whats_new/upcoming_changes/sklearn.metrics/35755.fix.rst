@@ -1,4 +1,4 @@
-- :func:`metrics.pairwise_distances` and :func:`metrics.pairwise_kernels` when
-  using parallelism would previously fail to accept sparse Y arrays if they were
-  in certain sparse formats, like COO.
+- :func:`metrics.pairwise_distances` and :func:`metrics.pairwise_kernels` no
+  longer fail with ``n_jobs > 1`` on sparse inputs whose format does not support
+  slicing, such as ``coo_matrix``, ``dia_matrix`` and ``bsr_matrix``.
   By :user:`Itamar Turner-Trauring <itamarst>`.
