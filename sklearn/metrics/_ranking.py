@@ -2285,12 +2285,14 @@ def top_k_accuracy_score(
         else:
             hits = xp.ones_like(y_score, dtype=xp.bool)
     elif y_type == "multiclass":
-        # To keep the documented tie-breaking behavior (ties are resolved in
-        # favor of the highest index), flip an ascending stable sort rather
-        # than using a stable descending sort, which would resolve ties in
-        # favor of the lowest index.
-        sorted_pred = xp.flip(xp.argsort(y_score, axis=1, stable=True), axis=1)
-        hits = xp.any(y_true_encoded == sorted_pred[:, :k].T, axis=0)
+        # The true class is in the top k iff fewer than k classes rank ahead
+        # of it, which avoids sorting the scores. Ties are resolved in favor
+        # of the highest index.
+        true_idx = y_true_encoded[:, None]
+        true_score = xp.take_along_axis(y_score, true_idx, axis=1)
+        higher_index = xp.arange(n_classes, device=device_) > true_idx
+        ahead = (y_score > true_score) | ((y_score == true_score) & higher_index)
+        hits = xp.count_nonzero(ahead, axis=1) < k
 
     return float(_average(hits, weights=sample_weight, normalize=normalize, xp=xp))
 

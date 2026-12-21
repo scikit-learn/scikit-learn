@@ -1,0 +1,4 @@
+- :func:`metrics.top_k_accuracy_score` no longer sorts the scores of all classes
+  for each sample in the multiclass case, which makes it faster and reduces
+  its memory usage, in particular for the cases with many classes.
+  By :user:`Kiyarash Fazeli <Fazel94>` and :user:`Lucas Morin <lcrmorin>`.
