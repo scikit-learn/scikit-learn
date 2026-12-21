@@ -97,7 +97,7 @@ class _BaseEncoder(TransformerMixin, BaseEstimator):
                 )
 
         self.categories_ = []
-        self.sorter_categories = [0] * n_features
+        self._sorter_categories = [0] * n_features
         category_counts = []
         compute_counts = return_counts or self._infrequent_enabled
 
@@ -129,7 +129,7 @@ class _BaseEncoder(TransformerMixin, BaseEstimator):
                 cats_sorted = np.array(cats, dtype=object)
                 # handling the special case for None
                 cats_sorted[np.equal(cats_sorted, None)] = np.nan
-                self.sorter_categories += np.argsort(
+                self._sorter_categories += np.argsort(
                     cats_sorted.tolist(), kind="stable"
                 ).astype(np.int64)
                 if compute_counts:
@@ -235,9 +235,11 @@ class _BaseEncoder(TransformerMixin, BaseEstimator):
             if self.categories == "decreasing_frequency" and np.issubdtype(
                 Xi.dtype, np.number
             ):
-                codes = _encode(Xi, uniques=self.categories_[i][self.sorter_categories])
+                codes = _encode(
+                    Xi, uniques=self.categories_[i][self._sorter_categories]
+                )
                 known = codes != -1
-                codes[known] = self.sorter_categories[codes[known]]
+                codes[known] = self._sorter_categories[codes[known]]
                 X_int[:, i] = codes
             else:
                 X_int[:, i] = _encode(Xi, uniques=self.categories_[i])
