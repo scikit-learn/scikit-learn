@@ -277,6 +277,35 @@ class BaseSGD(SparseCoefMixin, BaseEstimator, metaclass=ABCMeta):
                 self._standard_intercept.shape, dtype=input_dtype, order="C"
             )
 
+    def __sklearn_validate_model__(self):
+        """Check that the fitted coefficients are consistent and safe to update.
+
+        See :func:`~sklearn.utils.validate_model`.
+        """
+        if getattr(self, "coef_", None) is None:
+            return
+        # `partial_fit` checks `X` against `n_features_in_`, then writes one
+        # value per feature into each vector of coefficients without looking at
+        # its size.
+        n_features = self.n_features_in_
+        n_classes = len(getattr(self, "classes_", ()))
+        if n_classes > 2:
+            shapes = [(n_classes, n_features)]
+        else:
+            # A single vector, which `coef_` holds as a row for classifiers.
+            shapes = [(n_features,), (1, n_features)]
+        names = ["coef_"]
+        if self.average > 0:
+            # These two are updated instead of `coef_`.
+            names += ["_standard_coef", "_average_coef"]
+        for name in names:
+            coef = getattr(self, name, None)
+            if coef is not None and coef.shape not in shapes:
+                raise ValueError(
+                    f"{self.__class__.__name__} is inconsistent: {name} has shape "
+                    f"{coef.shape}, expected {' or '.join(map(str, shapes))}."
+                )
+
     def _make_validation_split(self, y, sample_mask):
         """Split the dataset between training set and validation set.
 
@@ -1509,6 +1538,11 @@ class BaseSGDRegressor(RegressorMixin, BaseSGD):
                 input_dtype=X.dtype,
                 coef_init=coef_init,
                 intercept_init=intercept_init,
+            )
+        elif n_features != self.coef_.shape[-1]:
+            raise ValueError(
+                "Number of features %d does not match previous data %d."
+                % (n_features, self.coef_.shape[-1])
             )
         if self.average > 0 and getattr(self, "_average_coef", None) is None:
             self._average_coef = np.zeros(n_features, dtype=X.dtype, order="C")

@@ -1,4 +1,6 @@
+import copy
 import pickle
+from functools import partial
 from unittest.mock import Mock
 
 import joblib
@@ -23,7 +25,7 @@ from sklearn.model_selection import (
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import LabelEncoder, MinMaxScaler, StandardScaler, scale
 from sklearn.svm import OneClassSVM
-from sklearn.utils import get_tags
+from sklearn.utils import get_tags, validate_model
 from sklearn.utils._sparse import _align_api_if_sparse
 from sklearn.utils._testing import (
     assert_allclose,
@@ -2421,3 +2423,98 @@ def test_passive_aggressive_regressor_correctness(C, lr, csr_container):
     reg2.fit(X, y)
 
     assert_allclose(reg1.w, reg2.coef_.ravel())
+
+
+@pytest.mark.parametrize("klass", [SGDRegressor, SparseSGDRegressor])
+def test_partial_fit_regressor_n_features_mismatch(klass):
+    """``partial_fit`` raises when ``X`` and ``coef_`` disagree on the features.
+
+    Non-regression test for a memory-safety issue: the coefficients are updated
+    by compiled code that takes the number of features from ``X``, and the
+    regressor did not compare it with the size of ``coef_``.
+    """
+    reg = klass().fit(X, Y)
+    # `coef_` is larger than `X` is wide, so that the update stays within
+    # allocated memory should the check ever go missing.
+    reg.coef_ = np.zeros(X.shape[1] + 1)
+    msg = "Number of features 2 does not match previous data 3"
+    with pytest.raises(ValueError, match=msg):
+        reg.partial_fit(X, Y)
+
+
+@pytest.mark.parametrize(
+    "klass, X, y",
+    [
+        (SGDClassifier, X5, Y5),  # binary
+        (SparseSGDClassifier, X5, Y5),
+        (SGDClassifier, X2, Y2),  # multiclass
+        (SparseSGDClassifier, X2, Y2),
+        (SGDRegressor, X5, Y5),
+        (SparseSGDRegressor, X5, Y5),
+        (SGDOneClassSVM, X5, None),
+        (SparseSGDOneClassSVM, X5, None),
+    ],
+)
+@pytest.mark.parametrize("average", [False, True])
+def test_sgd_validate_model_fitted(klass, X, y, average):
+    """``validate_model`` passes on fitted SGD estimators."""
+    est = klass(average=average).fit(X, y)
+    validate_model(est)
+    est.partial_fit(X, y)
+    validate_model(est)
+    validate_model(pickle.loads(pickle.dumps(est)))
+
+
+def test_sgd_validate_model_unused_average_coefficients():
+    """``validate_model`` ignores the averaged coefficients of a previous fit."""
+    clf = SGDClassifier(average=True).fit(X5, Y5)
+    # 6 features instead of 2, and `partial_fit` only updates `coef_`.
+    clf.set_params(average=False).fit(X3, Y3)
+    validate_model(clf)
+
+
+def _check_validate_model_raises(est, match, **corrupted):
+    """Check `validate_model` on `est` loaded with `corrupted` attributes."""
+    est = copy.deepcopy(est)
+    for name, value in corrupted.items():
+        setattr(est, name, value)
+    with pytest.raises(ValueError, match=match):
+        validate_model(pickle.loads(pickle.dumps(est)))
+
+
+def test_sgd_validate_model_rejects_corrupted_coefficients():
+    """``validate_model`` raises on SGD estimators with corrupted coefficients.
+
+    Non-regression test for a memory-safety issue: ``partial_fit`` updates the
+    coefficients in compiled code that takes the number of features from ``X``
+    and does not look at their shapes, so it wrote out of bounds of arrays
+    that were too short.
+    """
+    # Binary classification on 2 features.
+    clf = SGDClassifier(average=True).fit(X5, Y5)
+    check = partial(_check_validate_model_raises, clf)
+    check(
+        r"coef_ has shape \(1, 1\), expected \(2,\) or \(1, 2\)", coef_=np.zeros((1, 1))
+    )
+    check(r"coef_ has shape \(0, 2\)", coef_=np.zeros((0, 2)))
+    check(r"_standard_coef has shape \(1,\)", _standard_coef=np.zeros(1))
+    check(r"_average_coef has shape \(1,\)", _average_coef=np.zeros(1))
+    # `X` is checked against `n_features_in_` in `partial_fit`.
+    check(r"coef_ has shape \(1, 2\), expected \(64,\)", n_features_in_=64)
+
+    # 3 classes.
+    clf = SGDClassifier(average=True).fit(X2, Y2)
+    check = partial(_check_validate_model_raises, clf)
+    check(r"coef_ has shape \(1, 2\), expected \(3, 2\)", coef_=np.zeros((1, 2)))
+    check(r"_standard_coef has shape \(3, 1\)", _standard_coef=np.zeros((3, 1)))
+    check(r"_average_coef has shape \(2,\)", _average_coef=np.zeros(2))
+
+    for est in [
+        SGDRegressor(average=True).fit(X5, Y5),
+        SGDOneClassSVM(average=True).fit(X5),
+    ]:
+        check = partial(_check_validate_model_raises, est)
+        check(r"coef_ has shape \(1,\)", coef_=np.zeros(1))
+        check(r"_standard_coef has shape \(1,\)", _standard_coef=np.zeros(1))
+        check(r"_average_coef has shape \(1,\)", _average_coef=np.zeros(1))
+        check(r"coef_ has shape \(2,\), expected \(64,\)", n_features_in_=64)
