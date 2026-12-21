@@ -1047,12 +1047,11 @@ def _convert_to_numpy(array, xp):
 def move_estimator_to(estimator, xp, device):
     """Move fitted estimator array attributes to the given namespace and device.
 
-    Arrays are moved recursively: in the attributes of the estimator, in the
-    containers (`dict`, `list`, `tuple`, `set`, `frozenset`) stored in them, and in
-    nested estimators. Constructor parameters (keys of `get_params(deep=False)`) are
-    not moved, but nested estimators stored in them are, for example the fitted
-    steps of `Pipeline.steps`. Fitted attributes which are not arrays are left
-    unchanged.
+    Arrays in the attributes of the estimator, in the containers (`dict`, `list`,
+    `tuple`, `set`, `frozenset`) stored in them, and in nested estimators, are moved
+    recursively. Constructor parameters (keys of `get_params(deep=False)`) are not
+    moved, but nested estimators stored in them are, for example the fitted steps of
+    `Pipeline.steps`. Fitted attributes which are not arrays are left unchanged.
 
     Parameters
     ----------
@@ -1085,6 +1084,9 @@ def move_estimator_to(estimator, xp, device):
     check_is_fitted(estimator)
 
     def _convert(obj, convert_arrays=True):
+        if isinstance(obj, type):
+            return obj
+
         if hasattr(obj, "__sklearn_array_api_convert__"):
             return obj.__sklearn_array_api_convert__(
                 partial(move_to, xp=xp, device=device)
@@ -1103,7 +1105,7 @@ def move_estimator_to(estimator, xp, device):
         ):
             return move_to(obj, xp=xp, device=device) if convert_arrays else obj
 
-        if not hasattr(obj, "get_params") or isinstance(obj, type):
+        if not hasattr(obj, "get_params"):
             return obj
 
         new_estimator = clone(obj)
