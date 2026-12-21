@@ -1,0 +1,4 @@
+- :func:`datasets.fetch_openml` no longer warns that a dataset "in preparation"
+  is inactive and has issues; it now gives a separate warning explaining that
+  the dataset has not been approved by OpenML yet.
+  By :user:`rasu1654 <rasu1654>`.
