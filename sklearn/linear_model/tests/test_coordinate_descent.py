@@ -86,14 +86,19 @@ def test_set_order_sparse(order, input_order, coo_container):
     assert sparse.issparse(y2) and y2.format == format
 
 
+@pytest.mark.parametrize("y_mean", [0, 10])
 @pytest.mark.parametrize("sparse_csc_type", [sparse.csc_array, sparse.csc_matrix])
-def test_cython_solver_equivalence(sparse_csc_type):
-    """Test that all 3 Cython solvers for 1-d targets give same results."""
+def test_cython_solver_equivalence(sparse_csc_type, y_mean):
+    """Test that all 4 Cython solvers for 1-d targets give same results.
+
+    X is centered, either explicitly or implicitly via X_mean. Then, the solvers must
+    also work for a y that is not centered.
+    """
     X, y = make_regression()
     X_mean = X.mean(axis=0)
     X_centered = np.asfortranarray(X - X_mean)
-    y -= y.mean()
-    alpha_max = np.linalg.norm(X.T @ y, ord=np.inf)
+    y += y_mean - y.mean()
+    alpha_max = np.linalg.norm(X_centered.T @ y, ord=np.inf)
     alpha = alpha_max / 10
     params = {
         "beta": 0,
@@ -168,6 +173,38 @@ def test_cython_solver_equivalence(sparse_csc_type):
             do_screening=do_screening,
         )
         assert_allclose(coef_4, coef_1)
+
+    # Multi-task with a single task, for which the L21 penalty equals the L1 penalty
+    del params["positive"]
+    X_dense = {
+        "X": X_centered,
+        "X_is_sparse": False,
+        "X_data": None,
+        "X_indices": None,
+        "X_indptr": None,
+        "X_mean": None,
+    }
+    X_sparse = {
+        "X": None,
+        "X_is_sparse": True,
+        "X_data": Xs.data,
+        "X_indices": Xs.indices,
+        "X_indptr": Xs.indptr,
+        "X_mean": X_mean,
+    }
+    for X_params in [X_dense, X_sparse]:
+        for do_screening in [True, False]:
+            coef_5 = np.zeros((1, X.shape[1]), order="F")
+            cd_fast.enet_coordinate_descent_multi_task(
+                W=coef_5,
+                alpha=alpha,
+                **X_params,
+                Y=np.asfortranarray(y[:, None]),
+                sample_weight=None,
+                **params,
+                do_screening=do_screening,
+            )
+            assert_allclose(coef_5[0], coef_1)
 
 
 @pytest.mark.parametrize("cd", ["enet", "sparse_enet", "enet_gram", "enet_multi"])
