@@ -19,6 +19,7 @@ from sklearn.utils import check_array, check_random_state
 from sklearn.utils._arpack import _init_arpack_v0
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.extmath import _randomized_svd, safe_sparse_dot, svd_flip
+from sklearn.utils.fixes import _scipy_rng_kwarg
 from sklearn.utils.sparsefuncs import mean_variance_axis
 from sklearn.utils.validation import check_is_fitted, validate_data
 
@@ -226,7 +227,15 @@ class TruncatedSVD(ClassNamePrefixFeaturesOutMixin, TransformerMixin, BaseEstima
 
         if self.algorithm == "arpack":
             v0 = _init_arpack_v0(min(X.shape), random_state)
-            U, Sigma, VT = svds(X, k=self.n_components, tol=self.tol, v0=v0)
+            # `rng` is not used by svds since `v0` is given; passing it
+            # explicitly avoids a SciPy warning.
+            U, Sigma, VT = svds(
+                X,
+                k=self.n_components,
+                tol=self.tol,
+                v0=v0,
+                **_scipy_rng_kwarg(None),
+            )
             # svds doesn't abide by scipy.linalg.svd/randomized_svd
             # conventions, so reverse its outputs.
             Sigma = Sigma[::-1]
