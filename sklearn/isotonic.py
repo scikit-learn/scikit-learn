@@ -11,11 +11,9 @@ import numpy as np
 from scipy import interpolate, optimize
 from scipy.stats import spearmanr
 
-from sklearn._isotonic import _inplace_contiguous_isotonic_regression, _make_unique
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, _fit_context
 from sklearn.utils import check_array, check_consistent_length, metadata_routing
 from sklearn.utils._param_validation import Interval, StrOptions, validate_params
-from sklearn.utils.fixes import parse_version, sp_base_version
 from sklearn.utils.validation import _check_sample_weight, check_is_fitted
 
 __all__ = ["IsotonicRegression", "check_increasing", "isotonic_regression"]
@@ -97,6 +95,43 @@ def check_increasing(x, y):
     return increasing_bool
 
 
+def _make_unique(X, y, sample_weights):
+    """Average targets for duplicate X, drop duplicates.
+
+    Aggregates duplicate X values into a single X value where the target y is a
+    (sample_weighted) average of the individual targets.
+
+    Assumes that X is ordered, so that all duplicates follow each other.
+
+    On top of exact duplicates, adjacent values of X that are so close that the slope
+    dy/dx of the linear interpolation between them could overflow are merged, too.
+    """
+    X = np.asarray(X)
+    y = np.asarray(y)
+    w = np.asarray(sample_weights)
+    # Only exact duplicates of X need to be merged, with one exception: for tiny
+    # distances dx between adjacent X values, the slope dy/dx of the linear
+    # interpolation can overflow and predictions become inf. Pooling y values means
+    # taking averages of y (both here and in isotonic_regression). Therefore, a safe
+    # bound on |dy| is dy_max = y.max() - y.min().
+    # Requiring dx > eps = safety_factor * dy_max / finfo.max keeps dy/dx comfortably
+    # below the largest finite float. We divide by finfo.max first, such that eps
+    # itself cannot overflow.
+    # Note that we deliberately do not use a larger, data independent tolerance like
+    # finfo.resolution. The reason is that we only compare adjacent values: a long
+    # run of X values, each closer than the tolerance to its neighbor, would be
+    # chained into one single group. With finfo.resolution = 1e-6 for float32, e.g.
+    # np.linspace(0, 1, 2_000_000, dtype=np.float32) would collapse into a single
+    # value.
+    safety_factor = 100
+    float_max = float(np.finfo(X.dtype).max)
+    eps = safety_factor * (float(y.max()) / float_max - float(y.min()) / float_max)
+    starts = np.flatnonzero(np.concatenate(([True], np.diff(X) > eps)))
+    w_out = np.add.reduceat(w, starts)
+    y_out = np.add.reduceat(y * w, starts) / w_out
+    return X[starts], y_out.astype(X.dtype, copy=False), w_out
+
+
 @validate_params(
     {
         "y": ["array-like"],
@@ -153,20 +188,10 @@ def isotonic_regression(
            7.33, 7.33, 7.33, 7.33, 7.33])
     """
     y = check_array(y, ensure_2d=False, input_name="y", dtype=[np.float64, np.float32])
-    if sp_base_version >= parse_version("1.12.0"):
-        res = optimize.isotonic_regression(
-            y=y, weights=sample_weight, increasing=increasing
-        )
-        y = np.asarray(res.x, dtype=y.dtype)
-    else:
-        # TODO: remove this branch when Scipy 1.12 is the minimum supported version
-        # Also remove _inplace_contiguous_isotonic_regression.
-        order = np.s_[:] if increasing else np.s_[::-1]
-        y = np.array(y[order], dtype=y.dtype)
-        sample_weight = _check_sample_weight(sample_weight, y, dtype=y.dtype, copy=True)
-        sample_weight = np.ascontiguousarray(sample_weight[order])
-        _inplace_contiguous_isotonic_regression(y, sample_weight)
-        y = y[order]
+    res = optimize.isotonic_regression(
+        y=y, weights=sample_weight, increasing=increasing
+    )
+    y = np.asarray(res.x, dtype=y.dtype)
 
     if y_min is not None or y_max is not None:
         # Older versions of np.clip don't accept None as a bound, so use np.inf
@@ -320,7 +345,7 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
         mask = sample_weight > 0
         X, y, sample_weight = X[mask], y[mask], sample_weight[mask]
 
-        order = np.lexsort((y, X))
+        order = np.argsort(X)
         X, y, sample_weight = [array[order] for array in [X, y, sample_weight]]
         unique_X, unique_y, unique_sample_weight = _make_unique(X, y, sample_weight)
 
@@ -423,9 +448,6 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
             T = np.clip(T, self.X_min_, self.X_max_)
 
         res = self.f_(T)
-
-        # on scipy 0.17, interp1d up-casts to float64, so we cast back
-        res = res.astype(T.dtype)
 
         return res
 

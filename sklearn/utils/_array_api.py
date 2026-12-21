@@ -7,6 +7,7 @@ import inspect
 import itertools
 import math
 import os
+import sys
 from collections import namedtuple
 from functools import partial
 
@@ -14,7 +15,7 @@ import numpy
 import scipy
 import scipy.sparse as sp
 
-from sklearn._config import get_config
+from sklearn._config import config_context, get_config
 from sklearn.externals import array_api_compat
 from sklearn.externals import array_api_extra as xpx
 from sklearn.externals.array_api_compat import numpy as np_compat
@@ -252,6 +253,29 @@ def array_device(*array_list, remove_none=True, remove_types=REMOVE_TYPES_DEFAUL
     return device
 
 
+def assert_same_namespace_and_device(array, expected, name=None):
+    """Assert `array` has the namespace and device of `expected`."""
+    with config_context(array_api_dispatch=True):
+        xp_array, _, device_array = get_namespace_and_device(array)
+        xp_expected, _, device_expected = get_namespace_and_device(expected)
+
+    if name is None:
+        caller_locals = sys._getframe(1).f_locals
+        # Non-local variables (e.g., `.classes_`) get named "array"
+        name = next((k for k, v in caller_locals.items() if v is array), "array")
+
+    prefix = f"{array_api_compat.__name__}."
+    expected_ns = xp_expected.__name__.removeprefix(prefix)
+    actual_ns = xp_array.__name__.removeprefix(prefix)
+    assert xp_array == xp_expected, (
+        f"`{name}` is in the wrong namespace, expected: {expected_ns}, got: {actual_ns}"
+    )
+    assert device_array == device_expected, (
+        f"`{name}` is in the wrong device, expected: {device_expected}, got: "
+        f"{device_array}"
+    )
+
+
 def size(x):
     """Return the total number of elements of x.
 
@@ -403,7 +427,7 @@ def get_namespace(
     always returned irrespective of the fact that arrays implement the
     `__array_namespace__` protocol or not.
 
-    Note that if no arrays pass the set filters, ``_NUMPY_API_WRAPPER_INSTANCE, False``
+    Note that if no arrays pass the set filters, ``array_api_compat.numpy, False``
     is returned.
 
     Parameters
@@ -557,6 +581,7 @@ def move_to(*arrays, xp, device):
 
     sparse_mask = [sp.issparse(array) for array in arrays]
     none_mask = [array is None for array in arrays]
+    target_is_numpy_cpu = _is_numpy_namespace(xp) and device in (None, "cpu")
     if any(sparse_mask) and not _is_numpy_namespace(xp):
         raise TypeError(
             "Sparse arrays are only accepted (and passed through) when the target "
@@ -579,6 +604,8 @@ def move_to(*arrays, xp, device):
         if is_none:
             converted_arrays.append(None)
         elif is_sparse:
+            converted_arrays.append(array)
+        elif target_is_numpy_cpu and isinstance(array, (numpy.ndarray, numpy.generic)):
             converted_arrays.append(array)
         else:
             xp_array, _, device_array = get_namespace_and_device(array)
@@ -721,11 +748,16 @@ def _fill_diagonal(array, value, xp):
 
     if _is_numpy_namespace(xp):
         xp.fill_diagonal(array, value, wrap=False)
-    else:
-        # TODO: when array libraries support `reshape(copy)`, use
-        # `reshape(array, (-1,), copy=False)`, then fill with `[:end:step]` (within
-        # `try/except`). This is faster than for loop, when no copy needs to be
-        # made within `reshape`. See #31445 for details.
+        return
+
+    diag_idx = xp.arange(min_rows_columns, device=array_device(array))
+    try:
+        # Setting items with integer arrays is not specified by the array API
+        # yet (see https://github.com/data-apis/array-api/issues/864), but most
+        # namespaces support it. It is a single operation, while the loop
+        # below costs one device write per diagonal element.
+        array[diag_idx, diag_idx] = value
+    except (IndexError, TypeError, NotImplementedError):
         if value.ndim == 0:
             for i in range(min_rows_columns):
                 array[i, i] = value
@@ -743,7 +775,7 @@ def _add_to_diagonal(array, value, xp):
 
     Note `array` is altered in place.
     """
-    value, min_rows_columns = _validate_diagonal_args(array, value, xp)
+    value, _ = _validate_diagonal_args(array, value, xp)
 
     if _is_numpy_namespace(xp):
         step = array.shape[1] + 1
@@ -752,13 +784,7 @@ def _add_to_diagonal(array, value, xp):
         array.flat[:end:step] += value
         return
 
-    # TODO: when array libraries support `reshape(copy)`, use
-    # `reshape(array, (-1,), copy=False)`, then fill with `[:end:step]` (within
-    # `try/except`). This is faster than for loop, when no copy needs to be
-    # made within `reshape`. See #31445 for details.
-    value = xp.linalg.diagonal(array) + value
-    for i in range(min_rows_columns):
-        array[i, i] = value[i]
+    _fill_diagonal(array, xp.linalg.diagonal(array) + value, xp)
 
 
 def _is_xp_namespace(xp, name):

@@ -1,0 +1,4 @@
+- :func:`model_selection.permutation_test_score` now uses a small relative
+  tolerance when comparing permuted scores to the true score, so scores that
+  differ only by floating point rounding are counted as ties.
+  By :user:`Rugved Bane <RugvedBane>`.

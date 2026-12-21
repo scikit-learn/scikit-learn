@@ -424,9 +424,11 @@ html_context = {}
 # index.html
 release_highlights_dir = Path("..") / "examples" / "release_highlights"
 # Finds the highlight with the latest version number
-latest_highlights = sorted(release_highlights_dir.glob("plot_release_highlights_*.py"))[
-    -1
-]
+latest_highlights = max(
+    release_highlights_dir.glob("plot_release_highlights_*.py"),
+    # Compare version numbers as integers: "1_10_0" must come after "1_9_0".
+    key=lambda p: tuple(int(v) for v in p.stem.split("_")[-3:]),
+)
 latest_highlights = latest_highlights.with_suffix("").name
 html_context["release_highlights"] = (
     f"auto_examples/release_highlights/{latest_highlights}"
@@ -460,7 +462,7 @@ redirects = {
         "auto_examples/model_selection/plot_train_error_vs_test_error"
     ),
     "auto_examples/datasets/plot_digits_last_image": (
-        "auto_examples/exercises/plot_digits_classification_exercises"
+        "auto_examples/classification/plot_digits_classification"
     ),
     "auto_examples/datasets/plot_random_dataset": (
         "auto_examples/classification/plot_classifier_comparison"
@@ -513,8 +515,8 @@ redirects = {
     "auto_examples/linear_model/plot_ols_ridge_variance": (
         "auto_examples/linear_model/plot_ols_ridge"
     ),
-    "auto_examples/cluster/plot_agglomerative_clustering.html": (
-        "auto_examples/cluster/plot_ward_structured_vs_unstructured.html"
+    "auto_examples/cluster/plot_agglomerative_clustering": (
+        "auto_examples/cluster/plot_ward_structured_vs_unstructured"
     ),
     "auto_examples/linear_model/plot_sgd_comparison": (
         "auto_examples/linear_model/plot_sgd_loss_functions"

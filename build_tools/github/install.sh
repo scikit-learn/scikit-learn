@@ -35,8 +35,8 @@ setup_ccache() {
 pre_python_environment_install() {
     if [[ "$DISTRIB" == "ubuntu" ]]; then
         sudo apt-get update
-        sudo apt-get install python3-scipy python3-matplotlib \
-             libatlas3-base libatlas-base-dev python3-venv ccache
+        sudo apt-get install python3-dev python3-scipy python3-matplotlib \
+             python3-venv ccache
 
     elif [[ "$DISTRIB" == "debian-32" ]]; then
         apt-get update
