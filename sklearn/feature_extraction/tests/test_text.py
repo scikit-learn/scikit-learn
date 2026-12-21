@@ -966,7 +966,7 @@ def test_vectorizer_pipeline_grid_selection():
 
     # find the best parameters for both the feature extraction and the
     # classifier
-    grid_search = GridSearchCV(pipeline, parameters, n_jobs=1)
+    grid_search = GridSearchCV(pipeline, parameters, n_jobs=1, cv=3)
 
     # Check that the best model found by grid search is 100% correct on the
     # held out evaluation set.
@@ -1411,7 +1411,7 @@ def test_stop_word_validation_custom_preprocessor(Estimator):
 @pytest.mark.parametrize(
     "input_type, err_type, err_msg",
     [
-        ("filename", FileNotFoundError, ""),
+        ("filename", FileNotFoundError, None),
         ("file", AttributeError, "'str' object has no attribute 'read'"),
     ],
 )
@@ -1501,7 +1501,7 @@ def test_callable_analyzer_reraise_error(tmpdir, Estimator):
             None,
             lambda s: s.upper(),
             (1, 1),
-            r"\w+",
+            None,
             lambda s: s.upper(),
             "'preprocessor'",
             "'analyzer'",

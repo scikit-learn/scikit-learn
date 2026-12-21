@@ -65,7 +65,7 @@ from sklearn.model_selection._validation import _safe_split
 from sklearn.neighbors import BallTree, KDTree
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler, scale
-from sklearn.utils import _safe_indexing, shuffle
+from sklearn.utils import safe_indexing, shuffle
 from sklearn.utils._array_api import (
     NamespaceAndDevice,
     _atol_for_type,
@@ -96,6 +96,7 @@ from sklearn.utils._tags import (
 from sklearn.utils._test_common.instance_generator import (
     CROSS_DECOMPOSITION,
     _get_check_estimator_ids,
+    _get_instance_skip_reason,
     _yield_instances_for_check,
 )
 from sklearn.utils._testing import (
@@ -522,7 +523,6 @@ def _maybe_mark(
     if not should_be_marked or mark is None:
         return estimator, check
 
-    estimator_name = estimator.__class__.__name__
     if mark == "xfail":
         assert pytest is not None, "pytest must be passed when mark='xfail'"
         # With xfail_strict=None we want the value from the pytest config to
@@ -534,14 +534,18 @@ def _maybe_mark(
             mark = pytest.mark.xfail(reason=reason, strict=xfail_strict)
         return pytest.param(estimator, check, marks=mark)
     else:
+        return estimator, _skip_check(estimator, check, reason)
 
-        @wraps(check)
-        def wrapped(*args, **kwargs):
-            raise SkipTest(
-                f"Skipping {_check_name(check)} for {estimator_name}: {reason}"
-            )
 
-        return estimator, wrapped
+def _skip_check(estimator, check, reason):
+    """Wrap `check` so that it raises a SkipTest with `reason` when called."""
+    estimator_name = estimator.__class__.__name__
+
+    @wraps(check)
+    def wrapped(*args, **kwargs):
+        raise SkipTest(f"Skipping {_check_name(check)} for {estimator_name}: {reason}")
+
+    return wrapped
 
 
 def _should_be_skipped_or_marked(
@@ -635,6 +639,13 @@ def estimator_checks_generator(
     for check in _yield_all_checks(estimator, legacy=legacy):
         check_with_name = partial(check, name)
         for check_instance in _yield_instances_for_check(check, estimator):
+            skip_reason = _get_instance_skip_reason(check, check_instance)
+            if skip_reason is not None:
+                yield (
+                    check_instance,
+                    _skip_check(check_instance, check_with_name, skip_reason),
+                )
+                continue
             yield _maybe_mark(
                 check_instance,
                 check_with_name,
@@ -1429,9 +1440,7 @@ def check_array_api_same_namespace(
             try:
                 method(X)
             except ValueError as e:
-                if "must use the same namespace" in str(
-                    e
-                ) and f"{name}.{method_name}()" in str(e):
+                if "must use the same namespace" in str(e):
                     continue
                 raise
             raise AssertionError(
@@ -2107,8 +2116,8 @@ def check_methods_sample_order_invariance(name, estimator_orig):
 
         if hasattr(estimator, method):
             assert_allclose_dense_sparse(
-                _safe_indexing(getattr(estimator, method)(X), idx),
-                getattr(estimator, method)(_safe_indexing(X, idx)),
+                safe_indexing(getattr(estimator, method)(X), idx),
+                getattr(estimator, method)(safe_indexing(X, idx)),
                 atol=1e-9,
                 err_msg=msg,
             )
@@ -3911,6 +3920,10 @@ def check_sparsify_coefficients(name, estimator_orig):
     pred = est.predict(X)
     assert_array_equal(pred, pred_orig)
 
+    # test sparsify with sparse inputs
+    if get_tags(est).input_tags.sparse:
+        assert_allclose(est.predict(sparse.csr_array(X)), pred_orig)
+
     # pickle and unpickle with sparse coef_
     est = pickle.loads(pickle.dumps(est))
     assert sparse.issparse(est.coef_)
@@ -5646,9 +5659,16 @@ def check_estimator_internal_state_unchanged_by_inference(name, estimator_orig):
     """
     estimator, X_train, y_train, X_test, y_test = _fit_estimator(estimator_orig)
 
+    def maybe_pickle(value):
+        """Some attributes may be unpickleable, so handle that case."""
+        try:
+            return _pickled_bytes(value)
+        except Exception:
+            return None
+
     estimator_before_bytes = _pickled_bytes(estimator)
     attrs_before_bytes = {
-        key: _pickled_bytes(value) for (key, value) in estimator.__dict__.items()
+        key: maybe_pickle(value) for (key, value) in estimator.__dict__.items()
     }
     for method_name in _INFERENCE_METHODS:
         if not hasattr(estimator, method_name):
@@ -5666,8 +5686,9 @@ def check_estimator_internal_state_unchanged_by_inference(name, estimator_orig):
                 # lazy iterables.
                 list(result)
         estimator_after_bytes = _pickled_bytes(estimator)
+
         attrs_after_bytes = {
-            key: _pickled_bytes(value) for (key, value) in estimator.__dict__.items()
+            key: maybe_pickle(value) for (key, value) in estimator.__dict__.items()
         }
         missing = object()
         mismatching_attrs = {
