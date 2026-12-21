@@ -152,6 +152,8 @@ class BaseSpectral(BiclusterMixin, BaseEstimator, metaclass=ABCMeta):
 
         elif self.svd_method == "arpack":
             v0 = _init_arpack_v0(min(array.shape), self.random_state)
+            # `rng` is not used by svds since `v0` is given; passing it
+            # explicitly avoids a SciPy warning.
             u, _, vt = svds(
                 array,
                 k=n_components,
