@@ -35,6 +35,15 @@ LIL_CONTAINERS = [scipy.sparse.lil_matrix, scipy.sparse.lil_array]
 DOK_CONTAINERS = [scipy.sparse.dok_matrix, scipy.sparse.dok_array]
 BSR_CONTAINERS = [scipy.sparse.bsr_matrix, scipy.sparse.bsr_array]
 DIA_CONTAINERS = [scipy.sparse.dia_matrix, scipy.sparse.dia_array]
+SPARSE_CONTAINERS = (
+    CSR_CONTAINERS
+    + CSC_CONTAINERS
+    + COO_CONTAINERS
+    + LIL_CONTAINERS
+    + DOK_CONTAINERS
+    + BSR_CONTAINERS
+    + DIA_CONTAINERS
+)
 
 
 def _object_dtype_isnan(X):

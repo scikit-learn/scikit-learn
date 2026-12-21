@@ -63,13 +63,9 @@ from sklearn.utils._testing import (
     skip_if_use_threading_backend_with_high_parallelism,
 )
 from sklearn.utils.fixes import (
-    BSR_CONTAINERS,
-    COO_CONTAINERS,
-    CSC_CONTAINERS,
     CSR_CONTAINERS,
-    DIA_CONTAINERS,
     DOK_CONTAINERS,
-    LIL_CONTAINERS,
+    SPARSE_CONTAINERS,
 )
 from sklearn.utils.parallel import Parallel, delayed
 
@@ -220,16 +216,7 @@ def test_pairwise_distances_array_api_no_warnings():
             pairwise_distances(X_xp, Y_xp, metric="euclidean")
 
 
-@pytest.mark.parametrize(
-    "sparse_container",
-    CSR_CONTAINERS
-    + CSC_CONTAINERS
-    + COO_CONTAINERS
-    + BSR_CONTAINERS
-    + DIA_CONTAINERS
-    + LIL_CONTAINERS
-    + DOK_CONTAINERS,
-)
+@pytest.mark.parametrize("sparse_container", SPARSE_CONTAINERS)
 @pytest.mark.parametrize(
     "metric, metric_func",
     [
@@ -1525,10 +1512,7 @@ def test_laplacian_kernel():
     "metric, pairwise_func",
     [("linear", linear_kernel), ("cosine", cosine_similarity)],
 )
-@pytest.mark.parametrize(
-    "sparse_container",
-    CSR_CONTAINERS + COO_CONTAINERS + BSR_CONTAINERS + CSR_CONTAINERS,
-)
+@pytest.mark.parametrize("sparse_container", SPARSE_CONTAINERS)
 def test_pairwise_similarity_sparse_output(metric, pairwise_func, sparse_container):
     rng = np.random.RandomState(0)
     X = rng.random_sample((5, 4))
