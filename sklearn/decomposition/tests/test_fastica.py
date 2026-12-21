@@ -441,6 +441,27 @@ def test_fastica_simple_different_solvers(add_noise, global_random_seed):
     assert_allclose(outs["eigh"], outs["svd"], atol=1e-12)
 
 
+@pytest.mark.parametrize("whiten_solver", ["svd", "eigh"])
+def test_fastica_whitening_eigenvector_with_zero_first_element(whiten_solver):
+    """Check that whitening keeps eigenvectors whose first element is zero.
+
+    Non-regression test for gh-35817.
+    """
+    # Uncorrelated features with different variances: the eigenvectors are the
+    # canonical basis vectors, so one of them has a zero first element.
+    X = np.array([[1.0, 0.0], [-1.0, 0.0], [0.0, 2.0], [0.0, -2.0]])
+    ica = FastICA(
+        n_components=2,
+        whiten="unit-variance",
+        whiten_solver=whiten_solver,
+        random_state=0,
+    )
+    with ignore_warnings(category=ConvergenceWarning):
+        ica.fit(X)
+
+    assert np.linalg.matrix_rank(ica.whitening_) == 2
+
+
 def test_fastica_eigh_low_rank_warning(global_random_seed):
     """Test FastICA eigh solver raises warning for low-rank data."""
     rng = np.random.RandomState(global_random_seed)
