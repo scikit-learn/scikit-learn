@@ -10,6 +10,11 @@ from sklearn.utils._testing import (
 )
 from sklearn.utils.fixes import CSR_CONTAINERS
 
+# For tests with data that contains features without any observed values.
+ignore_empty_features_warning = pytest.mark.filterwarnings(
+    "ignore:Skipping features without any observed values"
+)
+
 
 def imputers():
     return [IterativeImputer(tol=0.1), KNNImputer(), SimpleImputer()]
@@ -30,6 +35,7 @@ def test_imputation_missing_value_in_test_array(imputer):
     imputer.fit(train).transform(test)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("marker", [np.nan, -1, 0])
 @pytest.mark.parametrize("imputer", imputers(), ids=lambda x: x.__class__.__name__)
 def test_imputers_add_indicator(marker, imputer):
@@ -61,6 +67,7 @@ def test_imputers_add_indicator(marker, imputer):
     assert_allclose(X_trans[:, :-4], X_trans_no_indicator)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("marker", [np.nan, -1])
 @pytest.mark.parametrize(
     "imputer", sparse_imputers(), ids=lambda x: x.__class__.__name__
@@ -95,6 +102,7 @@ def test_imputers_add_indicator_sparse(imputer, marker, csr_container):
     assert_allclose_dense_sparse(X_trans[:, :-4], X_trans_no_indicator)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("imputer", imputers(), ids=lambda x: x.__class__.__name__)
 @pytest.mark.parametrize("add_indicator", [True, False])
 def test_imputers_pandas_na_integer_array_support(imputer, add_indicator):
@@ -123,6 +131,7 @@ def test_imputers_pandas_na_integer_array_support(imputer, add_indicator):
     assert_allclose(X_trans_expected, X_trans)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("imputer", imputers(), ids=lambda x: x.__class__.__name__)
 @pytest.mark.parametrize("add_indicator", [True, False])
 def test_imputers_feature_names_out_pandas(imputer, add_indicator):
@@ -162,6 +171,7 @@ def test_imputers_feature_names_out_pandas(imputer, add_indicator):
         assert_array_equal(expected_names, names)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("keep_empty_features", [True, False])
 @pytest.mark.parametrize("imputer", imputers(), ids=lambda x: x.__class__.__name__)
 def test_keep_empty_features(imputer, keep_empty_features):

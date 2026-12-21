@@ -188,7 +188,7 @@ from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from sklearn.utils import all_estimators
 from sklearn.utils._tags import get_tags
 from sklearn.utils._testing import SkipTest, _check_name
-from sklearn.utils.fixes import _IS_32BIT, parse_version, sp_base_version
+from sklearn.utils.fixes import _IS_32BIT, parse_version, sp_base_version, sp_version
 
 CROSS_DECOMPOSITION = ["PLSCanonical", "PLSRegression", "CCA", "PLSSVD"]
 
@@ -652,10 +652,20 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
         "check_callback_support": dict(solver="lbfgs"),
         "check_sample_weight_equivalence_on_dense_data": [
             dict(solver="lbfgs"),
+            dict(solver="newton-cd"),
+            dict(solver="newton-cd", l1_ratio=0.5),
             dict(solver="newton-cd-gram"),
+            dict(solver="newton-cd-gram", l1_ratio=0.5),
             dict(solver="newton-cg"),
             dict(solver="newton-cholesky"),
             dict(solver="newton-cholesky", class_weight="balanced"),
+        ],
+        "check_sample_weight_equivalence_on_sparse_data": [
+            dict(solver="lbfgs"),
+            dict(solver="newton-cd"),
+            dict(solver="newton-cd", l1_ratio=0.5),
+            dict(solver="newton-cg"),
+            dict(solver="newton-cholesky"),
         ],
     },
     LogisticRegressionCV: {
@@ -930,6 +940,9 @@ def _get_check_estimator_ids(obj):
     --------
     check_estimator
     """
+    if hasattr(obj, "__wrapped__"):
+        # e.g. a check wrapped to be skipped: use the id of the original check
+        return _get_check_estimator_ids(obj.__wrapped__)
     if isfunction(obj):
         return obj.__name__
     if isinstance(obj, partial):
@@ -972,6 +985,29 @@ def _yield_instances_for_check(check, estimator_orig):
         estimator = clone(estimator_orig)
         estimator.set_params(**params)
         yield estimator
+
+
+def _get_instance_skip_reason(check, estimator):
+    """Return why a check should be skipped for an estimator instance, or None.
+
+    Unlike `_get_expected_failed_checks`, which applies to all instances of an
+    estimator class, this can skip a single parameter set from
+    PER_ESTIMATOR_CHECK_PARAMS, e.g. when it is not supported in the current
+    environment.
+    """
+    check_name = _check_name(check)
+    # TODO(scipy 1.17): remove once scipy >= 1.17 is minimal version.
+    if (
+        isinstance(estimator, LogisticRegression)
+        and estimator.solver == "newton-cd"
+        and check_name == "check_sample_weight_equivalence_on_sparse_data"
+        and sp_version < parse_version("1.17.0")
+    ):
+        return (
+            "Solver 'newton-cd' supports sparse X in a multiclass setting only with "
+            "scipy >= 1.17."
+        )
+    return None
 
 
 PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
@@ -1185,15 +1221,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
     },
     LinearSVR: {
         # TODO: replace by a statistical test, see meta-issue #16298
-        "check_sample_weight_equivalence_on_dense_data": (
-            "sample_weight is not equivalent to removing/repeating samples."
-        ),
-        "check_sample_weight_equivalence_on_sparse_data": (
-            "sample_weight is not equivalent to removing/repeating samples."
-        ),
-    },
-    LogisticRegression: {
-        # TODO: fix sample_weight handling of this estimator, see meta-issue #16298
         "check_sample_weight_equivalence_on_dense_data": (
             "sample_weight is not equivalent to removing/repeating samples."
         ),
