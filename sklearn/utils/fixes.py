@@ -251,8 +251,9 @@ def _get_additional_lbfgs_options_dict(key, value):
 
 
 # TODO: Remove when Scipy 1.15 is the minimum supported version and pass
-# `rng=...` directly. SciPy 1.15 renamed the `random_state` argument of
-# functions such as `scipy.sparse.linalg.svds` to `rng` (SPEC 7).
+# `rng=...` directly. Keep passing `rng`, even `rng=None`, until Scipy 2.4 is
+# the minimum supported version. SciPy 1.15 renamed the `random_state`
+# argument of functions such as `scipy.sparse.linalg.svds` to `rng` (SPEC 7).
 # Since SciPy PR https://github.com/scipy/scipy/pull/26277
 # SciPy warns when `random_state` is used, or when no RNG is passed after the
 # global NumPy RNG was seeded with `np.random.seed`. See
