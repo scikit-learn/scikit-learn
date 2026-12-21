@@ -56,7 +56,7 @@ from sklearn.tree._tree import (
     _check_value_ndarray,
 )
 from sklearn.tree._tree import Tree as CythonTree
-from sklearn.tree._utils import SPLIT_CATEGORICAL_HASH
+from sklearn.tree._utils import SPLIT_CATEGORICAL_BITSET, SPLIT_CATEGORICAL_HASH
 from sklearn.utils import compute_sample_weight, validate_model
 from sklearn.utils._array_api import xpx
 from sklearn.utils._testing import (
@@ -2511,6 +2511,24 @@ def test_check_node_ndarray_values():
     leaf_with_junk["right_child"][0] = 999_999_999
     check(leaf_with_junk)
 
+    # A bitset split casts the value of `X` to a category in [0, 256) to look
+    # it up in the bitset of the node, so it must be on a categorical feature
+    # with at most that many categories. Other kinds of split are not.
+    n_categories = np.full(n_features, -1, dtype=np.intp)
+    n_categories[n_features - 1] = 256
+    bitset_split = valid.copy()
+    bitset_split["split_kind"][0] = SPLIT_CATEGORICAL_BITSET
+    check(bitset_split, n_categories=n_categories)
+    for bad_value in [-1, 0, 257]:
+        n_categories[n_features - 1] = bad_value
+        with pytest.raises(ValueError, match="bitset split node"):
+            check(bitset_split, n_categories=n_categories)
+    with pytest.raises(ValueError, match="bitset split node"):
+        check(bitset_split)
+    hash_split = valid.copy()
+    hash_split["split_kind"][0] = SPLIT_CATEGORICAL_HASH
+    check(hash_split)
+
     # `max_depth` smaller than the real depth of the array: it sizes the
     # `indices` buffer that `decision_path` writes into.
     with pytest.raises(ValueError, match="max_depth"):
@@ -2614,6 +2632,57 @@ def test_tree_validate_model_rejects_n_features_mismatch():
 
     clf.tree_ = tree
     with pytest.raises(ValueError, match="n_features_in_"):
+        validate_model(clf)
+
+
+@pytest.mark.parametrize("Tree", [DecisionTreeRegressor, ExtraTreeRegressor])
+def test_tree_validate_model_rejects_bitset_split_on_numerical_feature(Tree):
+    """``validate_model`` raises on a bitset split on a numerical feature.
+
+    A bitset split casts the value of ``X`` to a category in ``[0, 256)`` to
+    look it up in the bitset of the node. Only the encoded values of a
+    categorical feature are known to be in that range: for any other value the
+    cast is undefined behavior in C, and the lookup reads past the bitset
+    with compilers that take advantage of it.
+    """
+    rng = np.random.RandomState(0)
+    X = np.c_[rng.randint(0, 6, size=200), rng.normal(size=200)]
+    y = 2.0 * np.isin(X[:, 0], [1, 4]) + (X[:, 1] > 0)
+    reg = Tree(categorical_features=[0], max_depth=4, random_state=0).fit(X, y)
+
+    # Trees with categorical splits (bitset or hash) are valid.
+    nodes = reg.tree_.__getstate__()["nodes"]
+    is_split = nodes["left_child"] != TREE_LEAF
+    assert set(nodes["feature"][is_split]) == {0, 1}
+    validate_model(reg)
+    validate_model(pickle.loads(pickle.dumps(reg)))
+
+    # `nodes` is a writable view into the tree's node buffer.
+    nodes["split_kind"][is_split & (nodes["feature"] == 1)] = SPLIT_CATEGORICAL_BITSET
+    with pytest.raises(ValueError, match="bitset split node"):
+        validate_model(reg)
+    with pytest.raises(ValueError, match="bitset split node"):
+        validate_model(pickle.loads(pickle.dumps(reg)))
+
+
+def test_tree_validate_model_rejects_empty_value_array():
+    """``validate_model`` raises on a tree whose nodes have no value.
+
+    Non-regression test for a memory-safety issue: ``predict_stages`` of
+    gradient boosting and ``compute_partial_dependence`` read the value of a
+    node as ``value[node_id]``, so a tree with ``max_n_classes == 0``, whose
+    value buffer is empty, made them read past it.
+    """
+    clf, cls, args, state = _fit_tree_and_reduce()
+    n_features, n_classes, n_outputs, n_categories = args
+    tree = cls(n_features, np.zeros_like(n_classes), n_outputs, n_categories)
+    state["values"] = np.zeros((state["nodes"].shape[0], n_outputs, 0))
+    tree.__setstate__(state)
+
+    with pytest.raises(ValueError, match="at least one value per node"):
+        tree.check_state()
+    clf.tree_ = tree
+    with pytest.raises(ValueError, match="at least one value per node"):
         validate_model(clf)
 
 

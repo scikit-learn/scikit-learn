@@ -27,7 +27,7 @@ from scipy.sparse import csr_array
 from sklearn.utils import _align_api_if_sparse
 from sklearn.utils._bitset cimport N_BITSETS, BITSET_DTYPE_C, BITSET_LENGTH
 
-from sklearn.tree._utils cimport goes_left, SPLIT_LEAF
+from sklearn.tree._utils cimport goes_left, SPLIT_CATEGORICAL_BITSET, SPLIT_LEAF
 from sklearn.tree._utils cimport safe_realloc
 from sklearn.tree._utils cimport sizet_ptr_to_ndarray
 
@@ -935,9 +935,21 @@ cdef class Tree:
                 f"({self.capacity}), got {self.node_count}"
             )
 
+        # `predict_stages` of gradient boosting and `compute_partial_dependence`
+        # read the value of a node as `value[node_id]`, which is only within
+        # the value buffer if each node has at least one value.
+        if self.value_stride <= 0:
+            raise ValueError(
+                f"value array is inconsistent: expected at least one value per "
+                f"node, got n_outputs={self.n_outputs} and "
+                f"max_n_classes={self.max_n_classes}"
+            )
+
         # The nodes are read in place: wrapping them in an array is only needed
         # for the error message.
-        status = _scan_nodes(self.nodes, self.node_count, self.n_features, &depth)
+        status = _scan_nodes(
+            self.nodes, self.node_count, self.n_features, self.n_categories, &depth
+        )
         if status != _NODES_VALID or self.max_depth < depth:
             _raise_invalid_nodes(
                 status, self._get_node_ndarray(), self.n_features, self.max_depth, depth
@@ -1695,7 +1707,7 @@ def _check_node_ndarray(node_ndarray, expected_dtype):
     return node_ndarray.astype(expected_dtype, casting="same_kind")
 
 
-def _check_node_ndarray_values(node_ndarray, n_features, max_depth):
+def _check_node_ndarray_values(node_ndarray, n_features, max_depth, n_categories=None):
     """Validate the values of a node array.
 
     `_check_node_ndarray` only validates the structure of the array; this
@@ -1715,6 +1727,13 @@ def _check_node_ndarray_values(node_ndarray, n_features, max_depth):
     than a DAG, which bounds the number of paths the traversals that visit
     both children have to walk.
 
+    A bitset split (`split_kind == SPLIT_CATEGORICAL_BITSET`) casts the value
+    of `X` to a category in `[0, N_BITSETS)` to look it up in the bitset of the
+    node. Only the ordinal-encoded values of a categorical feature with at most
+    that many categories are known to be in that range, so such a split must be
+    on one of them, as told by `n_categories` (the number of categories of each
+    feature, non-positive for the others; no feature is categorical if None).
+
     `max_depth` is not a node value, but it sizes a buffer that
     `decision_path` writes node ids into, so it is checked against the node
     array here as well: `decision_path` sizes its `indices` buffer as
@@ -1726,11 +1745,19 @@ def _check_node_ndarray_values(node_ndarray, n_features, max_depth):
         cnp.ndarray nodes = _check_node_ndarray(
             node_ndarray, expected_dtype=NODE_DTYPE
         )
+        cnp.ndarray categories = np.full(n_features, -1, dtype=np.intp)
         intp_t depth = 0
-        int status = _scan_nodes(
-            <const Node*> cnp.PyArray_DATA(nodes), nodes.shape[0], n_features, &depth
-        )
+        int status
 
+    if n_categories is not None:
+        categories[:] = n_categories
+    status = _scan_nodes(
+        <const Node*> cnp.PyArray_DATA(nodes),
+        nodes.shape[0],
+        n_features,
+        <const intp_t*> cnp.PyArray_DATA(categories),
+        &depth,
+    )
     if status != _NODES_VALID or max_depth < depth:
         _raise_invalid_nodes(status, nodes, n_features, max_depth, depth)
 
@@ -1742,10 +1769,15 @@ cdef enum:
     _NODES_FEATURE = 3
     _NODES_SHARED_CHILD = 4
     _NODES_NO_MEMORY = 5
+    _NODES_BITSET_SPLIT = 6
 
 
 cdef int _scan_nodes(
-    const Node* nodes, intp_t n_nodes, intp_t n_features, intp_t* depth
+    const Node* nodes,
+    intp_t n_nodes,
+    intp_t n_features,
+    const intp_t* n_categories,
+    intp_t* depth,
 ) noexcept nogil:
     """Check the node values in a single pass over the nodes.
 
@@ -1790,6 +1822,14 @@ cdef int _scan_nodes(
         # feature importances.
         elif nodes[i].feature < 0 or nodes[i].feature >= n_features:
             status = _NODES_FEATURE
+        # A bitset split casts the value of `X` to a category in
+        # `[0, N_BITSETS)` to look it up in the bitset of the node, which only
+        # the encoded values of a categorical feature with at most that many
+        # categories are known to be.
+        elif nodes[i].split_kind == SPLIT_CATEGORICAL_BITSET and not (
+            0 < n_categories[nodes[i].feature] <= N_BITSETS
+        ):
+            status = _NODES_BITSET_SPLIT
         # `compute_partial_dependence` visits both children of an internal
         # node and sizes its stacks from the node count, so a node reachable
         # through several paths makes it do work exponential in the number of
@@ -1824,6 +1864,12 @@ def _raise_invalid_nodes(status, node_ndarray, n_features, max_depth, depth):
             f"node array has out-of-bounds 'feature' values: every internal "
             f"node's 'feature' must be in [0, {n_features}), got "
             f"{node_ndarray['feature']}"
+        )
+    if status == _NODES_BITSET_SPLIT:
+        raise ValueError(
+            f"node array is inconsistent: expected each categorical bitset "
+            f"split node to be on a categorical feature with at most "
+            f"{N_BITSETS} categories"
         )
     if status == _NODES_SHARED_CHILD:
         raise ValueError(
