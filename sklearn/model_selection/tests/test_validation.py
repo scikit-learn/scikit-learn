@@ -1315,6 +1315,27 @@ def test_learning_curve():
         assert_array_almost_equal(test_scores2, test_scores)
 
 
+def test_learning_curve_multioutput_scorer():
+    X, y = make_regression(
+        n_samples=30, n_features=4, n_targets=2, noise=0.1, random_state=0
+    )
+
+    def scorer(estimator, X, y):
+        errors = mean_squared_error(y, estimator.predict(X), multioutput="raw_values")
+        return {"output_0": -errors[0], "output_1": -errors[1]}
+
+    train_sizes, train_scores, test_scores = learning_curve(
+        Ridge(), X, y, cv=3, train_sizes=[0.5, 1.0], scoring=scorer
+    )
+
+    assert_array_equal(train_sizes, [10, 20])
+    assert set(train_scores) == {"output_0", "output_1"}
+    assert set(test_scores) == {"output_0", "output_1"}
+    for name in train_scores:
+        assert train_scores[name].shape == (2, 3)
+        assert test_scores[name].shape == (2, 3)
+
+
 def test_learning_curve_unsupervised():
     X, _ = make_classification(
         n_samples=30,
