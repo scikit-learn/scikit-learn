@@ -179,7 +179,7 @@ forest.predict(X)
 # removing the Global Interpreter Lock (GIL).
 #
 # For more details about free-threaded CPython see `py-free-threading doc <https://py-free-threading.github.io>`_,
-# in particular `how to install a free-threaded CPython <https://py-free-threading.github.io/installing_cpython/>`_
+# in particular `how to install a free-threaded CPython <https://py-free-threading.github.io/installing-cpython/>`_
 # and `Ecosystem compatibility tracking <https://py-free-threading.github.io/tracking/>`_.
 #
 # Feel free to try free-threaded CPython on your use case and report any issues!

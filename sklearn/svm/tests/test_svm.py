@@ -248,7 +248,7 @@ def test_linearsvr():
     # check that SVR(kernel='linear') and LinearSVC() give
     # comparable results
     diabetes = datasets.load_diabetes()
-    lsvr = svm.LinearSVR(C=1e3).fit(diabetes.data, diabetes.target)
+    lsvr = svm.LinearSVR(C=1e3, max_iter=10_000).fit(diabetes.data, diabetes.target)
     score1 = lsvr.score(diabetes.data, diabetes.target)
 
     svr = svm.SVR(kernel="linear", C=1e3).fit(diabetes.data, diabetes.target)
@@ -258,6 +258,8 @@ def test_linearsvr():
     assert_almost_equal(score1, score2, 2)
 
 
+# liblinear does not converge to the very small tol
+@pytest.mark.filterwarnings("ignore:Liblinear failed to converge")
 def test_linearsvr_fit_sampleweight(global_random_seed):
     # check correct result when sample_weight is 1
     # check that SVR(kernel='linear') and LinearSVC() give
@@ -759,6 +761,8 @@ def test_bad_input(lil_container, global_random_seed):
         clf.predict(Xt)
 
 
+# The variance of X overflows.
+@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
 def test_svc_nonfinite_params(global_random_seed):
     # Check SVC throws ValueError when dealing with non-finite parameter values
     rng = np.random.RandomState(global_random_seed)
@@ -864,7 +868,7 @@ def test_linearsvc_crammer_singer(global_random_seed):
 
     ovr_clf = svm.LinearSVC(random_state=global_random_seed).fit(iris.data, iris.target)
     cs_clf = svm.LinearSVC(
-        multi_class="crammer_singer", random_state=global_random_seed
+        multi_class="crammer_singer", random_state=global_random_seed, max_iter=100_000
     )
     cs_clf.fit(iris.data, iris.target)
 
@@ -931,6 +935,7 @@ def test_crammer_singer_binary(global_random_seed):
                 fit_intercept=fit_intercept,
                 multi_class="crammer_singer",
                 random_state=global_random_seed,
+                max_iter=100_000,
             )
             .fit(X, y)
             .score(X, y)
@@ -1115,10 +1120,13 @@ def test_unfitted():
 
 
 def test_consistent_decision_function(global_random_seed):
+    warning_msg = "Solver terminated early"
     a = svm.SVC(max_iter=1, random_state=global_random_seed)
-    proba_1 = a.fit(X, Y).decision_function(X)
+    with pytest.warns(ConvergenceWarning, match=warning_msg):
+        proba_1 = a.fit(X, Y).decision_function(X)
     a = svm.SVC(max_iter=1, random_state=global_random_seed)
-    proba_2 = a.fit(X, Y).decision_function(X)
+    with pytest.warns(ConvergenceWarning, match=warning_msg):
+        proba_2 = a.fit(X, Y).decision_function(X)
     assert_array_almost_equal(proba_1, proba_2)
 
 
@@ -1317,6 +1325,8 @@ def test_gamma_scale():
 
 # XXX: https://github.com/scikit-learn/scikit-learn/issues/31883
 @pytest.mark.thread_unsafe
+# liblinear does not converge to the very small tol
+@pytest.mark.filterwarnings("ignore:Liblinear failed to converge")
 @pytest.mark.parametrize(
     "SVM, params",
     [

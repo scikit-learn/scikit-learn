@@ -57,8 +57,8 @@ correspond to steps of a pipeline, cross-validation folds, etc. As tasks can be
 decomposed into subtasks, the tasks (and therefore callback contexts) have a natural
 tree structure, with the root task being the whole fit task.
 
-The callback context objects follow this tree structure, holding references to their
-parent and children contexts, and are dynamically built during `fit`. The root context
+The callback context objects are dynamically built during `fit` following this tree
+structure, each context holding a reference to its parent context. The root context
 must be created by the :meth:`~CallbackSupportMixin._init_callback_context` method.
 
 .. dropdown:: examples of task / context trees
@@ -243,3 +243,22 @@ Here is a typical implementation of callback support in a custom estimator:
 For a more detailed example of how to make a custom estimator or meta-estimator
 compatible with scikit-learn's callback API, you can refer to this example :
 :ref:`sphx_glr_auto_examples_callbacks_plot_callback_support.py`.
+
+Testing
+-------
+
+To add callback support for a scikit-learn estimator, you need to make sure
+that the common tests run the `check_callback_support` check for your class.
+
+To do so, remove the class name from the `NO_CALLBACK_SUPPORT` set in
+`sklearn/tests/test_common.py`.
+
+Then run the tests with the `pytest` command as follows:
+
+.. code-block:: bash
+
+    pytest sklearn/tests/test_common.py -k "check_callback_support and ClassName"
+
+To add callback support for a class outside of scikit-learn, see
+:ref:`rolling_your_own_estimator` to learn how to run the
+`check_callback_support` as part of your test suite.

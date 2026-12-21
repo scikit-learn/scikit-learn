@@ -1,0 +1,4 @@
+- The solver `"newton-cd"` of :class:`linear_model.LogisticRegression` avoids a
+  redundant computation in the dual gap for multiclass problems with
+  `fit_intercept=True`.
+  By :user:`Christian Lorentzen <lorentzenchr>`.
