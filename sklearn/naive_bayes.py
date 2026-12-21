@@ -521,8 +521,9 @@ class GaussianNB(_BaseNB):
                 self.class_count_[i], self.theta_[i, :], self.var_[i, :], X_i, sw_i
             )
 
-            self.theta_[i, :] = new_theta
-            self.var_[i, :] = new_sigma
+            # Weighted updates may use higher precision than the fitted arrays.
+            self.theta_[i, :] = xp.astype(new_theta, self.theta_.dtype, copy=False)
+            self.var_[i, :] = xp.astype(new_sigma, self.var_.dtype, copy=False)
             self.class_count_[i] += N_i
 
         self.var_[:, :] += self.epsilon_
