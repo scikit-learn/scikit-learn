@@ -1657,8 +1657,9 @@ class AutoRequestMixin:
 
     This mixin adds auto-request support for:
 
-    - `sample_weight` when `_auto_request_sample_weight=True`
+    - `sample_weight` when `_auto_request_sample_weight=True` (the default)
     - `X_val`, `y_val`, `sample_weight_val` when `_auto_request_validation_set=True`
+      (the default)
 
     Override these class attributes to `False` to opt out of one policy while keeping
     the other.
@@ -1669,6 +1670,10 @@ class AutoRequestMixin:
     auto-request policies.
 
     .. versionadded:: 1.10
+
+    .. versionchanged:: 1.11
+        Added the `_auto_request_validation_set` class attribute, which auto-requests
+        `X_val`, `y_val` and `sample_weight_val`.
 
     Examples
     --------
