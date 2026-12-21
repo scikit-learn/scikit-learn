@@ -1,8 +1,7 @@
-- |Feature| scikit-learn estimators that inherit from
-  :class:`~sklearn.base.BaseEstimator` now also auto-request `X_val`, `y_val` and
-  `sample_weight_val` on methods that accept them when metadata routing and
-  auto-requests are enabled via :func:`~sklearn.set_config`. Third-party estimators can
-  opt in with :class:`~sklearn.utils.metadata_routing.AutoRequestMixin`. Set
-  `_auto_request_sample_weight` or `_auto_request_validation_set` to `False` on a class
-  to opt out of either policy.
+- Third-party estimators inheriting from :class:`~sklearn.base.BaseEstimator` can now
+  also auto-request `X_val`, `y_val` and `sample_weight_val` when metadata routing and
+  auto-requests are enabled via `:func:~sklearn.set_config.` You can opt in with
+  :class:`~sklearn.utils.metadata_routing.AutoRequestMixin`. Set the
+  `_auto_request_sample_weight` or `_auto_request_validation_set` class attributes to
+  `False` to opt out of either policy.
   By :user:`Stefanie Senger <StefanieSenger>`
