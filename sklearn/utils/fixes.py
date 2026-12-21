@@ -266,6 +266,10 @@ def _scipy_rng_kwarg(rng):
     an error with NumPy < 2.2 and gives different random numbers with
     NumPy >= 2.2.
     """
+    if not (rng is None or isinstance(rng, np.random.Generator)):
+        raise TypeError(
+            f"rng must be None or a numpy.random.Generator, got {type(rng).__name__}."
+        )
     return {"random_state": rng} if SCIPY_VERSION_BELOW_1_15 else {"rng": rng}
 
 
