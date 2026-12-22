@@ -702,7 +702,13 @@ class SVC(BaseSVC):
         properly in a multithreaded context.
 
     max_iter : int, default=-1
-        Hard limit on iterations within solver, or -1 for no limit.
+        Hard limit on iterations within solver. If -1, the limit is
+        ``max(10_000_000, 100 * n_samples)``, the default of LIBSVM, so that
+        problems on which the solver does not converge (for instance unscaled
+        data with a large ``gamma`` or ``degree``) still terminate.
+
+        .. versionchanged:: 1.10
+           -1 used to mean no limit at all.
 
     decision_function_shape : {'ovo', 'ovr'}, default='ovr'
         Whether to return a one-vs-rest ('ovr') decision function of shape
@@ -961,7 +967,13 @@ class NuSVC(BaseSVC):
         properly in a multithreaded context.
 
     max_iter : int, default=-1
-        Hard limit on iterations within solver, or -1 for no limit.
+        Hard limit on iterations within solver. If -1, the limit is
+        ``max(10_000_000, 100 * n_samples)``, the default of LIBSVM, so that
+        problems on which the solver does not converge (for instance unscaled
+        data with a large ``gamma`` or ``degree``) still terminate.
+
+        .. versionchanged:: 1.10
+           -1 used to mean no limit at all.
 
     decision_function_shape : {'ovo', 'ovr'}, default='ovr'
         Whether to return a one-vs-rest ('ovr') decision function of shape
@@ -1215,7 +1227,13 @@ class SVR(RegressorMixin, BaseLibSVM):
         properly in a multithreaded context.
 
     max_iter : int, default=-1
-        Hard limit on iterations within solver, or -1 for no limit.
+        Hard limit on iterations within solver. If -1, the limit is
+        ``max(10_000_000, 100 * n_samples)``, the default of LIBSVM, so that
+        problems on which the solver does not converge (for instance unscaled
+        data with a large ``gamma`` or ``degree``) still terminate.
+
+        .. versionchanged:: 1.10
+           -1 used to mean no limit at all.
 
     Attributes
     ----------
@@ -1398,7 +1416,13 @@ class NuSVR(RegressorMixin, BaseLibSVM):
         properly in a multithreaded context.
 
     max_iter : int, default=-1
-        Hard limit on iterations within solver, or -1 for no limit.
+        Hard limit on iterations within solver. If -1, the limit is
+        ``max(10_000_000, 100 * n_samples)``, the default of LIBSVM, so that
+        problems on which the solver does not converge (for instance unscaled
+        data with a large ``gamma`` or ``degree``) still terminate.
+
+        .. versionchanged:: 1.10
+           -1 used to mean no limit at all.
 
     Attributes
     ----------
@@ -1573,7 +1597,13 @@ class OneClassSVM(OutlierMixin, BaseLibSVM):
         properly in a multithreaded context.
 
     max_iter : int, default=-1
-        Hard limit on iterations within solver, or -1 for no limit.
+        Hard limit on iterations within solver. If -1, the limit is
+        ``max(10_000_000, 100 * n_samples)``, the default of LIBSVM, so that
+        problems on which the solver does not converge (for instance unscaled
+        data with a large ``gamma`` or ``degree``) still terminate.
+
+        .. versionchanged:: 1.10
+           -1 used to mean no limit at all.
 
     Attributes
     ----------
