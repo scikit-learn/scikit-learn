@@ -1218,65 +1218,64 @@ def test_classification_with_invalid_sample_weight(metric):
 
 
 @pytest.mark.parametrize(
-    "name", sorted(set(CLASSIFICATION_METRICS) - METRIC_UNDEFINED_BINARY_MULTICLASS)
+    "name", sorted(set(CLASSIFICATION_METRICS) - METRIC_UNDEFINED_BINARY)
 )
 def test_classification_invariance_string_vs_numbers_labels(name):
-    # Ensure that classification metrics with string labels are invariant
+    # Check that metrics give identical results when integer labels are replaced
+    # by string labels that sort in the same order (0 -> "eggs", 1 -> "spam").
     random_state = check_random_state(0)
     y1 = random_state.randint(0, 2, size=(20,))
     y2 = random_state.randint(0, 2, size=(20,))
 
-    y1_str = np.array(["eggs", "spam"])[y1]
-    y2_str = np.array(["eggs", "spam"])[y2]
+    mapping = np.array(["eggs", "spam"])
+    y1_str = mapping[y1]
+    y2_str = mapping[y2]
 
-    pos_label_str = "spam"
-    labels_str = ["eggs", "spam"]
+    # Pairs of equivalent (int, str) `pos_label` and `labels` args
+    kwargs_cases = []
+    # Note only one of `pos_label` or `labels` is ever used
+    if name in METRICS_WITH_POS_LABEL:
+        # Default and non-default positive class.
+        for pos_label in [1, 0]:
+            kwargs_int = {"pos_label": pos_label}
+            kwargs_str = {"pos_label": mapping[pos_label]}
+            kwargs_cases.append((kwargs_int, kwargs_str))
+    else:
+        kwargs_cases.append(({}, {}))
+        if name in METRICS_WITH_LABELS:
+            # Reversed class order
+            labels = [1, 0]
+            kwargs_int = {"labels": labels}
+            kwargs_str = {"labels": mapping[labels].tolist()}
+            kwargs_cases.append((kwargs_int, kwargs_str))
 
-    with ignore_warnings():
-        metric = CLASSIFICATION_METRICS[name]
-        measure_with_number = metric(y1, y2)
+    metric = CLASSIFICATION_METRICS[name]
+    for kwargs_int, kwargs_str in kwargs_cases:
+        with ignore_warnings():
+            measure_with_number = metric(y1, y2, **kwargs_int)
+            measure_with_str = metric(y1_str, y2_str, **kwargs_str)
+            measure_with_strobj = metric(
+                y1_str.astype("O"), y2_str.astype("O"), **kwargs_str
+            )
 
-        # Ugly, but handle case with a pos_label and label
-        metric_str = metric
-        if name in METRICS_WITH_POS_LABEL:
-            metric_str = partial(metric_str, pos_label=pos_label_str)
-
-        measure_with_str = metric_str(y1_str, y2_str)
-
+        err_msg = f"{name} failed with {kwargs_int}"
         assert_array_equal(
             measure_with_number,
             measure_with_str,
-            err_msg="{0} failed string vs number invariance test".format(name),
+            err_msg=f"{err_msg}: string vs number",
         )
-
-        measure_with_strobj = metric_str(y1_str.astype("O"), y2_str.astype("O"))
         assert_array_equal(
             measure_with_number,
             measure_with_strobj,
-            err_msg="{0} failed string object vs number invariance test".format(name),
+            err_msg=f"{err_msg}: string object vs number",
         )
-
-        if name in METRICS_WITH_LABELS:
-            metric_str = partial(metric_str, labels=labels_str)
-            measure_with_str = metric_str(y1_str, y2_str)
-            assert_array_equal(
-                measure_with_number,
-                measure_with_str,
-                err_msg="{0} failed string vs number  invariance test".format(name),
-            )
-
-            measure_with_strobj = metric_str(y1_str.astype("O"), y2_str.astype("O"))
-            assert_array_equal(
-                measure_with_number,
-                measure_with_strobj,
-                err_msg="{0} failed string vs number  invariance test".format(name),
-            )
 
 
 @pytest.mark.parametrize("name", CONTINUOUS_CLASSIFICATION_METRICS)
 def test_continuous_classification_invariance_string_vs_numbers_labels(name):
-    # Ensure that continuous metrics with string labels are invariant under
-    # class relabeling.
+    # Check that metrics give identical results when integer labels are replaced
+    # by string labels that sort in the same order (0 -> "eggs", 1 -> "spam").
+    # Note `labels` does not determine class order for these metrics
     random_state = check_random_state(0)
     y1 = random_state.randint(0, 2, size=(20,))
     y2 = random_state.uniform(size=(20,))
@@ -1288,7 +1287,7 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
     with ignore_warnings():
         metric = CONTINUOUS_CLASSIFICATION_METRICS[name]
         if name not in METRIC_UNDEFINED_BINARY:
-            # Ugly, but handle case with a pos_label and label
+            # String labels need an explicit pos_label
             metric_str = metric
             if name in METRICS_WITH_POS_LABEL:
                 metric_str = partial(metric_str, pos_label=pos_label_str)
@@ -1309,23 +1308,8 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
                     name
                 ),
             )
-
-            if name in METRICS_WITH_LABELS:
-                metric_str = partial(metric_str, labels=["eggs", "spam"])
-                assert_array_equal(
-                    measure_with_number,
-                    metric_str(y1_str, y2),
-                    err_msg=f"{name} with labels failed string vs number invariance "
-                    "test",
-                )
-                assert_array_equal(
-                    measure_with_number,
-                    metric_str(y1_str.astype("O"), y2),
-                    err_msg=f"{name} with labels failed string object vs number "
-                    "invariance test",
-                )
         else:
-            # TODO those metrics doesn't support string label yet
+            # Multilabel metrics expects 2D y
             with pytest.raises(ValueError):
                 metric(y1_str, y2)
             with pytest.raises(ValueError):
