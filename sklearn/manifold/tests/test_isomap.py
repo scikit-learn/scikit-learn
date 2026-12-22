@@ -238,7 +238,7 @@ def test_sparse_input(
             density=0.1,
             format="csr",
             dtype=global_dtype,
-            random_state=global_random_seed,
+            rng=global_random_seed,
         )
     )
 

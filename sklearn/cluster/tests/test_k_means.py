@@ -1094,7 +1094,7 @@ def test_euclidean_distance(dtype, squared, global_random_seed):
     # results
     rng = np.random.RandomState(global_random_seed)
     a_sparse = _sparse_random_array(
-        (1, 100), density=0.5, format="csr", rng=rng, dtype=dtype
+        (1, 100), density=0.5, format="csr", rng=global_random_seed, dtype=dtype
     )
     a_dense = a_sparse.toarray().reshape(-1)
     b = rng.randn(100).astype(dtype, copy=False)
@@ -1119,7 +1119,7 @@ def test_inertia(dtype, global_random_seed):
     # Check that the _inertia_(dense/sparse) helpers produce correct results.
     rng = np.random.RandomState(global_random_seed)
     X_sparse = _sparse_random_array(
-        (100, 10), density=0.5, format="csr", rng=rng, dtype=dtype
+        (100, 10), density=0.5, format="csr", rng=global_random_seed, dtype=dtype
     )
     X_dense = X_sparse.toarray()
     sample_weight = rng.randn(100).astype(dtype, copy=False)
