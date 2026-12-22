@@ -1940,7 +1940,7 @@ class LogisticRegressionCV(LogisticRegression, LinearClassifierMixin, BaseEstima
     solver : {'auto', 'lbfgs', 'liblinear', 'newton-cd', 'newton-cd-gram', \
             'newton-cg', 'newton-cholesky', 'sag', 'saga'}, default='auto'
 
-        Algorithm to use in the optimization problem. Default is 'auto'.
+        Algorithm to use in the optimization problem.
         To choose a solver, you might want to consider the following aspects:
 
         'auto'
