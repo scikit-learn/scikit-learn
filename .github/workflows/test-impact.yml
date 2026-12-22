@@ -1,0 +1,68 @@
+name: Test impact
+# Records which code each test runs, for the test-impact job of the unit tests workflow:
+# on a pull request, the test jobs then run only the tests the change can reach. The
+# first run records every test (about 40 minutes); later pushes re-record only the
+# tests a push affects. Off with the repository variable TEST_IMPACT=off.
+permissions:
+  contents: read
+  actions: write # replaces the coverage's cache entry instead of piling them up
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }} # pushes take turns: each one updates the recorded coverage
+  cancel-in-progress: false
+
+jobs:
+  record:
+    name: Record test coverage
+    if: github.repository == 'scikit-learn/scikit-learn' && vars.TEST_IMPACT != 'off'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    env:
+      VIRTUALENV: testvenv
+      CCACHE_DIR: ${{ github.workspace }}/ccache
+      JOB_NAME: Test impact
+      DISTRIB: conda
+      LOCK_FILE: build_tools/github/pylatest_conda_forge_mkl_linux-64_conda.lock
+      # record what the most tests run: array API and float32 tests included
+      SCIPY_ARRAY_API: 1
+      SKLEARN_RUN_FLOAT32_TESTS: 1
+      SKLEARN_SKIP_NETWORK_TESTS: 1
+      SKLEARN_TESTS_GLOBAL_RANDOM_SEED: 42
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Create cache for ccache
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-v1-${{ env.JOB_NAME }}-${{ hashFiles('**/*.pyx*', '**/*.pxd*', '**/*.pxi*', '**/*.h', '**/*.c', '**/*.cpp', format('{0}', env.LOCK_FILE)) }}
+          restore-keys: ccache-${{ env.JOB_NAME }}
+
+      - name: Set up conda
+        uses: conda-incubator/setup-miniconda@v4.1.0
+        with:
+          miniforge-version: latest
+          auto-activate: true
+          activate-environment: ""
+
+      - name: Build scikit-learn
+        run: bash -l build_tools/github/install.sh
+
+      - name: Run the tests with the test environment's Python
+        run: |
+          source build_tools/shared.sh
+          activate_environment
+          dirname "$(command -v python)" >> "$GITHUB_PATH"
+        shell: bash -l {0}
+
+      - name: Record test coverage
+        uses: FalkorDB/auryn-test-impact@v1.7.0
+        with:
+          auryn-version: 1.9.0
