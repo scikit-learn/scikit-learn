@@ -734,6 +734,73 @@ plt.subplots_adjust(left=0.3)
 # We observe that the AGE and EXPERIENCE coefficients are varying a lot
 # depending of the fold.
 #
+# Features recorded with limited resolution
+# -----------------------------------------
+#
+# Features are often recorded with limited resolution: ages in whole years,
+# years of education as integers, sensor readings rounded to a fixed number of
+# digits. Rounding a feature acts as a measurement error, and in a linear
+# model a measurement error does not only shrink the coefficient of the
+# rounded feature (a phenomenon known as `regression dilution
+# <https://en.wikipedia.org/wiki/Regression_dilution>`_). When the rounded
+# feature is correlated with other features, part of its effect is attributed
+# to them, so that the coefficients of features recorded exactly are biased
+# as well.
+#
+# We illustrate this on simulated data where the true model is known:
+# :math:`y = 2 x_1 + x_2 + \varepsilon`, with standard normal features of
+# correlation 0.7 and a standard normal noise :math:`\varepsilon`. We fit the
+# same linear model once on the exact features and once after rounding
+# :math:`x_1` to the nearest integer.
+from sklearn.linear_model import LinearRegression
+
+rng = np.random.RandomState(0)
+n_samples = 100_000
+rho = 0.7
+x1 = rng.normal(size=n_samples)
+x2 = rho * x1 + np.sqrt(1 - rho**2) * rng.normal(size=n_samples)
+y_sim = 2 * x1 + x2 + rng.normal(size=n_samples)
+
+X_exact = np.column_stack([x1, x2])
+X_rounded = np.column_stack([np.round(x1), x2])
+
+model_exact = LinearRegression().fit(X_exact, y_sim)
+model_rounded = LinearRegression().fit(X_rounded, y_sim)
+coefs_resolution = pd.DataFrame(
+    {
+        "true": [2.0, 1.0],
+        "exact features": model_exact.coef_,
+        "x1 rounded": model_rounded.coef_,
+    },
+    index=["x1", "x2"],
+)
+print(f"R2 with exact features: {model_exact.score(X_exact, y_sim):.3f}")
+print(f"R2 with x1 rounded: {model_rounded.score(X_rounded, y_sim):.3f}")
+coefs_resolution.round(3)
+
+# %%
+# With the exact features, the model recovers the true coefficients. After
+# rounding :math:`x_1`, its coefficient drops by about 14%, and the
+# coefficient of :math:`x_2`, which was recorded exactly, rises by about 19%.
+# The rounding step (1) is not small compared with the spread of
+# :math:`x_1` (standard deviation 1), and the correlation carries the error
+# from one coefficient to the other.
+#
+# For a smooth distribution that is wide compared with the rounding step, the
+# size of this shift is close to what an independent noise of variance
+# :math:`h^2/12` would cause, where :math:`h` is the step. If the distribution
+# of the feature has peaks narrower than a step, the shift also depends on
+# where the rounding boundaries fall relative to them, and two rules with the
+# same step (for instance :func:`numpy.round` and :func:`numpy.floor`) can
+# give different coefficients.
+#
+# The predictive performance is less affected than the coefficients: the
+# :math:`R^2` falls by about 0.03. Rounding mostly matters when the
+# coefficients themselves are interpreted.
+# A coefficient should therefore be read together with the resolution at
+# which its feature, and the features correlated with it, were recorded.
+
+# %%
 # Wrong causal interpretation
 # ---------------------------
 #
@@ -774,6 +841,9 @@ plt.subplots_adjust(left=0.3)
 #   coefficients could significantly vary from one another.
 # * Inspecting coefficients across the folds of a cross-validation loop
 #   gives an idea of their stability.
+# * Features recorded with limited resolution, for instance rounded values,
+#   bias the coefficient of that feature and, through correlation, the
+#   coefficients of other features.
 # * Interpreting causality is difficult when there are confounding effects. If
 #   the relationship between two variables is also affected by something
 #   unobserved, we should be careful when making conclusions about causality.
