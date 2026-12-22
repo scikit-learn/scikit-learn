@@ -1476,6 +1476,8 @@ class NewtonCDSolver(NewtonSolver):
                         beta=self.l2_reg_strength,
                         X=X,
                         y=z,
+                        sample_weight=None,
+                        X_mean=None,
                         max_iter=1000,  # TODO(newton-cd): improve
                         tol=self.inner_tol,
                         rng=np.random.RandomState(42),
