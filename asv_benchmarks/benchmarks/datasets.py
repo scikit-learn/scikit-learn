@@ -101,11 +101,11 @@ def _synth_regression_sparse_dataset(
     n_samples=10000, n_features=10000, density=0.01, dtype=np.float32
 ):
     X = _sparse_random_array(
-        (n_samples, n_features), density=density, format="csr", random_state=0
+        (n_samples, n_features), density=density, format="csr", rng=0
     )
     X.data = np.random.RandomState(0).randn(X.getnnz())
     X = X.astype(dtype, copy=False)
-    coefs = _sparse_random_array((n_features, 1), density=0.5, random_state=0)
+    coefs = _sparse_random_array((n_features, 1), density=0.5, rng=0)
     coefs.data = np.random.RandomState(0).randn(coefs.getnnz())
     y = X.dot(coefs.toarray()).reshape(-1)
     y += 0.2 * y.std() * np.random.randn(n_samples)
@@ -160,7 +160,7 @@ def _random_dataset(
             density=0.05,
             format="csr",
             dtype=dtype,
-            random_state=0,
+            rng=0,
         )
 
     X, X_val = train_test_split(X, test_size=0.1, random_state=0)

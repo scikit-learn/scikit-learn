@@ -449,6 +449,8 @@ def test_knn_imputer_callable_metric():
     assert_allclose(imputer.fit_transform(X), X_imputed)
 
 
+# A working_memory of 0 cannot be adhered to.
+@pytest.mark.filterwarnings("ignore:Could not adhere to working_memory config")
 @pytest.mark.parametrize("working_memory", [None, 0])
 @pytest.mark.parametrize("na", [-1, np.nan])
 # Note that we use working_memory=0 to ensure that chunking is tested, even
@@ -540,6 +542,8 @@ def test_knn_imputer_drops_all_nan_features(na):
     assert_allclose(knn.transform(X2), X2_expected)
 
 
+# A working_memory of 0 cannot be adhered to.
+@pytest.mark.filterwarnings("ignore:Could not adhere to working_memory config")
 @pytest.mark.parametrize("working_memory", [None, 0])
 @pytest.mark.parametrize("na", [-1, np.nan])
 def test_knn_imputer_distance_weighted_not_enough_neighbors(na, working_memory):
