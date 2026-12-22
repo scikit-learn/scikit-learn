@@ -1272,10 +1272,17 @@ class MetadataRouter:
         child_params = {
             key: value for key, value in params.items() if key in param_names
         }
-        for key in set(res.keys()).intersection(child_params.keys()):
-            # conflicts are okay if the passed objects are the same, but it's
-            # an issue if they're different objects.
-            if child_params[key] is not res[key]:
+        self_requests = (
+            getattr(self._self_request, method).requests if self._self_request else {}
+        )
+        for key, alias in self_requests.items():
+            # This router's aliased metadata is returned under its original name, so a
+            # child requesting that name unaliased gets it too: both must be the same.
+            if (
+                request_is_alias(alias)
+                and key in param_names
+                and params.get(alias) is not params.get(key)
+            ):
                 raise ValueError(
                     f"In {_routing_repr(self.owner)}, there is a conflict on {key}"
                     " between what is requested for this estimator and what is"
