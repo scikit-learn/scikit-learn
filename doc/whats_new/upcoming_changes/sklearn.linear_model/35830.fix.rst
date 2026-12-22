@@ -1,0 +1,6 @@
+- The solver `"newton-cd"` of :class:`linear_model.LogisticRegression` (binary),
+  :class:`linear_model.PoissonRegressor`, :class:`linear_model.GammaRegressor` and
+  :class:`linear_model.TweedieRegressor` is now numerically stable on dense `X` with
+  features that have a large mean compared to their standard deviation, e.g.
+  timestamps. Before, it could fail to converge.
+  By :user:`Christian Lorentzen <lorentzenchr>`.

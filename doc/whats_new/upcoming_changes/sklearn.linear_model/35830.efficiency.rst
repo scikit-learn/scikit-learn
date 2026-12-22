@@ -1,0 +1,12 @@
+- Coordinate descent with `fit_intercept=True` is faster thanks to lazy centering.
+  For sparse `X`, a coordinate update now only touches the non-zero elements of a
+  feature instead of all samples. This concerns :class:`linear_model.Lasso`,
+  :class:`linear_model.ElasticNet`, their multi-task and CV variants, and the solver
+  `"newton-cd"` of :class:`linear_model.LogisticRegression` (binary),
+  :class:`linear_model.PoissonRegressor`, :class:`linear_model.GammaRegressor` and
+  :class:`linear_model.TweedieRegressor`. On a text dataset with 0.1% non-zero
+  elements, fits are about 2 times faster for `Lasso` and 3 to 5 times faster for
+  `LogisticRegression`. For dense `X`, the solver `"newton-cd"` of the same
+  estimators now centers `X` only once instead of in every iteration, which makes
+  fits about 2 times faster and halves the additional memory.
+  By :user:`Christian Lorentzen <lorentzenchr>`.
