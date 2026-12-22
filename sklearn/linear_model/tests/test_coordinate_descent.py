@@ -2072,3 +2072,35 @@ def test_path_function_deprecated_n_alphas(path_func):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         path_func(X, y, alphas=5)
+
+
+@pytest.mark.filterwarnings("ignore:With alpha=0:UserWarning")
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("Estimator", [Lasso, MultiTaskLasso])
+@pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_constant_column_unpenalized_sample_weight(Estimator, csc_container, dtype):
+    """Check the unpenalized fit with sample weights for X centered by the solver.
+
+    Sparse X is not centered before the solver is called, in contrast to dense X.
+    With a constant column and with a column that has a large mean compared to its
+    standard deviation, both must give the same fit.
+    """
+    n_samples = 50
+    atol = 1e-6 if dtype == np.float64 else 3e-4
+    # The rounding errors that trigger the divergence depend on the data and the
+    # platform, so a single seed would not be a reliable check.
+    for seed in range(100):
+        rng = np.random.RandomState(seed)
+        X = rng.randn(n_samples, 3)
+        y = X @ [0.3, -0.2, 0.1] + rng.randn(n_samples)
+        if Estimator is MultiTaskLasso:
+            y = np.c_[y, X @ [0.1, 0.3, -0.2] + rng.randn(n_samples)]
+        X[:, 0] += 10  # mean / standard deviation = 10
+        X = np.c_[X, np.ones(n_samples)].astype(dtype)
+        y = y.astype(dtype)
+        sw = rng.lognormal(size=n_samples)
+        est = Estimator(alpha=0, tol=1e-10, max_iter=10_000)
+        pred_dense = est.fit(X, y, sample_weight=sw).predict(X)
+        pred_sparse = est.fit(csc_container(X), y, sample_weight=sw).predict(X)
+        assert_allclose(pred_sparse, pred_dense, rtol=1e-6, atol=atol)
