@@ -1191,7 +1191,7 @@ def test_scale_input_finiteness_validation():
 
 
 def test_robust_scaler_error_sparse():
-    X_sparse = _sparse_random_array((1000, 10))
+    X_sparse = _sparse_random_array((1000, 10), rng=0)
     scaler = RobustScaler(with_centering=True)
     err_msg = "Cannot center sparse matrices"
     with pytest.raises(ValueError, match=err_msg):
@@ -1201,7 +1201,7 @@ def test_robust_scaler_error_sparse():
 @pytest.mark.parametrize("with_centering", [True, False])
 @pytest.mark.parametrize("with_scaling", [True, False])
 @pytest.mark.parametrize(
-    "X", [np.random.randn(10, 3), _sparse_random_array((10, 3), density=0.5)]
+    "X", [np.random.randn(10, 3), _sparse_random_array((10, 3), density=0.5, rng=0)]
 )
 def test_robust_scaler_attributes(X, with_centering, with_scaling):
     # check consistent type of attributes
@@ -1254,7 +1254,7 @@ def test_robust_scaler_2d_arrays():
 @pytest.mark.parametrize("strictly_signed", ["positive", "negative", "zeros", None])
 def test_robust_scaler_equivalence_dense_sparse(density, strictly_signed):
     # Check the equivalence of the fitting with dense and sparse matrices
-    X_sparse = _sparse_random_array((1000, 5), density=density).tocsc()
+    X_sparse = _sparse_random_array((1000, 5), density=density, rng=0).tocsc()
     if strictly_signed == "positive":
         X_sparse.data = np.abs(X_sparse.data)
     elif strictly_signed == "negative":
@@ -1510,7 +1510,7 @@ def test_quantile_transform_subsampling():
 
     # sparse support
 
-    X = _sparse_random_array((n_samples, 1), density=0.99, format="csc", random_state=0)
+    X = _sparse_random_array((n_samples, 1), density=0.99, format="csc", rng=0)
     inf_norm_arr = []
     for random_state in range(ROUND):
         transformer = QuantileTransformer(
@@ -2708,7 +2708,7 @@ def test_power_transformer_box_cox_raise_all_nans_col():
 def test_standard_scaler_sparse_partial_fit_finite_variance(X_2):
     # non-regression test for:
     # https://github.com/scikit-learn/scikit-learn/issues/16448
-    X_1 = _sparse_random_array((5, 1), density=0.8)
+    X_1 = _sparse_random_array((5, 1), density=0.8, rng=0)
     scaler = StandardScaler(with_mean=False)
     scaler.fit(X_1).partial_fit(X_2)
     assert np.isfinite(scaler.var_[0])
