@@ -1272,7 +1272,7 @@ def test_classification_invariance_string_vs_numbers_labels(name):
 
 
 @pytest.mark.parametrize(
-    "name", sorted(set(CLASSIFICATION_METRICS) - METRIC_UNDEFINED_BINARY)
+    "name", sorted(set(CONTINUOUS_CLASSIFICATION_METRICS) - METRIC_UNDEFINED_BINARY)
 )
 def test_continuous_classification_invariance_string_vs_numbers_labels(name):
     # Check that metrics give identical results when integer labels are replaced
