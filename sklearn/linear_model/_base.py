@@ -913,14 +913,12 @@ def _pre_fit(
 
     if not hasattr(precompute, "__array__"):
         Xy = None  # cannot use Xy if precompute is not Gram
-
-    if hasattr(precompute, "__array__") and Xy is not None:
+    elif Xy is not None:
         # As for the Gram matrix, the solvers read Xy according to the shape of X.
         Xy_shape = (n_features,) if y.ndim == 1 else (n_features, y.shape[1])
         if np.shape(Xy) != Xy_shape:
             raise ValueError(f"Xy has shape {np.shape(Xy)}, expected {Xy_shape}.")
-
-    if hasattr(precompute, "__array__") and Xy is None:
+    else:
         common_dtype = np.result_type(X.dtype, y.dtype)
         if y.ndim == 1:
             # Xy is 1d, make sure it is contiguous.

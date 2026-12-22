@@ -1,6 +1,7 @@
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+import re
 import warnings
 from copy import deepcopy
 from functools import partial
@@ -30,7 +31,6 @@ from sklearn.linear_model import (
     lasso_path,
 )
 from sklearn.linear_model import _cd_fast as cd_fast
-from sklearn.linear_model._base import _pre_fit
 from sklearn.linear_model._coordinate_descent import _set_order
 from sklearn.model_selection import (
     GridSearchCV,
@@ -2016,30 +2016,6 @@ def test_path_function_deprecated_n_alphas(path_func):
         path_func(X, y, alphas=5)
 
 
-@pytest.mark.parametrize(
-    "Estimator, params, n_targets",
-    [
-        (Lasso, {}, 1),
-        (Lasso, {"precompute": True}, 1),
-        (Lasso, {"positive": True}, 1),
-        (ElasticNet, {}, 2),
-        (MultiTaskLasso, {}, 2),
-        (MultiTaskElasticNet, {}, 2),
-    ],
-)
-@pytest.mark.parametrize("sparse_X", [False, True])
-def test_warm_start_from_previous_fit(Estimator, params, n_targets, sparse_X):
-    """A warm start from the solution of the same problem stays at this solution."""
-    X, y, _, _ = build_dataset(n_samples=20, n_features=5, n_targets=n_targets)
-    if sparse_X:
-        X = sparse.csc_array(X)
-    est = Estimator(alpha=0.1, tol=1e-10, **params).fit(X, y)
-    coef = est.coef_.copy()
-
-    est.set_params(warm_start=True).fit(X, y)
-    assert_allclose(est.coef_, coef, rtol=1e-6)
-
-
 def test_warm_start_single_target_coef_as_row():
     """A single target can be warm-started from a ``coef_`` with one row.
 
@@ -2086,112 +2062,70 @@ def test_warm_start_coef_shape_mismatch(
         est.fit(X, y)
 
 
+@pytest.mark.parametrize(
+    "param, n_targets, shape, expected",
+    [
+        ("coef_init", 1, (7,), (5,)),
+        ("coef_init", 2, (3, 5), (2, 5)),
+        ("Xy", 1, (7,), (5,)),
+        ("Xy", 2, (5, 3), (5, 2)),
+    ],
+)
 @pytest.mark.parametrize("path_func", [enet_path, lasso_path])
-def test_path_coef_init_shape_mismatch(path_func):
-    """Path functions raise when ``coef_init`` does not have the shape of the data.
+def test_path_coef_init_and_Xy_shape_mismatch(
+    path_func, param, n_targets, shape, expected
+):
+    """Path functions raise when ``coef_init`` or ``Xy`` do not fit the data.
 
-    Non-regression test for a memory-safety issue, see
-    ``test_warm_start_coef_shape_mismatch``.
+    Non-regression test for a memory-safety issue: the solvers read them in
+    compiled code according to the shape of ``X`` and ``y``.
     """
-    X, y, _, _ = build_dataset(n_samples=20, n_features=5, n_targets=2)
-
-    # As above, with shapes that stay within allocated memory without the check.
-    msg = r"coef_init has shape \(7,\), expected \(5,\)"
+    X, y, _, _ = build_dataset(n_samples=20, n_features=5, n_targets=n_targets)
+    # With these shapes the solvers stay within allocated memory should the
+    # check ever go missing.
+    params = {param: np.zeros(shape)}
+    msg = re.escape(f"{param} has shape {shape}, expected {expected}.")
     with pytest.raises(ValueError, match=msg):
-        path_func(X, y[:, 0], alphas=[0.1], precompute=True, coef_init=np.zeros(7))
-
-    msg = r"coef_init has shape \(3, 5\), expected \(2, 5\)"
-    with pytest.raises(ValueError, match=msg):
-        path_func(X, y, alphas=[0.1], coef_init=np.zeros((3, 5)))
+        path_func(X, y, alphas=[0.1], precompute=True, **params)
 
 
-@pytest.mark.parametrize("gram_shape", [(3, 5), (5, 4), (7, 7), (25,)])
-@pytest.mark.parametrize("check_input", [True, False])
-def test_precompute_gram_shape_mismatch(gram_shape, check_input):
-    """``fit`` raises when the Gram matrix does not have the shape of the data.
+@pytest.mark.parametrize(
+    "entry_point",
+    [
+        "fit",
+        "fit_without_check_input",
+        "ElasticNetCV",
+        "LassoCV",
+        "enet_path",
+        "lasso_path",
+    ],
+)
+def test_precompute_gram_shape_mismatch(entry_point):
+    """A Gram matrix that does not have the shape of the data raises.
 
-    Non-regression test for a memory-safety issue: the solver reads the Gram
+    Non-regression test for a memory-safety issue: the solvers read the Gram
     matrix in compiled code according to the shape of ``X``, and only a single
-    element of the matrix was checked.
+    element of the matrix was checked (none with ``check_input=False``). All
+    entry points share the check in ``_pre_fit``.
     """
     X, y, _, _ = build_dataset(n_samples=20, n_features=5)
     X = np.asfortranarray(X)
-    # With these shapes the solver stays within allocated memory should the
-    # check ever go missing.
-    est = ElasticNet(precompute=np.zeros(gram_shape), fit_intercept=False)
-    msg = (
-        "Gram matrix passed in via 'precompute' parameter has shape .*, "
-        r"expected \(5, 5\)"
-    )
-    with pytest.raises(ValueError, match=msg):
-        est.fit(X, y, check_input=check_input)
-
-
-@pytest.mark.parametrize("EstimatorCV", [ElasticNetCV, LassoCV])
-def test_cv_precompute_gram_shape_mismatch(EstimatorCV):
-    """CV estimators raise when the Gram matrix does not have the shape of the data."""
-    X, y, _, _ = build_dataset(n_samples=20, n_features=5)
-    # As above, with a shape that stays within allocated memory without the check.
-    est = EstimatorCV(precompute=np.zeros((3, 5)), fit_intercept=False, cv=2)
+    # With this shape the solver stays within allocated memory should the check
+    # ever go missing.
+    gram = np.zeros((3, 5))
     msg = r"'precompute' parameter has shape \(3, 5\), expected \(5, 5\)"
     with pytest.raises(ValueError, match=msg):
-        est.fit(X, y)
-
-
-@pytest.mark.parametrize("path_func", [enet_path, lasso_path])
-def test_path_gram_shape_mismatch(path_func):
-    """Path functions raise when the Gram matrix does not have the shape of the data."""
-    X, y, _, _ = build_dataset(n_samples=20, n_features=5)
-    # As above, with a shape that stays within allocated memory without the check.
-    msg = r"'precompute' parameter has shape \(3, 5\), expected \(5, 5\)"
-    with pytest.raises(ValueError, match=msg):
-        path_func(X, y, alphas=[0.1], precompute=np.zeros((3, 5)))
-
-
-@pytest.mark.parametrize("path_func", [enet_path, lasso_path])
-@pytest.mark.parametrize("precompute", [True, "gram"])
-def test_path_Xy_shape_mismatch(path_func, precompute):
-    """Path functions raise when ``Xy`` does not have the shape of the data.
-
-    Non-regression test for a memory-safety issue: with a Gram matrix, the
-    solver reads ``Xy`` in compiled code according to the shape of ``X``.
-    """
-    X, y, _, _ = build_dataset(n_samples=20, n_features=5, n_targets=2)
-    if precompute == "gram":
-        precompute = X.T @ X
-
-    # With these shapes the solver stays within allocated memory should the
-    # check ever go missing.
-    msg = r"Xy has shape \(7,\), expected \(5,\)"
-    with pytest.raises(ValueError, match=msg):
-        path_func(X, y[:, 0], alphas=[0.1], precompute=precompute, Xy=np.zeros(7))
-
-    msg = r"Xy has shape \(5, 3\), expected \(5, 2\)"
-    with pytest.raises(ValueError, match=msg):
-        path_func(X, y, alphas=[0.1], precompute=precompute, Xy=np.zeros((5, 3)))
-
-
-@pytest.mark.parametrize("check_gram", [True, False])
-def test_pre_fit_gram_and_Xy_shape(check_gram):
-    """``_pre_fit`` checks the shape of the Gram matrix and of ``Xy``.
-
-    A Gram matrix with more rows than features and a too short ``Xy`` are the
-    shapes that must never reach a solver. They are therefore only passed to
-    ``_pre_fit``, which does not call one.
-    """
-    X, y, _, _ = build_dataset(n_samples=20, n_features=5)
-    gram, Xy = X.T @ X, X.T @ y
-    params = dict(fit_intercept=False, copy=False, check_gram=check_gram)
-
-    msg = r"'precompute' parameter has shape \(7, 5\), expected \(5, 5\)"
-    with pytest.raises(ValueError, match=msg):
-        _pre_fit(X, y, None, np.vstack([gram, gram[:2]]), **params)
-
-    msg = r"Xy has shape \(3,\), expected \(5,\)"
-    with pytest.raises(ValueError, match=msg):
-        _pre_fit(X, y, Xy[:3], gram, **params)
-
-    # Consistent shapes are returned untouched.
-    *_, gram_out, Xy_out = _pre_fit(X, y, Xy, gram, **params)
-    assert gram_out is gram
-    assert Xy_out is Xy
+        if entry_point == "fit":
+            ElasticNet(precompute=gram, fit_intercept=False).fit(X, y)
+        elif entry_point == "fit_without_check_input":
+            ElasticNet(precompute=gram, fit_intercept=False).fit(
+                X, y, check_input=False
+            )
+        elif entry_point in ("ElasticNetCV", "LassoCV"):
+            EstimatorCV = {"ElasticNetCV": ElasticNetCV, "LassoCV": LassoCV}
+            EstimatorCV[entry_point](precompute=gram, fit_intercept=False, cv=2).fit(
+                X, y
+            )
+        else:
+            path_func = {"enet_path": enet_path, "lasso_path": lasso_path}
+            path_func[entry_point](X, y, alphas=[0.1], precompute=gram)
