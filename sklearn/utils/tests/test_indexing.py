@@ -352,6 +352,22 @@ def test_safe_indexing_2d_scalar_axis_1(array_type, expected_output_type, indice
         assert_allclose_dense_sparse(subset, expected_array)
 
 
+@pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
+def test_safe_indexing_2d_scalar_sparse(csr_container):
+    """Non-regression test: indexing a sparse array with an integer used to raise
+    on SciPy < 1.15, which cannot take a row or a column of a sparse array as a
+    1D slice. The output shape depends on the SciPy version, so only the values
+    are compared.
+    """
+    array = csr_container([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+
+    subset = safe_indexing(array, 2, axis=0)
+    assert_array_equal(subset.toarray().ravel(), [7, 8, 9])
+
+    subset = safe_indexing(array, 2, axis=1)
+    assert_array_equal(subset.toarray().ravel(), [3, 6, 9])
+
+
 @pytest.mark.parametrize("array_type", ["list", "array", "sparse"])
 def test_safe_indexing_None_axis_0(array_type):
     X = _convert_container([[1, 2, 3], [4, 5, 6], [7, 8, 9]], array_type)

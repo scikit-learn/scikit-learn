@@ -8,7 +8,7 @@ import pytest
 from scipy import sparse
 from scipy.stats import kstest
 
-from sklearn import tree
+from sklearn import config_context, tree
 from sklearn.datasets import load_diabetes
 from sklearn.dummy import DummyRegressor
 from sklearn.impute import IterativeImputer, KNNImputer, MissingIndicator, SimpleImputer
@@ -467,6 +467,24 @@ def test_imputation_constant_float(array_constructor, keep_empty_features):
     X_trans = imputer.fit_transform(X)
 
     assert_allclose_dense_sparse(X_trans, X_true)
+
+
+@ignore_empty_features_warning
+def test_imputation_constant_sparse_interface_sparray():
+    """Non-regression test: under `sparse_interface="sparray"`, dropping an
+    all-missing column with the constant strategy used to raise on SciPy < 1.15,
+    which cannot take a column of a sparse array as a 1D slice.
+    """
+    X = sparse.csc_matrix([[np.nan, 1.0], [np.nan, 2.0], [np.nan, 3.0]])
+    imputer = SimpleImputer(strategy="constant", fill_value=0)
+
+    with config_context(sparse_interface="spmatrix"):
+        X_spmatrix = imputer.fit_transform(X)
+
+    with config_context(sparse_interface="sparray"):
+        X_sparray = imputer.fit_transform(X)
+
+    assert_allclose(X_sparray.toarray(), X_spmatrix.toarray())
 
 
 @ignore_empty_features_warning

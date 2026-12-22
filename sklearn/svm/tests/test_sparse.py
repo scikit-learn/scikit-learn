@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 
-from sklearn import base, datasets, linear_model, svm
+from sklearn import base, config_context, datasets, linear_model, svm
 from sklearn.datasets import load_digits, make_blobs, make_classification
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.svm.tests import test_svm
@@ -201,6 +201,22 @@ def test_svc_iris(csr_container, kernel):
     assert_allclose(clf.predict(iris.data), sp_clf.predict(iris_data_sp))
     if kernel == "linear":
         assert_allclose(clf.coef_, sp_clf.coef_.toarray())
+
+
+def test_svc_coef_sparse_interface_sparray():
+    """Non-regression test: under `sparse_interface="sparray"`, `coef_` of a
+    multiclass linear SVC fitted on sparse data used to raise on SciPy < 1.15,
+    which cannot take a row of a sparse array as a 1D slice.
+    """
+    X_sparse = sparse.csr_matrix(X2)
+
+    with config_context(sparse_interface="spmatrix"):
+        coef_spmatrix = svm.SVC(kernel="linear").fit(X_sparse, Y2).coef_
+
+    with config_context(sparse_interface="sparray"):
+        coef_sparray = svm.SVC(kernel="linear").fit(X_sparse, Y2).coef_
+
+    assert_allclose(coef_sparray.toarray(), coef_spmatrix.toarray())
 
 
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
