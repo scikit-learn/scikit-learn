@@ -1,0 +1,4 @@
+- :class:`ensemble.AdaBoostClassifier` and :class:`ensemble.AdaBoostRegressor`
+  now raise a :class:`exceptions.NotFittedError` instead of an
+  ``AttributeError`` when accessing ``feature_importances_`` before fitting.
+  By :user:`shuhuNB515`.
