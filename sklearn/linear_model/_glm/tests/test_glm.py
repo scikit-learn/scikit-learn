@@ -122,22 +122,29 @@ def glm_dataset(global_random_seed, request):
     model : GLM model
     X : ndarray
         Last column of 1, i.e. intercept.
+        Note that the unpenalized solution without intercept, coef_unpenalized, belongs
+        to the full X. All other solutions belong to X[:, :-1].
     y : ndarray
     coef_unpenalized : ndarray
         Minimum norm solutions, i.e. min sum(loss(w)) (with minimum ||w||_2 in
         case of ambiguity)
         Last coefficient belongs to the last column of X, i.e. the intercept column is
         treated as an ordinary feature and is part of the norm ||w||_2.
-        To be used with fit_intercept=False.
+        To be used with the full X and fit_intercept=False.
     coef_unpenalized_with_intercept : ndarray
         Same as coef_unpenalized, but the minimum norm excludes the intercept, i.e.
         min ||w[:-1]||_2.
         Last coefficient is intercept.
         To be used with X[:, :-1] and fit_intercept=True.
-    coef_penalized : ndarray
+    coef_penalized_with_intercept : ndarray
         GLM solution with alpha=l2_reg_strength=1, i.e.
-        min 1/n * sum(loss) + ||w[:-1]||_2^2.
+        min 1/n * sum(loss) + 1/2 * ||w[:-1]||_2^2.
         Last coefficient is intercept.
+        To be used with X[:, :-1] and fit_intercept=True.
+    coef_penalized_without_intercept : ndarray
+        Same as coef_penalized_with_intercept, but without intercept. It has one
+        element less.
+        To be used with X[:, :-1] and fit_intercept=False.
     l2_reg_strength : float
         Always equal 1.
     """
@@ -187,9 +194,9 @@ def glm_dataset(global_random_seed, request):
     sw = np.full(shape=n_samples, fill_value=1 / n_samples)
     y = linear_loss.base_loss.link.inverse(raw_prediction)
 
-    # Add penalty l2_reg_strength * ||coef||_2^2 for l2_reg_strength=1 and solve with
-    # optimizer. Note that the problem is well conditioned such that we get accurate
-    # results.
+    # Add penalty 1/2 * l2_reg_strength * ||coef||_2^2 for l2_reg_strength=1 and solve
+    # with optimizer. Note that the problem is well conditioned such that we get
+    # accurate results.
     l2_reg_strength = 1
     fun = partial(
         linear_loss.loss,
@@ -206,7 +213,7 @@ def glm_dataset(global_random_seed, request):
         l2_reg_strength=l2_reg_strength,
     )
     coef_penalized_with_intercept = _special_minimize(
-        fun, grad, coef_unpenalized, tol_NM=1e-6, tol=1e-14
+        fun, grad, coef_unpenalized_with_intercept, tol_NM=1e-6, tol=1e-14
     )
 
     linear_loss = LinearModelLoss(base_loss=model._get_loss(), fit_intercept=False)
@@ -228,9 +235,9 @@ def glm_dataset(global_random_seed, request):
         fun, grad, coef_unpenalized[:-1], tol_NM=1e-6, tol=1e-14
     )
 
-    # To be sure
-    assert np.linalg.norm(coef_penalized_with_intercept) < np.linalg.norm(
-        coef_unpenalized
+    # Adding a penalty should decrease the norm of the non-intercept parameters:
+    assert np.linalg.norm(coef_penalized_with_intercept[:-1]) < np.linalg.norm(
+        coef_unpenalized_with_intercept[:-1]
     )
 
     return (
