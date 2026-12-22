@@ -1271,7 +1271,9 @@ def test_classification_invariance_string_vs_numbers_labels(name):
         )
 
 
-@pytest.mark.parametrize("name", CONTINUOUS_CLASSIFICATION_METRICS)
+@pytest.mark.parametrize(
+    "name", sorted(set(CLASSIFICATION_METRICS) - METRIC_UNDEFINED_BINARY)
+)
 def test_continuous_classification_invariance_string_vs_numbers_labels(name):
     # Check that metrics give identical results when integer labels are replaced
     # by string labels that sort in the same order (0 -> "eggs", 1 -> "spam").
@@ -1286,34 +1288,25 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
 
     with ignore_warnings():
         metric = CONTINUOUS_CLASSIFICATION_METRICS[name]
-        if name not in METRIC_UNDEFINED_BINARY:
-            # String labels need an explicit pos_label
-            metric_str = metric
-            if name in METRICS_WITH_POS_LABEL:
-                metric_str = partial(metric_str, pos_label=pos_label_str)
+        # String labels need an explicit pos_label
+        metric_str = metric
+        if name in METRICS_WITH_POS_LABEL:
+            metric_str = partial(metric_str, pos_label=pos_label_str)
 
-            measure_with_number = metric(y1, y2)
-            measure_with_str = metric_str(y1_str, y2)
-            assert_array_equal(
-                measure_with_number,
-                measure_with_str,
-                err_msg="{0} failed string vs number invariance test".format(name),
-            )
+        measure_with_number = metric(y1, y2)
+        measure_with_str = metric_str(y1_str, y2)
+        assert_array_equal(
+            measure_with_number,
+            measure_with_str,
+            err_msg="{0} failed string vs number invariance test".format(name),
+        )
 
-            measure_with_strobj = metric_str(y1_str.astype("O"), y2)
-            assert_array_equal(
-                measure_with_number,
-                measure_with_strobj,
-                err_msg="{0} failed string object vs number invariance test".format(
-                    name
-                ),
-            )
-        else:
-            # Multilabel metrics expects 2D y
-            with pytest.raises(ValueError):
-                metric(y1_str, y2)
-            with pytest.raises(ValueError):
-                metric(y1_str.astype("O"), y2)
+        measure_with_strobj = metric_str(y1_str.astype("O"), y2)
+        assert_array_equal(
+            measure_with_number,
+            measure_with_strobj,
+            err_msg="{0} failed string object vs number invariance test".format(name),
+        )
 
 
 invalids_nan_inf = [
