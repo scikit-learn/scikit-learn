@@ -16,9 +16,6 @@ on:
   # Manual run
   workflow_dispatch:
 
-env:
-  FORCE_COLOR: 3
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
@@ -82,28 +79,6 @@ jobs:
           name: pyodide_wheel_cp${{ matrix.python }}
           path: ./wheelhouse/*.whl
           if-no-files-found: error
-
-  # Push to https://anaconda.org/scientific-python-nightly-wheels/scikit-learn
-  # WARNING: this job will overwrite any existing WASM wheels.
-  upload-wheels:
-    name: Upload scikit-learn WASM wheels to Anaconda.org
-    runs-on: ubuntu-latest
-    permissions: {}
-    environment: upload_anaconda
-    needs: [build_wasm_wheel]
-    if: github.repository == 'scikit-learn/scikit-learn' && github.event_name != 'pull_request'
-    steps:
-      - name: Download wheel artifact
-        uses: actions/download-artifact@v8.0.2
-        with:
-          path: wheelhouse/
-          merge-multiple: true
-
-      - name: Push to Anaconda PyPI index
-        uses: scientific-python/upload-nightly-action@0.6.6
-        with:
-          artifacts_path: wheelhouse/
-          anaconda_nightly_upload_token: ${{ secrets.SCIKIT_LEARN_NIGHTLY_UPLOAD_TOKEN }}
 
   update-tracker:
     uses: ./.github/workflows/update_tracking_issue.yml
