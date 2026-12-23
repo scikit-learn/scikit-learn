@@ -2670,3 +2670,20 @@ def test_check_pos_label_consistency_bool_array_api(
         assert _check_pos_label_consistency(True, y_true) is True
         assert _check_pos_label_consistency(False, y_true) is False
         assert _check_pos_label_consistency(None, y_true) is True
+
+
+def test_nw_is_into_df_short_circuit_numpy_scipy(monkeypatch):
+    """Check that _nw_is_into_df and _nw_is_into_df_or_series short-circuit for
+    NumPy arrays and SciPy sparse matrices without calling narwhals.
+    """
+    from sklearn.utils import validation
+
+    def fail(*args, **kwargs):
+        raise AssertionError("narwhals should not be called for numpy/scipy inputs")
+
+    monkeypatch.setattr(validation.nw.dependencies, "is_into_dataframe", fail)
+    monkeypatch.setattr(validation.nw.dependencies, "is_into_series", fail)
+
+    for arr in (np.zeros((2, 2)), sp.csr_matrix((2, 2))):
+        assert validation._nw_is_into_df(arr) is False
+        assert validation._nw_is_into_df_or_series(arr) is False

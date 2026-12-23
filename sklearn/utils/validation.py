@@ -37,7 +37,15 @@ from sklearn.utils.fixes import _object_dtype_isnan, _preserve_dia_indices_dtype
 FLOAT_DTYPES = (np.float64, np.float32, np.float16)
 
 
+def _nw_is_into_df(x):
+    if isinstance(x, np.ndarray) or sp.issparse(x):
+        return False
+    return nw.dependencies.is_into_dataframe(x)
+
+
 def _nw_is_into_df_or_series(x):
+    if isinstance(x, np.ndarray) or sp.issparse(x):
+        return False
     return nw.dependencies.is_into_dataframe(x) or nw.dependencies.is_into_series(x)
 
 
@@ -2344,7 +2352,7 @@ def _get_feature_names(X):
     feature_names = None
 
     # Extract feature names for supported data containers.
-    if nw.dependencies.is_into_dataframe(X):
+    if _nw_is_into_df(X):
         # Note: Narwhals API says that the .columns property ist a list of strings, but
         # this does not hold. If pandas has integer column names, .columns returns a
         # list of integers, see https://github.com/narwhals-dev/narwhals/issues/3571.
@@ -2488,7 +2496,7 @@ def _check_categorical_features(X, categorical_features):
         Indicates whether a feature is categorical. If no feature is
         categorical, this is None.
     """
-    if nw.dependencies.is_into_dataframe(X):
+    if _nw_is_into_df(X):
         X = nw.from_native(X)
         dtypes = X.schema.dtypes()
         X_is_dataframe = True

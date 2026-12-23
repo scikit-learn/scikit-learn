@@ -1390,3 +1390,22 @@ def test_cross_validate_array_api_pipeline(
                 atol=_atol_for_type(dtype_name),
                 err_msg=key,
             )
+
+
+def test_get_namespace_and_device_short_circuit_when_dispatch_disabled(monkeypatch):
+    """Check that get_namespace_and_device and array_device short-circuit when
+    array_api_dispatch is False.
+    """
+    from sklearn.utils import _array_api
+
+    def fail(*args, **kwargs):
+        raise AssertionError("_remove_non_arrays should not be called")
+
+    monkeypatch.setattr(_array_api, "_remove_non_arrays", fail)
+    arr = numpy.arange(3)
+    with config_context(array_api_dispatch=False):
+        xp, is_array_api, device = get_namespace_and_device(arr)
+        assert xp is _array_api.np_compat
+        assert not is_array_api
+        assert device is None
+        assert _array_api.array_device(arr) is None

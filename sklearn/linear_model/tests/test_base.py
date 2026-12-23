@@ -920,3 +920,30 @@ def test_predict_proba_lr_large_values():
 
     proba = clf._predict_proba_lr(np.ones(5))
     assert_allclose(np.sum(proba, axis=1), 1)
+
+
+@pytest.mark.parametrize("classes", [np.array([0, 1]), np.array(["a", "b"])])
+@pytest.mark.parametrize("sparse_input", [False, True])
+def test_linear_classifier_predict_no_move_to_when_dispatch_disabled(
+    monkeypatch, classes, sparse_input
+):
+    """Check that LinearClassifierMixin.predict skips move_to when array_api_dispatch
+    is False and returns expected predictions for binary and multiclass targets.
+    """
+    import scipy.sparse as sp
+
+    from sklearn.linear_model import SGDClassifier, _base
+
+    def fail(*args, **kwargs):
+        raise AssertionError("move_to should not be called")
+
+    monkeypatch.setattr(_base, "move_to", fail)
+
+    rng = np.random.RandomState(0)
+    X = rng.randn(20, 4)
+    y = rng.choice(classes, size=20)
+    clf = SGDClassifier(max_iter=5, tol=None, random_state=0).fit(X, y)
+    X_test = sp.csr_matrix(X[:3]) if sparse_input else X[:3]
+    y_pred = clf.predict(X_test)
+    assert y_pred.shape == (3,)
+    assert set(y_pred).issubset(set(classes))

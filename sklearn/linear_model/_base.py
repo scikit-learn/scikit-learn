@@ -410,12 +410,15 @@ class LinearClassifierMixin(ClassifierMixin):
             Vector containing the class labels for each sample.
         """
         check_same_namespace(X, self, attribute="coef_", method="predict")
-        xp, _, device = get_namespace_and_device(X)
+        xp, is_array_api, device = get_namespace_and_device(X)
         scores = self.decision_function(X)
         if len(scores.shape) == 1:
             indices = xp.astype(scores > 0, indexing_dtype(xp))
         else:
             indices = xp.argmax(scores, axis=1)
+
+        if not is_array_api:
+            return self.classes_[indices]
 
         xp_classes, _, device_classes = get_namespace_and_device(self.classes_)
         indices = move_to(indices, xp=xp_classes, device=device_classes)

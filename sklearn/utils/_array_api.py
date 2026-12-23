@@ -229,6 +229,9 @@ def array_device(*array_list, remove_none=True, remove_types=REMOVE_TYPES_DEFAUL
     out : device
         `device` object (see the "Device Support" section of the array API spec).
     """
+    if not get_config()["array_api_dispatch"]:
+        return None
+
     array_list = _remove_non_arrays(
         *array_list, remove_none=remove_none, remove_types=remove_types
     )
@@ -523,6 +526,11 @@ def get_namespace_and_device(
     device : device
         `device` object (see the "Device Support" section of the array API spec).
     """
+    if not get_config()["array_api_dispatch"]:
+        if xp is not None:
+            return xp, True, None
+        return np_compat, False, None
+
     skip_remove_kwargs = dict(remove_none=False, remove_types=[])
 
     array_list = _remove_non_arrays(
