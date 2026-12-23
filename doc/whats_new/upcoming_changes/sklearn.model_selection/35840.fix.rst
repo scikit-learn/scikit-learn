@@ -1,0 +1,5 @@
+- The `score` method of :class:`model_selection.GridSearchCV` and
+  :class:`model_selection.RandomizedSearchCV` now raises an informative
+  `ValueError` instead of a `KeyError` when using multi-metric scoring with a
+  callable `refit`.
+  By :user:`Aditya Chanda <thecodeworm>`.
