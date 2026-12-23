@@ -61,7 +61,7 @@ def _oas(X, *, assume_centered=False):
         IEEE Transactions on Signal Processing, 58(10), 5016-5029, 2010.
         https://arxiv.org/pdf/0907.4698.pdf
     """
-    xp, _ = get_namespace(X)
+    xp, is_array_api, device = get_namespace_and_device(X)
 
     if len(X.shape) == 2 and X.shape[1] == 1:
         # for only one feature, the result is the same whatever the shrinkage
@@ -92,8 +92,15 @@ def _oas(X, *, assume_centered=False):
     # The factor 1 / p**2 will cancel out since it is in both the numerator and
     # denominator
     num = alpha + mu_squared
-    den = (n_samples + 1) * (alpha - mu_squared / n_features)
-    shrinkage = 1.0 if den == 0 else min(num / den, 1.0)
+    # Compute the denominator as the squared Frobenius distance between emp_cov
+    # and mu * I to avoid catastrophic cancellation when emp_cov is close to a
+    # multiple of the identity.
+    if is_array_api:
+        identity = xp.eye(n_features, dtype=emp_cov.dtype, device=device)
+    else:
+        identity = np.eye(n_features, dtype=emp_cov.dtype)
+    den = (n_samples + 1) * float(xp.mean((emp_cov - mu * identity) ** 2))
+    shrinkage = 1.0 if den <= 0.0 else min(num / den, 1.0)
 
     # The shrunk covariance is defined as:
     # (1 - shrinkage) * S + shrinkage * F (cf. Eq. 4 in [1])
