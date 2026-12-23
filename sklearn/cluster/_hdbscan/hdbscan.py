@@ -859,6 +859,12 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
             self.cluster_selection_epsilon,
             self.max_cluster_size,
         )
+        if self.store_centers:
+            # At this point, X, labels_ and probabilities_ only hold the finite
+            # samples: the centers must be computed before they are remapped
+            # to the original data.
+            self._weighted_cluster_center(X)
+
         if self.metric != "precomputed" and not all_finite:
             # Remap indices to align with original data in the case of
             # non-finite entries. Samples with np.inf are mapped to -1 and
@@ -883,8 +889,6 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
             new_probabilities[missing_index] = _OUTLIER_ENCODING["missing"]["prob"]
             self.probabilities_ = new_probabilities
 
-        if self.store_centers:
-            self._weighted_cluster_center(X)
         return self
 
     def fit_predict(self, X, y=None):
@@ -924,7 +928,7 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
 
         """
         # Number of non-noise clusters
-        n_clusters = len(set(self.labels_) - {-1, -2})
+        n_clusters = len(set(self.labels_) - {-1})
         mask = np.empty((X.shape[0],), dtype=np.bool_)
         make_centroids = self.store_centers in ("centroid", "both")
         make_medoids = self.store_centers in ("medoid", "both")

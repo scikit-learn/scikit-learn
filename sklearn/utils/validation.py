@@ -897,8 +897,8 @@ def check_array(
         def is_pd_sparse(dtype):
             return isinstance(dtype, SparseDtype)
 
-        # Note that array may be a narhwals.DataFrame backed by a pandas.DataFrame.
-        df_pandas = array_df.to_native()
+        # Note that array may be a narwhals.DataFrame backed by a pandas.DataFrame.
+        array = df_pandas = array_df.to_native()
         if hasattr(df_pandas, "sparse") and df_pandas.dtypes.apply(is_pd_sparse).all():
             # All columns of the pandas.DataFrame are sparse. Note that the `sparse`
             # attribute is not a guaranteed detection for all sparse columns.
@@ -2286,16 +2286,25 @@ def _check_method_params(X, params, indices=None):
 
     indices : array-like of shape (n_samples,), default=None
         Indices to be selected if the parameter has the same size as `X`.
+        ``X_val``, ``y_val`` and ``sample_weight_val`` are never resampled.
 
     Returns
     -------
     method_params_validated : dict
         Validated parameters. We ensure that the values support indexing.
     """
-    from sklearn.utils import _safe_indexing
+    from sklearn.utils import safe_indexing
 
     method_params_validated = {}
     for param_key, param_value in params.items():
+        # Validation data, i.e. `X_val`, `y_val` and `sample_weight_val` are not
+        # resampled with `indices`.
+        # TODO XXX: a more general solution for this problem is still needed, as
+        # aliased validation data would still get resampled.
+        if param_key in ("X_val", "y_val", "sample_weight_val"):
+            method_params_validated[param_key] = param_value
+            continue
+
         if (
             not _is_arraylike(param_value) and not sp.issparse(param_value)
         ) or _num_samples(param_value) != _num_samples(X):
@@ -2306,7 +2315,7 @@ def _check_method_params(X, params, indices=None):
             # Any other method_params should support indexing
             # (e.g. for cross-validation).
             method_params_validated[param_key] = _make_indexable(param_value)
-            method_params_validated[param_key] = _safe_indexing(
+            method_params_validated[param_key] = safe_indexing(
                 method_params_validated[param_key], indices
             )
 

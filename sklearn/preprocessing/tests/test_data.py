@@ -11,7 +11,7 @@ from scipy import sparse, stats
 
 from sklearn import config_context, datasets
 from sklearn.base import clone
-from sklearn.callback._testing.callbacks import RecordingCallback
+from sklearn.callback._testing.callbacks import RecordingCallback, SampleWeightCallback
 from sklearn.exceptions import NotFittedError
 from sklearn.externals._packaging.version import parse as parse_version
 from sklearn.metrics.pairwise import linear_kernel
@@ -1191,7 +1191,7 @@ def test_scale_input_finiteness_validation():
 
 
 def test_robust_scaler_error_sparse():
-    X_sparse = _sparse_random_array((1000, 10))
+    X_sparse = _sparse_random_array((1000, 10), rng=0)
     scaler = RobustScaler(with_centering=True)
     err_msg = "Cannot center sparse matrices"
     with pytest.raises(ValueError, match=err_msg):
@@ -1201,7 +1201,7 @@ def test_robust_scaler_error_sparse():
 @pytest.mark.parametrize("with_centering", [True, False])
 @pytest.mark.parametrize("with_scaling", [True, False])
 @pytest.mark.parametrize(
-    "X", [np.random.randn(10, 3), _sparse_random_array((10, 3), density=0.5)]
+    "X", [np.random.randn(10, 3), _sparse_random_array((10, 3), density=0.5, rng=0)]
 )
 def test_robust_scaler_attributes(X, with_centering, with_scaling):
     # check consistent type of attributes
@@ -1254,7 +1254,7 @@ def test_robust_scaler_2d_arrays():
 @pytest.mark.parametrize("strictly_signed", ["positive", "negative", "zeros", None])
 def test_robust_scaler_equivalence_dense_sparse(density, strictly_signed):
     # Check the equivalence of the fitting with dense and sparse matrices
-    X_sparse = _sparse_random_array((1000, 5), density=density).tocsc()
+    X_sparse = _sparse_random_array((1000, 5), density=density, rng=0).tocsc()
     if strictly_signed == "positive":
         X_sparse.data = np.abs(X_sparse.data)
     elif strictly_signed == "negative":
@@ -1510,7 +1510,7 @@ def test_quantile_transform_subsampling():
 
     # sparse support
 
-    X = _sparse_random_array((n_samples, 1), density=0.99, format="csc", random_state=0)
+    X = _sparse_random_array((n_samples, 1), density=0.99, format="csc", rng=0)
     inf_norm_arr = []
     for random_state in range(ROUND):
         transformer = QuantileTransformer(
@@ -2708,7 +2708,7 @@ def test_power_transformer_box_cox_raise_all_nans_col():
 def test_standard_scaler_sparse_partial_fit_finite_variance(X_2):
     # non-regression test for:
     # https://github.com/scikit-learn/scikit-learn/issues/16448
-    X_1 = _sparse_random_array((5, 1), density=0.8)
+    X_1 = _sparse_random_array((5, 1), density=0.8, rng=0)
     scaler = StandardScaler(with_mean=False)
     scaler.fit(X_1).partial_fit(X_2)
     assert np.isfinite(scaler.var_[0])
@@ -2991,3 +2991,33 @@ def test_standard_scaler_callback_support(fit_method):
     task_end_record = [rec for rec in cb.record if rec["name"] == "on_fit_task_end"][0]
     fitted_scaler = task_end_record["kwargs"]["fitted_estimator"]
     assert_allclose(fitted_scaler.transform(X), Xt)
+
+
+@pytest.mark.parametrize("fit_method", ["fit", "partial_fit"])
+@skip_callback_test_if_wasm
+def test_standard_scaler_callbacks_receive_sample_weight(fit_method):
+    """Test that sample_weight is forwarded to callbacks even if routing is disabled."""
+
+    cb = SampleWeightCallback()
+    scaler = StandardScaler().set_callbacks(cb)
+    X = np.random.RandomState(0).random_sample((10, 2))
+    sample_weight = np.random.RandomState(0).randint(0, 5, size=X.shape[0])
+    getattr(scaler, fit_method)(X, sample_weight=sample_weight)
+
+    for rec in cb.record:
+        if rec["name"] == "on_fit_task_begin":
+            assert_array_equal(rec["kwargs"]["requested_arg_begin"], sample_weight)
+        elif rec["name"] == "on_fit_task_end":
+            assert_array_equal(rec["kwargs"]["requested_arg_end"], sample_weight)
+
+
+@pytest.mark.parametrize("fit_method", ["fit", "partial_fit"])
+def test_standard_scaler_passing_params_without_enabling_metadata_routing(fit_method):
+    """Test that the right error message is raised when metadata params
+    are passed while not supported when `enable_metadata_routing=False`."""
+    X = np.random.RandomState(0).random_sample((10, 2))
+    msg = "is only supported if enable_metadata_routing=True"
+
+    with config_context(enable_metadata_routing=False):
+        with pytest.raises(ValueError, match=msg):
+            getattr(StandardScaler(), fit_method)(X, extra_param=1.0)

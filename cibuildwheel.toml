@@ -14,3 +14,17 @@ test-command = "bash {project}/build_tools/wheels/test_wheels.sh {project}"
 # toolchain
 config-settings = "setup-args=--vsenv"
 repair-wheel-command = "bash build_tools/github/repair_windows_wheels.sh {wheel} {dest_dir}"
+
+[tool.cibuildwheel.pyodide]
+# Pyodide wheels do not bundle any additional dependencies, and OpenMP is not supported.
+before-build = ""
+test-requires = ["pytest", "pandas"]
+test-environment = { SKLEARN_SKIP_OPENMP_TEST = "true" }
+# pytest -s argument is needed to avoid an issue in pytest output capturing with Pyodide
+# -p no:cacheprovider is needed to avoid cleaning up pytest cache failing with PermissionError
+test-command = "python -m pytest -sra -p no:cacheprovider --pyargs sklearn --durations 20 --showlocals"
+
+[[tool.cibuildwheel.overrides]]
+# pandas is not available for Pyodide 315 yet
+select = "cp315-pyodide_wasm32"
+test-requires = ["pytest"]

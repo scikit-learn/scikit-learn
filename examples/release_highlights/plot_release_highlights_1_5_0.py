@@ -137,9 +137,11 @@ print(f"Explained variance: {pca.explained_variance_ratio_.sum():.2f}")
 
 # %%
 # The new solver also accepts sparse input data:
-from scipy.sparse import random
+import numpy as np
+from scipy.sparse import csr_matrix
 
-X = random(10_000, 100, format="csr", random_state=0)
+rng = np.random.default_rng(0)
+X = csr_matrix(rng.random((10_000, 100)) * (rng.random((10_000, 100)) < 0.01))
 
 pca = PCA(n_components=10, svd_solver="covariance_eigh").fit(X)
 print(f"Explained variance: {pca.explained_variance_ratio_.sum():.2f}")

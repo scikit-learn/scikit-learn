@@ -26,13 +26,13 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.random_projection import _sparse_random_matrix
 from sklearn.svm import SVR
 from sklearn.utils import (
-    _safe_indexing,
     as_float_array,
     check_array,
     check_symmetric,
     check_X_y,
     deprecated,
     indexable,
+    safe_indexing,
 )
 from sklearn.utils._array_api import (
     _is_numpy_namespace,
@@ -157,7 +157,7 @@ def test_as_float_array():
 
 @pytest.mark.filterwarnings("ignore::scipy.sparse.SparseEfficiencyWarning")
 @pytest.mark.parametrize(
-    "X", [np.random.random((10, 2)), _sparse_random_array((10, 2), format="csr")]
+    "X", [np.random.random((10, 2)), _sparse_random_array((10, 2), format="csr", rng=0)]
 )
 def test_as_float_array_nan(X):
     X = X.copy()
@@ -739,7 +739,7 @@ def test_check_array_accept_sparse_no_exception():
 
 @pytest.fixture(params=["csr", "csc", "coo", "bsr"])
 def X_64bit(request):
-    X = _sparse_random_array((20, 10), format=request.param)
+    X = _sparse_random_array((20, 10), format=request.param, rng=0)
 
     if request.param == "coo":
         if hasattr(X, "coords"):
@@ -1897,13 +1897,13 @@ def test_check_method_params(indices):
     for key in ["sparse-row", "sparse-row2", "scalar-int", "scalar-str", "None"]:
         assert result[key] is _params[key]
 
-    assert result["list"] == _safe_indexing(_params["list"], indices_)
-    assert_array_equal(result["array"], _safe_indexing(_params["array"], indices_))
+    assert result["list"] == safe_indexing(_params["list"], indices_)
+    assert_array_equal(result["array"], safe_indexing(_params["array"], indices_))
     assert_allclose_dense_sparse(
-        result["sparse-col"], _safe_indexing(_params["sparse-col"], indices_)
+        result["sparse-col"], safe_indexing(_params["sparse-col"], indices_)
     )
     assert_allclose_dense_sparse(
-        result["sparse-col2"], _safe_indexing(_params["sparse-col2"], indices_)
+        result["sparse-col2"], safe_indexing(_params["sparse-col2"], indices_)
     )
 
 
@@ -2077,6 +2077,8 @@ def test_get_feature_names_pandas_with_ints_no_warning(names):
     Column names with consistent dtypes will not warn, such as int or MultiIndex.
     """
     pd = pytest.importorskip("pandas")
+    if isinstance(names, list) and isinstance(names[0], list):
+        names = pd.MultiIndex.from_arrays(names)
     X = pd.DataFrame([[1, 2], [4, 5], [5, 6]], columns=names)
 
     with warnings.catch_warnings():
@@ -2266,6 +2268,7 @@ def test_check_array_array_api_has_non_finite():
             check_array(X_inf)
 
 
+@pytest.mark.parametrize("convert_to_narwhals", [False, True])
 @pytest.mark.parametrize(
     "extension_dtype, regular_dtype",
     [
@@ -2277,7 +2280,7 @@ def test_check_array_array_api_has_non_finite():
 )
 @pytest.mark.parametrize("include_object", [True, False])
 def test_check_array_multiple_extensions(
-    extension_dtype, regular_dtype, include_object
+    convert_to_narwhals, extension_dtype, regular_dtype, include_object
 ):
     """Check pandas extension arrays give the same result as non-extension arrays."""
     pd = pytest.importorskip("pandas")
@@ -2291,6 +2294,8 @@ def test_check_array_multiple_extensions(
         X_regular["b"] = pd.Series(["a", "b", "c", "d"], dtype="object")
 
     X_extension = X_regular.assign(a=X_regular["a"].astype(extension_dtype))
+    if convert_to_narwhals:
+        X_extension = nw.from_native(X_extension)
 
     X_regular_checked = check_array(X_regular, dtype=None)
     X_extension_checked = check_array(X_extension, dtype=None)
