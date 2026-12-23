@@ -565,5 +565,5 @@ pairwise_comp_df
 #        library that accompanies this paper `here
 #        <https://github.com/janezd/baycomp>`_.
 # .. [5] Diebold, F.X. & Mariano R.S. (1995). `Comparing predictive accuracy
-#        <http://www.est.uc3m.es/esp/nueva_docencia/comp_col_get/lade/tecnicas_prediccion/Practicas0708/Comparing%20Predictive%20Accuracy%20(Dielbold).pdf>`_
+#        <https://doi.org/10.1198/073500102753410444>`_
 #        Journal of Business & economic statistics, 20(1), 134-144.
