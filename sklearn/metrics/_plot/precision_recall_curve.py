@@ -10,12 +10,13 @@ from sklearn.utils._plotting import (
     _check_param_lengths,
     _convert_to_list_leaving_none,
     _despine,
+    _LineTooltipMixin,
     _validate_style_kwargs,
 )
 from sklearn.utils._response import _get_response_values_binary
 
 
-class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
+class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin, _LineTooltipMixin):
     """Precision Recall visualization.
 
     It is recommended to use
@@ -44,6 +45,14 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
 
         .. versionchanged:: 1.9
             Now accepts a list for plotting multiple curves.
+
+    thresholds : ndarray or list of ndarrays, default=None
+        The thresholds at which the precision and recall have been computed, padded
+        with `np.nan` for the last point. Each ndarray should contain values for a
+        single curve. If plotting multiple curves, list should be of same length as
+        `precision` and `recall`.
+        Only used to display the threshold values along the curve as a tooltip. If None,
+        only the precision and recall values are displayed.
 
     average_precision : float or list of floats, default=None
         Average precision, used for labeling each curve in the legend.
@@ -159,6 +168,7 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
         precision,
         recall,
         *,
+        thresholds=None,
         average_precision=None,
         name=None,
         pos_label=None,
@@ -166,6 +176,7 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
     ):
         self.precision = precision
         self.recall = recall
+        self.thresholds = thresholds
         self.average_precision = average_precision
         self.name = name
         self.pos_label = pos_label
@@ -176,11 +187,13 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
 
         precision = _convert_to_list_leaving_none(self.precision)
         recall = _convert_to_list_leaving_none(self.recall)
+        thresholds = _convert_to_list_leaving_none(self.thresholds)
         average_precision = _convert_to_list_leaving_none(self.average_precision)
         prevalence_pos_label = _convert_to_list_leaving_none(self.prevalence_pos_label)
         name = _convert_to_list_leaving_none(name)
 
         optional = {
+            "self.thresholds": thresholds,
             "self.average_precision": average_precision,
             "self.prevalence_pos_label": prevalence_pos_label,
         }
@@ -191,7 +204,14 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
             optional=optional,
             class_name="PrecisionRecallDisplay",
         )
-        return precision, recall, average_precision, name, prevalence_pos_label
+        return (
+            precision,
+            recall,
+            thresholds,
+            average_precision,
+            name,
+            prevalence_pos_label,
+        )
 
     def plot(
         self,
@@ -283,7 +303,7 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
         However, the curve will not be strictly consistent with the reported
         average precision.
         """
-        precision, recall, average_precision, name, prevalence_pos_label = (
+        precision, recall, thresholds, average_precision, name, prevalence_pos_label = (
             self._validate_plot_params(ax=ax, name=name)
         )
         n_curves = len(precision)
@@ -314,6 +334,15 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
         # Return single artist if only one curve is plotted
         if len(self.line_) == 1:
             self.line_ = self.line_[0]
+
+        self._add_line_tooltip(
+            x_vals=recall,
+            y_vals=precision,
+            x_label="R",
+            y_label="P",
+            t_label="threshold",
+            t_vals=thresholds,
+        )
 
         info_pos_label = (
             f" (Positive label: {self.pos_label})" if self.pos_label is not None else ""
@@ -681,13 +710,15 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
             y_true, y_score, sample_weight=sample_weight, pos_label=pos_label, name=name
         )
 
-        precision, recall, _ = precision_recall_curve(
+        precision, recall, thresholds = precision_recall_curve(
             y_true,
             y_score,
             pos_label=pos_label,
             sample_weight=sample_weight,
             drop_intermediate=drop_intermediate,
         )
+        # The last point (precision=1, recall=0) has no threshold
+        thresholds = np.append(thresholds, np.nan)
         average_precision = average_precision_score(
             y_true, y_score, pos_label=pos_label, sample_weight=sample_weight
         )
@@ -697,6 +728,7 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
         viz = cls(
             precision=precision,
             recall=recall,
+            thresholds=thresholds,
             average_precision=average_precision,
             name=name,
             pos_label=pos_label,
@@ -847,7 +879,7 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
             cv_results, X, y, sample_weight=sample_weight
         )
 
-        precision_folds, recall_folds = [], []
+        precision_folds, recall_folds, thresholds_folds = [], [], []
         ap_folds, prevalence_pos_label_folds = [], []
 
         for estimator, test_indices in zip(
@@ -865,13 +897,15 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
                 if sample_weight is None
                 else safe_indexing(sample_weight, test_indices)
             )
-            precision, recall, _ = precision_recall_curve(
+            precision, recall, thresholds = precision_recall_curve(
                 y_true,
                 y_score,
                 pos_label=pos_label_,
                 sample_weight=sample_weight_fold,
                 drop_intermediate=drop_intermediate,
             )
+            # The last point (precision=1, recall=0) has no threshold
+            thresholds = np.append(thresholds, np.nan)
             # `average_precision_score` is only metric where default `pos_label=1`,
             # thus `pos_label` cannot be None and we use `pos_label_` from
             # `_get_response_values_binary`
@@ -884,12 +918,14 @@ class PrecisionRecallDisplay(_BinaryClassifierCurveDisplayMixin):
 
             precision_folds.append(precision)
             recall_folds.append(recall)
+            thresholds_folds.append(thresholds)
             ap_folds.append(average_precision)
             prevalence_pos_label_folds.append(prevalence_pos_label)
 
         viz = cls(
             precision=precision_folds,
             recall=recall_folds,
+            thresholds=thresholds_folds,
             average_precision=ap_folds,
             name=name,
             pos_label=pos_label_,

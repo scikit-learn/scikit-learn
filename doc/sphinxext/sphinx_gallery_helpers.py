@@ -106,6 +106,8 @@ def notebook_modification_function(notebook_content, notebook_filename):
 
     code_lines = []
 
+    if re.search(r"Display(?:\.from_\w+)?\(", notebook_content_str):
+        code_lines.extend(["%pip install ipympl", "%matplotlib widget"])
     if "seaborn" in notebook_content_str:
         code_lines.append("%pip install seaborn")
     if "plotly.express" in notebook_content_str:

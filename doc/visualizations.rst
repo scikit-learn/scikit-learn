@@ -108,6 +108,39 @@ again by using the `plot` method of the `Display` object.
 Notice that we pass `alpha=0.8` to the plot functions to adjust the alpha
 values of the curves.
 
+Interactive tooltip
+-------------------
+
+Curve displays show a tooltip with the curve values, and the corresponding
+decision threshold where relevant, when hovering over a curve. This is currently
+supported by :class:`~sklearn.metrics.RocCurveDisplay` and
+:class:`~sklearn.metrics.PrecisionRecallDisplay`, and support for
+:class:`~sklearn.metrics.DetCurveDisplay` and
+:class:`~sklearn.calibration.CalibrationDisplay` is planned.
+
+The tooltip requires an interactive Matplotlib backend. In Jupyter, install
+`ipympl <https://matplotlib.org/ipympl/>`_, a backend that renders figures as
+interactive widgets, and run ``%matplotlib widget`` before plotting to enable it.
+
+For example, hovering over the ROC curve plotted above shows:
+
+.. plot::
+   :context: close-figs
+   :align: center
+   :include-source: false
+
+    from matplotlib.backend_bases import MouseEvent
+
+    disp = RocCurveDisplay.from_predictions(y_test, y_pred)
+    # Finalize axes limits before converting coordinates
+    disp.figure_.canvas.draw()
+    i = len(disp.fpr) // 2
+    x, y = disp.ax_.transData.transform((disp.fpr[i], disp.tpr[i]))
+    disp.figure_.canvas.callbacks.process(
+        "motion_notify_event",
+        MouseEvent("motion_notify_event", disp.figure_.canvas, x, y),
+    )
+
 
 .. rubric:: Examples
 
