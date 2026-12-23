@@ -1,0 +1,6 @@
+- Added the `refit` parameter to :class:`linear_model.LassoCV`,
+  :class:`linear_model.ElasticNetCV`, :class:`linear_model.MultiTaskLassoCV`,
+  and :class:`linear_model.MultiTaskElasticNetCV`, allowing users to find
+  optimal hyperparameters via cross-validation without refitting the model on
+  the full dataset.
+  By :user:`Eugen-Bleck <bl3ck>`.

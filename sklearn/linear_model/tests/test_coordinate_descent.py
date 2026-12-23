@@ -12,7 +12,7 @@ from scipy import interpolate, sparse
 
 from sklearn.base import clone
 from sklearn.datasets import load_diabetes, make_regression
-from sklearn.exceptions import ConvergenceWarning
+from sklearn.exceptions import ConvergenceWarning, NotFittedError
 from sklearn.linear_model import (
     ElasticNet,
     ElasticNetCV,
@@ -2050,3 +2050,54 @@ def test_path_function_deprecated_n_alphas(path_func):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         path_func(X, y, alphas=5)
+
+
+@pytest.mark.parametrize(
+    "Estimator",
+    [LassoCV, ElasticNetCV, MultiTaskLassoCV, MultiTaskElasticNetCV],
+)
+def test_linear_model_cv_refit_false(Estimator, monkeypatch):
+    """Check `refit=False` selects hyperparameters without final full-data refit."""
+    is_multitask = issubclass(Estimator, (MultiTaskLassoCV, MultiTaskElasticNetCV))
+    X, y = make_regression(
+        n_samples=60,
+        n_features=10,
+        n_targets=3 if is_multitask else 1,
+        n_informative=5,
+        noise=0.5,
+        random_state=0,
+    )
+    kwargs = {"cv": 3, "alphas": np.logspace(-2, 0, 5)}
+    if issubclass(Estimator, (ElasticNetCV, MultiTaskElasticNetCV)):
+        kwargs["l1_ratio"] = [0.2, 0.8]
+
+    est_refit = Estimator(**kwargs, refit=True).fit(X, y)
+    est_no_refit = Estimator(**kwargs, refit=False)
+
+    def _fail_refit(*args, **kwargs):
+        raise AssertionError("Final refit should not be called when refit=False")
+
+    inner_cls = type(est_no_refit._get_estimator())
+    monkeypatch.setattr(inner_cls, "fit", _fail_refit)
+    est_no_refit.fit(X, y)
+
+    assert_allclose(est_no_refit.alpha_, est_refit.alpha_)
+    assert_allclose(est_no_refit.alphas_, est_refit.alphas_)
+    assert_allclose(est_no_refit.mse_path_, est_refit.mse_path_)
+    if hasattr(est_refit, "l1_ratio_"):
+        assert_allclose(est_no_refit.l1_ratio_, est_refit.l1_ratio_)
+    else:
+        assert not hasattr(est_no_refit, "l1_ratio_")
+
+    for attr in ("coef_", "intercept_", "dual_gap_", "n_iter_"):
+        assert not hasattr(est_no_refit, attr)
+    assert est_no_refit.n_features_in_ == est_refit.n_features_in_
+
+    with pytest.raises(NotFittedError, match="refit=False"):
+        est_no_refit.predict(X)
+    with pytest.raises(NotFittedError, match="refit=False"):
+        est_no_refit.score(X, y)
+
+    est_no_refit.set_params(refit=True)
+    with pytest.raises(NotFittedError, match="refit=False"):
+        est_no_refit.predict(X)
