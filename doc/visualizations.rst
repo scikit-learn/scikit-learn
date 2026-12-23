@@ -108,7 +108,8 @@ again by using the `plot` method of the `Display` object.
 Notice that we pass `alpha=0.8` to the plot functions to adjust the alpha
 values of the curves.
 
-.. rubric:: Interactive tooltip
+Interactive tooltip
+-------------------
 
 Curve displays show a tooltip with the curve values, and the corresponding
 decision threshold where relevant, when hovering over a curve. This is currently
