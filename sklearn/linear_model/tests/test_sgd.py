@@ -1732,7 +1732,12 @@ def test_sgd_oneclass_convergence():
     for nu in [0.1, 0.5, 0.9]:
         # no need for large max_iter
         model = SGDOneClassSVM(
-            nu=nu, max_iter=100, tol=1e-3, learning_rate="constant", eta0=1e-3
+            nu=nu,
+            max_iter=200,
+            tol=1e-3,
+            learning_rate="constant",
+            eta0=2e-2,
+            random_state=21,
         )
         model.fit(iris.data)
         # 6 is the minimal number of iterations that should be surpassed, after which
@@ -2104,7 +2109,7 @@ def test_SGDClassifier_fit_for_all_backends(backend):
     # Create a classification problem with 50000 features and 20 classes. Using
     # loky or multiprocessing this make the clf.coef_ exceed the threshold
     # above which memmaping is used in joblib and loky (1MB as of 2018/11/1).
-    X = _sparse_random_array((500, 2000), density=0.02, format="csr", rng=random_state)
+    X = _sparse_random_array((500, 2000), density=0.02, format="csr", rng=42)
     y = random_state.choice(20, 500)
 
     # Begin by fitting an SGD classifier sequentially

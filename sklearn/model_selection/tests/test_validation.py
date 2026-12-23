@@ -13,6 +13,7 @@ from scipy.sparse import issparse
 
 from sklearn import config_context
 from sklearn.base import BaseEstimator, ClassifierMixin, clone, is_classifier
+from sklearn.callback._testing.callbacks import RecordingCallback
 from sklearn.cluster import KMeans
 from sklearn.datasets import (
     load_diabetes,
@@ -23,6 +24,7 @@ from sklearn.datasets import (
     make_regression,
 )
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.exceptions import FitFailedWarning, UnsetMetadataPassedError
 from sklearn.impute import SimpleImputer
@@ -95,10 +97,12 @@ from sklearn.utils._testing import (
     assert_almost_equal,
     assert_array_almost_equal,
     assert_array_equal,
+    skip_callback_test_if_wasm,
     skip_if_use_threading_backend_with_high_parallelism,
 )
 from sklearn.utils.estimator_checks import _NotAnArray
 from sklearn.utils.fixes import COO_CONTAINERS, CSR_CONTAINERS
+from sklearn.utils.metadata_routing import process_routing
 from sklearn.utils.validation import _num_samples
 
 
@@ -407,7 +411,7 @@ def test_cross_validate_nested_estimator():
     # Non-regression test to ensure that nested
     # estimators are properly returned in a list
     # https://github.com/scikit-learn/scikit-learn/pull/17745
-    (X, y) = load_iris(return_X_y=True)
+    X, y = load_iris(return_X_y=True)
     pipeline = Pipeline(
         [
             ("imputer", SimpleImputer()),
@@ -876,6 +880,57 @@ def test_permutation_score(coo_container):
 
     assert score < 0.5
     assert pvalue > 0.2
+
+
+def test_permutation_test_score_rounding_errors():
+    """Check that permuted scores equal to the true score up to floating point
+    rounding errors are counted as ties."""
+    X = np.arange(10).reshape(-1, 1)
+    y = [0.5, 1.0, 0.7, 0.6, 1.3, 0.7, 0.3, 0.2, 1.0, 0.3]
+
+    score, perm_scores, pvalue = permutation_test_score(
+        DummyRegressor(strategy="constant", constant=0),
+        X,
+        y,
+        scoring="neg_mean_squared_error",
+        cv=5,
+        n_permutations=999,
+        random_state=0,
+    )
+
+    # The permuted scores are not exactly the true score, only equal up to
+    # rounding errors (the folds have equal sizes and the predictions are
+    # constant, so the exact score does not depend on the order of y).
+    assert np.any(perm_scores != score)
+    assert_allclose(perm_scores, score, rtol=1e-14)
+    assert pvalue == 1.0
+
+
+def test_permutation_test_score_nan_scores_pvalue():
+    """Check that NaN permutation scores do not affect the tolerance and the
+    remaining scores are still counted correctly."""
+    X = np.zeros((8, 1))
+    y = np.array([1, 0, 1, 0, 1, 0, 1, 0])
+
+    def scorer(estimator, X_test, y_test):
+        return np.nan if y_test[0] == 0 else 1.0
+
+    n_permutations = 50
+    score, perm_scores, pvalue = permutation_test_score(
+        DummyClassifier(),
+        X,
+        y,
+        scoring=scorer,
+        cv=2,
+        n_permutations=n_permutations,
+        random_state=0,
+    )
+    assert score == 1.0
+    assert np.isnan(perm_scores).any()
+
+    n_valid = np.sum(perm_scores >= score)
+    assert n_valid > 0
+    assert pvalue == (n_valid + 1) / (n_permutations + 1)
 
 
 def test_permutation_test_score_allow_nans():
@@ -2103,6 +2158,85 @@ def test_fit_and_score_working():
     )
     result = _fit_and_score(**fit_and_score_args)
     assert result["parameters"] == fit_and_score_args["parameters"]
+
+
+@skip_callback_test_if_wasm
+@config_context(enable_metadata_routing=True)
+@pytest.mark.parametrize("callbacks_owner", ["meta-estimator", "sub-estimator"])
+def test_fit_and_score_with_callback_metadata(callbacks_owner):
+    """Test _fit_and_score with callbacks metadata.
+
+    Test with X_val and y_val metadata having the same length as X, to verify that it
+    does not get split like sample_weights or other metadata with the same length as X.
+    Also add another callback metadata with X's length to verify it does get split.
+    """
+    X, y = make_classification(n_samples=30, random_state=0)
+    X_val, y_val = make_classification(n_samples=30, random_state=0)
+    arg_to_split = np.ones(len(X))
+
+    cb_no_split = (
+        RecordingCallback()
+        .set_on_fit_task_begin_request(requested_arg_begin="X_val")
+        .set_on_fit_task_end_request(requested_arg_end="y_val")
+    )
+    cb_split = (
+        RecordingCallback()
+        .set_on_fit_task_begin_request(requested_arg_begin="arg_to_split")
+        .set_on_fit_task_end_request(requested_arg_end="arg_to_split")
+    )
+
+    est = LogisticRegression(solver="lbfgs")
+    search = GridSearchCV(est, {"alpha": [1]})
+    owner = search if callbacks_owner == "meta-estimator" else est
+    owner.set_callbacks(cb_no_split, cb_split)
+
+    # Route the metadata, as a meta-estimator does before calling `_fit_and_score`.
+    routed_params = process_routing(
+        search, "fit", X_val=X_val, y_val=y_val, arg_to_split=arg_to_split
+    )
+
+    train, test = next(ShuffleSplit().split(X))
+    _fit_and_score(
+        estimator=est,
+        X=X,
+        y=y,
+        scorer=make_scorer(accuracy_score),
+        train=train,
+        test=test,
+        verbose=0,
+        parameters={"max_iter": 100, "tol": 0.1},
+        fit_params=routed_params.estimator.fit,
+        score_params=routed_params.scorer.score,
+        caller=search,
+        callback_ctx=search._init_callback_context(),
+        callback_params=routed_params.callback,
+        error_score="raise",
+    )
+
+    # The last lbfgs task of LogisticRegression is a fake task: its on_fit_task_end
+    # hook does not get metadata.
+    n_fake_tasks = 1 if callbacks_owner == "sub-estimator" else 0
+
+    for callback, expected_n_samples in ((cb_no_split, len(X)), (cb_split, len(train))):
+        begin_args = [
+            rec["kwargs"]["requested_arg_begin"]
+            for rec in callback.record
+            if rec["name"] == "on_fit_task_begin"
+        ]
+        end_args = [
+            rec["kwargs"]["requested_arg_end"]
+            for rec in callback.record
+            if rec["name"] == "on_fit_task_end"
+        ]
+        assert begin_args
+        assert [arg.shape[0] for arg in begin_args] == [expected_n_samples] * len(
+            begin_args
+        )
+        assert end_args
+        assert sum(arg is None for arg in end_args) == n_fake_tasks
+        assert [arg.shape[0] for arg in end_args if arg is not None] == [
+            expected_n_samples
+        ] * (len(end_args) - n_fake_tasks)
 
 
 class DataDependentFailingClassifier(BaseEstimator):
