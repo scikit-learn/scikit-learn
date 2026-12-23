@@ -99,6 +99,7 @@ from sklearn.utils._array_api import (
     get_namespace,
     get_namespace_and_device,
     move_to,
+    np_compat,
     yield_mixed_namespace_input_permutations,
     yield_namespace_device_dtype_combinations,
 )
@@ -1689,6 +1690,58 @@ def test_averaging_multiclass(name):
     y_pred_binarize = lb.transform(y_pred)
 
     check_averaging(name, y_true, y_true_binarize, y_pred, y_pred_binarize, y_score)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name",
+    # The dtypes are set by the test, so only use each namespace/device pair once.
+    dict.fromkeys(
+        (namespace, device)
+        for namespace, device, _ in yield_namespace_device_dtype_combinations()
+    ),
+)
+@pytest.mark.parametrize("y_true_dtype", [np.float64, np.float16])
+@pytest.mark.parametrize("name", sorted(REGRESSION_METRICS))
+def test_regression_metrics_float16_predictions(
+    name, y_true_dtype, array_namespace, device_name
+):
+    """Check that regression metrics don't overflow with float16 predictions.
+
+    `y_true` is always a NumPy array, as when evaluating a model run under
+    `torch.autocast`.
+
+    Non-regression test for:
+    https://github.com/scikit-learn/scikit-learn/issues/35742
+    """
+    if array_namespace == "numpy":
+        # Doesn't need array API dispatch: also run when SCIPY_ARRAY_API is not set.
+        # The array_api_compat wrapper accepts `device` with NumPy < 2.0.
+        xp, device = np_compat, None
+    else:
+        xp, device = _array_api_for_tests(array_namespace, device_name)
+        if not hasattr(xp, "float16"):
+            pytest.skip(f"{array_namespace} has no float16")
+        if name == "mean_poisson_deviance" and sp_version < parse_version("1.14.0"):
+            pytest.skip("`xlogy` supports the array API as of scipy 1.14.0")
+
+    metric = REGRESSION_METRICS[name]
+    rng = np.random.default_rng(0)
+    # The values fit in float16 (max 65504), but not their squares or their sum.
+    y_true = rng.uniform(20_000, 60_000, size=1000).astype(y_true_dtype)
+    y_pred = (y_true * rng.uniform(0.5, 1, size=1000)).astype(np.float16)
+    if name not in METRICS_REQUIRE_POSITIVE_Y | METRICS_WITH_LOG1P_Y:
+        # With opposite signs, most of the differences don't fit in float16 either.
+        y_pred = -y_pred
+
+    expected = metric(y_true.astype(np.float64), y_pred.astype(np.float64))
+
+    y_pred = xp.asarray(y_pred, device=device)
+    with config_context(array_api_dispatch=array_namespace != "numpy"):
+        assert_allclose(metric(y_true, y_pred), expected, rtol=1e-4)
+
+        if name in MULTIOUTPUT_METRICS:
+            raw_values = metric(y_true, y_pred, multioutput="raw_values")
+            assert raw_values.dtype == xp.float32
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,10 @@ from sklearn.metrics import (
     root_mean_squared_error,
     root_mean_squared_log_error,
 )
-from sklearn.metrics._regression import _check_reg_targets
+from sklearn.metrics._regression import (
+    _check_reg_targets,
+    _check_reg_targets_with_floating_dtype,
+)
 from sklearn.model_selection import GridSearchCV
 from sklearn.utils._testing import (
     assert_almost_equal,
@@ -362,6 +365,28 @@ def test__check_reg_targets_single_output_error():
 
     with pytest.raises(ValueError, match=msg):
         _check_reg_targets([1, 2, 3, 4], [1.5, 2.5, 3.5, 4.5], None, multioutput=[0.5])
+
+
+@pytest.mark.parametrize(
+    "y_pred_dtype, expected_dtype",
+    [
+        (np.float16, np.float32),
+        (np.float32, np.float32),
+        (np.float64, np.float64),
+        (np.int64, np.float64),
+    ],
+)
+def test_check_reg_targets_with_floating_dtype_min_float32(
+    y_pred_dtype, expected_dtype
+):
+    """Check that inputs are converted to `y_pred`'s dtype, but at least float32."""
+    y_true = np.array([1.0, 2.0, 3.0], dtype=np.float16)
+    y_pred = np.array([1, 2, 4], dtype=y_pred_dtype)
+    _, y_true_out, y_pred_out, _, _ = _check_reg_targets_with_floating_dtype(
+        y_true, y_pred, sample_weight=None, multioutput=None
+    )
+    assert y_true_out.dtype == expected_dtype
+    assert y_pred_out.dtype == expected_dtype
 
 
 def test_regression_multioutput_array():
