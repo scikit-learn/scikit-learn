@@ -10,6 +10,7 @@ from sklearn.utils.fixes import (
     _ensure_sparse_index_int32,
     _object_dtype_isnan,
     _safely_cast_index_arrays,
+    _scipy_rng_kwarg,
     _smallest_admissible_index_dtype,
 )
 
@@ -216,3 +217,14 @@ def test_safely_cast_index_arrays_error_message(A):
     # indptr[-1] (times the block height for bsr) is 128, which overflows int8
     with pytest.raises(ValueError, match="indptr values too large for int8"):
         _safely_cast_index_arrays(A, idx_dtype=np.int8, msg="int8")
+
+
+def test_scipy_rng_kwarg_rejects_non_generator():
+    """Check that only `None` or a `np.random.Generator` is accepted."""
+    msg = "rng must be None or a numpy.random.Generator"
+
+    with pytest.raises(TypeError, match=msg):
+        _scipy_rng_kwarg(0)
+
+    with pytest.raises(TypeError, match=msg):
+        _scipy_rng_kwarg(np.random.RandomState(0))

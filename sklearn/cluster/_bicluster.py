@@ -14,8 +14,10 @@ from scipy.sparse.linalg import eigsh, svds
 from sklearn.base import BaseEstimator, BiclusterMixin, _fit_context
 from sklearn.cluster._kmeans import KMeans, MiniBatchKMeans
 from sklearn.utils import check_random_state, check_scalar
+from sklearn.utils._arpack import _init_arpack_v0
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.extmath import _randomized_svd, make_nonnegative, safe_sparse_dot
+from sklearn.utils.fixes import _scipy_rng_kwarg
 from sklearn.utils.validation import assert_all_finite, validate_data
 
 __all__ = ["SpectralBiclustering", "SpectralCoclustering"]
@@ -149,7 +151,16 @@ class BaseSpectral(BiclusterMixin, BaseEstimator, metaclass=ABCMeta):
             )
 
         elif self.svd_method == "arpack":
-            u, _, vt = svds(array, k=n_components, ncv=self.n_svd_vecs)
+            v0 = _init_arpack_v0(min(array.shape), self.random_state)
+            # `rng` is not used by svds since `v0` is given; passing it
+            # explicitly avoids a SciPy warning.
+            u, _, vt = svds(
+                array,
+                k=n_components,
+                ncv=self.n_svd_vecs,
+                v0=v0,
+                **_scipy_rng_kwarg(None),
+            )
             if np.any(np.isnan(vt)):
                 # some eigenvalues of A * A.T are negative, causing
                 # sqrt() to be np.nan. This causes some vectors in vt

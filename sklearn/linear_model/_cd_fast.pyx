@@ -2109,6 +2109,8 @@ def enet_coordinate_descent_multi_task(
                         tmp[t] = _dot(n_samples, &X[0, j], 1, &R[0, t], 1)
                     else:
                         tmp[t] = sparse_dot(j, X_data, X_indices, X_indptr, R[:, t])
+                        if center:
+                            tmp[t] -= R_sum[t] * X_mean[j]
                     # As we have the loop already, we use it to replace the second BLAS
                     # Level 1, i.e., _axpy, too.
                     tmp[t] += w_j[t] * norm2_cols_X[j]
