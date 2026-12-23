@@ -1,0 +1,4 @@
+- :func:`feature_selection.f_classif` and ``feature_selection.f_oneway``
+  now compute F statistics and p-values more accurately for features with
+  large offsets by using per-class means and variances.
+  By :user:`Ranga-Prasath-22 <Ranga-Prasath-22>`.
