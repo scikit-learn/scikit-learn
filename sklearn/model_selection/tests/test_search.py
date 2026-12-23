@@ -781,6 +781,53 @@ def test_refit_callable_multi_metric():
     assert not hasattr(clf, "best_score_")
 
 
+@pytest.mark.parametrize(
+    "scoring",
+    [
+        ["accuracy", "recall"],
+        lambda est, X, y: {"accuracy": est.score(X, y), "recall": 1.0},
+    ],
+    ids=["list", "callable"],
+)
+@pytest.mark.parametrize(
+    "SearchCV, params",
+    [(GridSearchCV, {}), (RandomizedSearchCV, {"n_iter": 2})],
+)
+def test_score_refit_callable_multi_metric(SearchCV, params, scoring):
+    """Check that `score` raises an informative error when `refit` is a callable
+    and there are several metrics, as there is no way to know which one to use.
+
+    Non-regression test for:
+    https://github.com/scikit-learn/scikit-learn/issues/17058
+    """
+    X, y = make_classification(n_samples=40, n_features=4, random_state=42)
+    search = SearchCV(
+        LinearSVC(random_state=42),
+        {"C": [0.1, 1]},
+        scoring=scoring,
+        refit=lambda cv_results: 0,
+        **params,
+    ).fit(X, y)
+
+    msg = f"{SearchCV.__name__}.score is not available when using multi-metric"
+    with pytest.raises(ValueError, match=msg):
+        search.score(X, y)
+
+
+def test_score_refit_callable_single_metric():
+    """Check that `score` works when `refit` is a callable with a single metric."""
+    X, y = make_classification(n_samples=40, n_features=4, random_state=42)
+    search = GridSearchCV(
+        LinearSVC(random_state=42),
+        {"C": [0.1, 1]},
+        scoring="recall",
+        refit=lambda cv_results: 0,
+    ).fit(X, y)
+
+    expected = recall_score(y, search.best_estimator_.predict(X))
+    assert search.score(X, y) == pytest.approx(expected)
+
+
 def test_gridsearch_nd():
     # Pass X as list in GridSearchCV
     X_4d = np.arange(10 * 5 * 3 * 2).reshape(10, 5, 3, 2)
