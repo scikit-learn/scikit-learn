@@ -948,3 +948,41 @@ def test_agglomeration_ward_euclidean(Clustering, metric):
         linkage="ward",
     )
     clustering.fit(X)
+
+
+@pytest.mark.parametrize("metric", ["euclidean", "manhattan"])
+def test_mst_linkage_core_rejects_overflow(metric):
+    # Non-regression test for #17960: no finite edge can connect these points.
+    X = np.array([[0.0, 0.0], [1e308, 1e308], [-1e308, -1e308]])
+    with pytest.raises(ValueError, match=r"non-finite.*Scale"):
+        mst_linkage_core(X, DistanceMetric.get_metric(metric))
+
+
+@pytest.mark.parametrize("metric", ["euclidean", "manhattan", "chebyshev"])
+def test_single_linkage_rejects_overflow(metric):
+    # All entries are finite, but every connecting distance overflows.
+    X = np.array([[-1e308, -1e308], [1e308, 1e308]])
+    with (
+        np.errstate(over="ignore", invalid="ignore"),
+        pytest.raises(ValueError, match=r"non-finite.*Scale"),
+    ):
+        AgglomerativeClustering(linkage="single", metric=metric).fit(X)
+
+
+@pytest.mark.parametrize(
+    "metric, X, distance",
+    [
+        ("euclidean", [[0.0], [1e154], [2e154]], 1e154),
+        ("manhattan", [[0.0, 0.0], [1e308, 0.0], [1e308, 1e308]], 1e308),
+        ("chebyshev", [[-1e308], [0.0], [1e308]], 1e308),
+    ],
+)
+def test_single_linkage_allows_infinite_non_mst_distances(metric, X, distance):
+    # Some distances overflow, but finite edges can still span all samples.
+    with np.errstate(over="ignore", invalid="ignore"):
+        model = AgglomerativeClustering(
+            linkage="single", metric=metric, compute_distances=True
+        ).fit(X)
+    np.testing.assert_allclose(model.distances_, [distance, distance])
+    assert model.n_leaves_ == 3
+    assert all(np.all(row < 3 + i) for i, row in enumerate(model.children_))
