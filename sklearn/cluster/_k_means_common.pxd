@@ -46,3 +46,10 @@ cdef void _center_shift(
     const floating[:, ::1],
     floating[::1]
 )
+
+cdef void _reduce_thread_buffers(
+    floating[:, ::1],
+    int,
+    floating[:, ::1],
+    floating[::1]
+) noexcept nogil
