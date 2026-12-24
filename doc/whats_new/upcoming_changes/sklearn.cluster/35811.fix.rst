@@ -1,0 +1,3 @@
+- :class:`cluster.HDBSCAN` no longer raises a `TypeError` on NumPy >= 2.4 when
+  `cluster_selection_epsilon` triggers upward tree traversal.
+  By :user:`yashvi2007-cse`.
