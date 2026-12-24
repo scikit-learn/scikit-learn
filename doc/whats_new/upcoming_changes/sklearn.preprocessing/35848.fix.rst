@@ -1,0 +1,4 @@
+- :class:`preprocessing.MinMaxScaler` and :class:`preprocessing.MaxAbsScaler`
+  now preserve their incremental scaling statistics when a batch passed to
+  ``partial_fit`` contains only NaN values.
+  By :user:`pushyanthmothukuri-pixel`.

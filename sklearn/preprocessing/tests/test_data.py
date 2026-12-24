@@ -585,6 +585,19 @@ def test_minmax_scaler_partial_fit():
             )
 
 
+@pytest.mark.parametrize("scaler_cls", [MinMaxScaler, MaxAbsScaler])
+def test_scaler_partial_fit_all_nan_batch(scaler_cls):
+    X = np.array([[1.0, -2.0], [3.0, 4.0]])
+    X_nan = np.full_like(X, np.nan)
+
+    scaler_batch = scaler_cls().fit(X)
+    scaler_incr = scaler_cls().partial_fit(X).partial_fit(X_nan)
+
+    assert_array_equal(scaler_incr.scale_, scaler_batch.scale_)
+    assert_array_equal(scaler_incr.transform(X), scaler_batch.transform(X))
+    assert scaler_incr.n_samples_seen_ == 4
+
+
 def test_standard_scaler_partial_fit():
     # Test if partial_fit run over many batches of size 1 and 50
     # gives the same results as fit
