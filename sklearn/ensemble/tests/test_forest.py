@@ -2037,6 +2037,26 @@ def test_fit_categorical_missing_and_unknown_values(name):
 
 
 @pytest.mark.parametrize("name", FOREST_CLASSIFIERS_REGRESSORS)
+def test_categorical_trees_predict_on_raw_categories(name):
+    """Check the trees of a forest on values which cannot be encoded categories.
+
+    The trees are fitted on the categories encoded by the forest and have no
+    encoder: for them, such values are unknown categories, hence missing values.
+    """
+    Forest = FOREST_CLASSIFIERS_REGRESSORS[name]
+    rng = np.random.RandomState(0)
+    raw_categories = np.array([-3.0, -2.0, -1.0, 1e9, 2e9, 3e9])
+    X = rng.choice(raw_categories, size=(100, 1))
+    y = np.isin(X.ravel(), raw_categories[::2]).astype(int)
+    est = Forest(categorical_features=[0], n_estimators=5, random_state=0).fit(X, y)
+
+    X_missing = np.full_like(X, np.nan)
+    for tree in est.estimators_:
+        assert tree.tree_.node_count > 1
+        assert_array_equal(tree.predict(X), tree.predict(X_missing))
+
+
+@pytest.mark.parametrize("name", FOREST_CLASSIFIERS_REGRESSORS)
 @pytest.mark.parametrize(
     "categorical_features, match",
     [

@@ -13,6 +13,9 @@ from sklearn.utils._random cimport our_rand_r
 
 cdef enum:
     MAX_NUM_CATEGORIES = N_BITSETS
+    # Max number of categories for hash splits, same value as
+    # MAX_NUM_CATEGORIES_RANDOM in _classes.py.
+    MAX_NUM_CATEGORIES_HASH = 1 << 24
     # Safety cap for ExtraTree hash-seed retries. Unreachable from the public
     # API because ordinal encoding guarantees at least two categories when
     # min != max, so a non-empty split is found well before this limit.
@@ -72,8 +75,19 @@ cdef inline bint goes_left(
     elif split_kind == SPLIT_NUMERIC:
         return value <= threshold
     elif split_kind == SPLIT_CATEGORICAL_BITSET:
+        # Estimators encode categories as integers in [0, n_categories) and
+        # unknown categories as missing values. Other values can still reach a
+        # tree that is used without the encoder of its estimator, e.g. with
+        # `forest.estimators_[0].predict(X)`. They are treated as unknown
+        # categories and must not be cast: converting a float that is out of
+        # the range of the target integer type is undefined behavior.
+        if not (0 <= value < MAX_NUM_CATEGORIES):
+            return missing_go_to_left
         return in_bitset(left_cat_bitset, <uint8_t> value)
     elif split_kind == SPLIT_CATEGORICAL_HASH:
+        # Same as for bitset splits.
+        if not (0 <= value < MAX_NUM_CATEGORIES_HASH):
+            return missing_go_to_left
         # mix_uint32(seed ^ category_idx) & 1 is a stable ~50/50 left/right
         # routing bit (see mix_uint32 / lowbias32 above). The seed is stored
         # in left_cat_bitset[0]; value is the ordinal category index.
