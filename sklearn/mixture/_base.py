@@ -20,6 +20,7 @@ from sklearn.utils._array_api import (
     _is_numpy_namespace,
     _logsumexp,
     _max_precision_float_dtype,
+    check_same_namespace,
     get_namespace,
     get_namespace_and_device,
     move_to,
@@ -117,7 +118,6 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
         n_samples, _ = X.shape
 
         if self.init_params == "kmeans":
-            resp = np.zeros((n_samples, self.n_components), dtype=X.dtype)
             label = (
                 cluster.KMeans(
                     n_clusters=self.n_components, n_init=1, random_state=random_state
@@ -125,7 +125,14 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
                 .fit(X)
                 .labels_
             )
-            resp[np.arange(n_samples), label] = 1
+            if _is_numpy_namespace(xp):
+                resp = np.zeros((n_samples, self.n_components), dtype=X.dtype)
+                resp[np.arange(n_samples), label] = 1
+            else:
+                cluster_ids = xp.arange(
+                    self.n_components, dtype=label.dtype, device=device
+                )
+                resp = xp.astype(label[:, None] == cluster_ids[None, :], X.dtype)
         elif self.init_params == "random":
             resp = xp.asarray(
                 random_state.uniform(size=(n_samples, self.n_components)),
@@ -147,13 +154,19 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
             for col, index in enumerate(indices):
                 resp[index, col] = 1
         elif self.init_params == "k-means++":
-            resp = np.zeros((n_samples, self.n_components), dtype=X.dtype)
+            resp = xp.zeros(
+                (n_samples, self.n_components), dtype=X.dtype, device=device
+            )
             _, indices = kmeans_plusplus(
                 X,
                 self.n_components,
                 random_state=random_state,
             )
-            resp[indices, np.arange(self.n_components)] = 1
+            if _is_numpy_namespace(xp):
+                resp[indices, np.arange(self.n_components)] = 1
+            else:
+                for col in range(self.n_components):
+                    resp[int(indices[col]), col] = 1
 
         self._initialize(X, resp)
 
@@ -366,6 +379,7 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
             Log-likelihood of each sample in `X` under the current model.
         """
         check_is_fitted(self)
+        check_same_namespace(X, self, attribute="means_", method="score_samples")
         xp, _ = get_namespace(X)
         X = validate_data(self, X, dtype=[xp.float64, xp.float32], reset=False)
         return _logsumexp(self._estimate_weighted_log_prob(X), axis=1)
@@ -405,6 +419,7 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
             Component labels.
         """
         check_is_fitted(self)
+        check_same_namespace(X, self, attribute="means_", method="predict")
         xp, _ = get_namespace(X)
         X = validate_data(self, X, dtype=[xp.float64, xp.float32], reset=False)
         return xp.argmax(self._estimate_weighted_log_prob(X), axis=1)
@@ -424,6 +439,7 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
             Density of each Gaussian component for each sample in X.
         """
         check_is_fitted(self)
+        check_same_namespace(X, self, attribute="means_", method="predict_proba")
         xp, _ = get_namespace(X)
         X = validate_data(self, X, dtype=[xp.float64, xp.float32], reset=False)
         _, log_resp = self._estimate_log_prob_resp(X, xp=xp)
