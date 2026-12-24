@@ -159,6 +159,11 @@ class EllipticEnvelope(OutlierMixin, MinCovDet):
         )
         self.contamination = contamination
 
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.array_api_support = False
+        return tags
+
     @_fit_context(prefer_skip_nested_validation=True)
     def fit(self, X, y=None):
         """Fit the EllipticEnvelope model.

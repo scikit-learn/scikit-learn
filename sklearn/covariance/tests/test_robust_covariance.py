@@ -7,9 +7,21 @@ import warnings
 import numpy as np
 import pytest
 
-from sklearn import datasets
+from sklearn import config_context, datasets
 from sklearn.covariance import MinCovDet, empirical_covariance, fast_mcd
-from sklearn.utils._testing import assert_array_almost_equal
+from sklearn.utils._array_api import (
+    _atol_for_type,
+    array_device,
+    get_namespace,
+    move_to,
+    yield_namespace_device_dtype_combinations,
+)
+from sklearn.utils._testing import (
+    _array_api_for_tests,
+    assert_allclose,
+    assert_array_almost_equal,
+    assert_array_equal,
+)
 
 X = datasets.load_iris().data
 X_1d = X[:, 0]
@@ -217,3 +229,75 @@ def test_mincovdet_bias_on_normal(n_samples, n_features, global_random_seed):
     mean_var_ratio = np.sum(var_mcd) / np.sum(var_emp)
 
     assert mean_var_ratio > threshold, "MinCovDet underestimates the Gaussian variance"
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize(
+    "n_samples, n_features, n_zero_features",
+    [
+        pytest.param(100, 1, 0, id="one-feature"),
+        pytest.param(100, 3, 0, id="no-subsets"),
+        pytest.param(600, 3, 0, id="subsets"),
+        pytest.param(1600, 3, 0, id="subsets-and-merged-set"),
+        pytest.param(100, 3, 1, id="singular"),
+    ],
+)
+def test_fast_mcd_array_api(
+    array_namespace, device_name, dtype_name, n_samples, n_features, n_zero_features
+):
+    """fast_mcd() should return the same result with array API inputs."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    X_np = np.random.RandomState(0).randn(n_samples, n_features).astype(dtype_name)
+    X_np[:, :n_zero_features] = 0
+    X_xp = xp.asarray(X_np, device=device)
+
+    location_np, covariance_np, support_np, dist_np = fast_mcd(X_np, random_state=0)
+
+    with config_context(array_api_dispatch=True):
+        results_xp = fast_mcd(X_xp, random_state=0)
+        for result_xp in results_xp:
+            assert get_namespace(result_xp)[0].__name__ == xp.__name__
+            assert array_device(result_xp) == array_device(X_xp)
+    location_xp, covariance_xp, support_xp, dist_xp = move_to(
+        *results_xp, xp=np, device="cpu"
+    )
+
+    atol = _atol_for_type(dtype_name)
+    assert_allclose(location_np, location_xp, atol=atol)
+    # With one feature, the two end points of the shortest half are equidistant
+    # from the location: which one is in the support depends on the sorting.
+    if n_features > 1:
+        assert_array_equal(support_np, support_xp)
+        assert_allclose(X_np[support_xp].mean(axis=0), location_xp, atol=atol)
+        assert_allclose(covariance_np, covariance_xp, atol=atol)
+        assert_allclose(dist_np, dist_xp, atol=atol)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("assume_centered", [True, False])
+def test_mincovdet_array_api(array_namespace, device_name, dtype_name, assume_centered):
+    """MinCovDet should return the same result with array API inputs."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    X_np = np.random.RandomState(0).randn(100, 3).astype(dtype_name)
+    X_xp = xp.asarray(X_np, device=device)
+
+    mcd_np = MinCovDet(assume_centered=assume_centered, random_state=0).fit(X_np)
+
+    with config_context(array_api_dispatch=True):
+        mcd_xp = MinCovDet(assume_centered=assume_centered, random_state=0).fit(X_xp)
+
+    for attribute in ["raw_covariance_", "location_", "covariance_", "dist_"]:
+        assert_allclose(
+            getattr(mcd_np, attribute),
+            move_to(getattr(mcd_xp, attribute), xp=np, device="cpu"),
+            atol=_atol_for_type(dtype_name),
+            err_msg=attribute,
+        )

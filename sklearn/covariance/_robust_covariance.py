@@ -20,10 +20,23 @@ from sklearn.covariance._empirical_covariance import (
     EmpiricalCovariance,
     empirical_covariance,
 )
+from sklearn.externals import array_api_extra as xpx
 from sklearn.utils import check_array, check_random_state
+from sklearn.utils._array_api import (
+    _bincount,
+    _is_numpy_namespace,
+    get_namespace,
+    get_namespace_and_device,
+)
 from sklearn.utils._param_validation import Interval
 from sklearn.utils.extmath import fast_logdet
 from sklearn.utils.validation import validate_data
+
+
+def _pinvh(covariance, xp):
+    if _is_numpy_namespace(xp):
+        return linalg.pinvh(covariance)
+    return xp.linalg.pinv(covariance)
 
 
 # Minimum Covariance Determinant
@@ -120,34 +133,37 @@ def _c_step(
     verbose=False,
     cov_computation_method=empirical_covariance,
 ):
+    xp, _, device = get_namespace_and_device(X)
     n_samples, n_features = X.shape
     dist = np.inf
 
     # Initialisation
     if initial_estimates is None:
         # compute initial robust estimates from a random subset
-        support_indices = random_state.permutation(n_samples)[:n_support]
+        support_indices = xp.asarray(
+            random_state.permutation(n_samples)[:n_support], device=device
+        )
     else:
         # get initial robust estimates from the function parameters
         location = initial_estimates[0]
         covariance = initial_estimates[1]
         # run a special iteration for that case (to get an initial support_indices)
-        precision = linalg.pinvh(covariance)
+        precision = _pinvh(covariance, xp)
         X_centered = X - location
-        dist = (np.dot(X_centered, precision) * X_centered).sum(1)
+        dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
         # compute new estimates
-        support_indices = np.argpartition(dist, n_support - 1)[:n_support]
+        support_indices = xpx.argpartition(dist, n_support - 1, xp=xp)[:n_support]
 
-    X_support = X[support_indices]
-    location = X_support.mean(0)
+    X_support = xp.take(X, support_indices, axis=0)
+    location = xp.mean(X_support, axis=0)
     covariance = cov_computation_method(X_support)
 
     # Iterative procedure for Minimum Covariance Determinant computation
-    det = fast_logdet(covariance)
+    det = float(fast_logdet(covariance))
     # If the data already has singular covariance, calculate the precision,
     # as the loop below will not be entered.
     if np.isinf(det):
-        precision = linalg.pinvh(covariance)
+        precision = _pinvh(covariance, xp)
 
     previous_det = np.inf
     while det < previous_det and remaining_iterations > 0 and not np.isinf(det):
@@ -157,20 +173,20 @@ def _c_step(
         previous_det = det
         previous_support_indices = support_indices
         # compute a new support_indices from the full data set mahalanobis distances
-        precision = linalg.pinvh(covariance)
+        precision = _pinvh(covariance, xp)
         X_centered = X - location
-        dist = (np.dot(X_centered, precision) * X_centered).sum(axis=1)
+        dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
         # compute new estimates
-        support_indices = np.argpartition(dist, n_support - 1)[:n_support]
-        X_support = X[support_indices]
-        location = X_support.mean(axis=0)
+        support_indices = xpx.argpartition(dist, n_support - 1, xp=xp)[:n_support]
+        X_support = xp.take(X, support_indices, axis=0)
+        location = xp.mean(X_support, axis=0)
         covariance = cov_computation_method(X_support)
-        det = fast_logdet(covariance)
+        det = float(fast_logdet(covariance))
         # update remaining iterations for early stopping
         remaining_iterations -= 1
 
     previous_dist = dist
-    dist = (np.dot(X - location, precision) * (X - location)).sum(axis=1)
+    dist = xp.sum(((X - location) @ precision) * (X - location), axis=1)
     # Check if best fit already found (det => 0, logdet => -inf)
     if np.isinf(det):
         results = location, covariance, det, support_indices, dist
@@ -178,8 +194,8 @@ def _c_step(
     # If the support did not change, the estimates are mathematically the same and
     # any difference of the determinants is numerical noise, e.g. for singular
     # covariance matrices.
-    support_unchanged = np.isfinite(previous_det) and np.array_equal(
-        np.sort(support_indices), np.sort(previous_support_indices)
+    support_unchanged = np.isfinite(previous_det) and xp.all(
+        xp.sort(support_indices) == xp.sort(previous_support_indices)
     )
     if np.allclose(det, previous_det) or support_unchanged:
         # c_step procedure converged
@@ -215,7 +231,7 @@ def _c_step(
 
     location, covariance, det, support_indices, dist = results
     # Convert from list of indices to boolean mask.
-    support = np.bincount(support_indices, minlength=n_samples).astype(bool)
+    support = xp.astype(_bincount(support_indices, minlength=n_samples, xp=xp), xp.bool)
     return location, covariance, det, support, dist
 
 
@@ -253,7 +269,7 @@ def _consistency_factor(n_features, alpha):
     # Formulas as in Sec 3 of Pison 2002, derived from Eq 4.2 in Croux 1999
     q_alpha = chi2.ppf(alpha, df=n_features)
     c_alpha = alpha / chi2.cdf(q_alpha, n_features + 2)
-    return c_alpha
+    return float(c_alpha)
 
 
 def select_candidates(
@@ -345,6 +361,7 @@ def select_candidates(
         Estimator, 1999, American Statistical Association and the American
         Society for Quality, TECHNOMETRICS
     """
+    xp, _ = get_namespace(X)
     random_state = check_random_state(random_state)
 
     if isinstance(n_trials, Integral):
@@ -377,7 +394,7 @@ def select_candidates(
     else:
         # perform computations from every given initial estimates
         for j in range(n_trials):
-            initial_estimates = (estimates_list[0][j], estimates_list[1][j])
+            initial_estimates = (estimates_list[0][j, ...], estimates_list[1][j, ...])
             all_estimates.append(
                 _c_step(
                     X,
@@ -394,10 +411,10 @@ def select_candidates(
     )
     # find the `n_best` best results among the `n_trials` ones
     index_best = np.argsort(all_dets_sub)[:select]
-    best_locations = np.asarray(all_locs_sub)[index_best]
-    best_covariances = np.asarray(all_covs_sub)[index_best]
-    best_supports = np.asarray(all_supports_sub)[index_best]
-    best_ds = np.asarray(all_ds_sub)[index_best]
+    best_locations = xp.stack([all_locs_sub[i] for i in index_best])
+    best_covariances = xp.stack([all_covs_sub[i] for i in index_best])
+    best_supports = xp.stack([all_supports_sub[i] for i in index_best])
+    best_ds = xp.stack([all_ds_sub[i] for i in index_best])
 
     return best_locations, best_covariances, best_supports, best_ds
 
@@ -475,6 +492,7 @@ def fast_mcd(
     random_state = check_random_state(random_state)
 
     X = check_array(X, ensure_min_samples=2, estimator="fast_mcd")
+    xp, _, device = get_namespace_and_device(X)
     n_samples, n_features = X.shape
 
     # minimum breakdown value
@@ -489,37 +507,37 @@ def fast_mcd(
     if n_features == 1:
         if n_support < n_samples:
             # find the sample shortest halves
-            X_sorted = np.sort(np.ravel(X))
+            X_sorted = xp.sort(X[:, 0])
             diff = X_sorted[n_support:] - X_sorted[: (n_samples - n_support)]
-            halves_start = np.where(diff == np.min(diff))[0]
+            halves_start = xp.nonzero(diff == xp.min(diff))[0]
             # take the middle points' mean to get the robust location estimate
-            location = (
-                0.5
-                * (X_sorted[n_support + halves_start] + X_sorted[halves_start]).mean()
+            location = 0.5 * xp.mean(
+                X_sorted[n_support + halves_start] + X_sorted[halves_start]
             )
-            support = np.zeros(n_samples, dtype=bool)
             X_centered = X - location
-            support[np.argsort(np.abs(X_centered), 0)[:n_support]] = True
-            covariance = np.asarray([[np.var(X[support])]])
-            location = np.array([location])
+            # stable=False to keep the tie-breaking of `np.argsort`
+            support = xp.argsort(xp.abs(X_centered[:, 0]), stable=False)[:n_support]
+            support = xp.astype(_bincount(support, minlength=n_samples, xp=xp), xp.bool)
+            covariance = xp.reshape(xp.var(X[support]), (1, 1))
+            location = xp.reshape(location, (1,))
             # get precision matrix in an optimized way
-            precision = linalg.pinvh(covariance)
-            dist = (np.dot(X_centered, precision) * (X_centered)).sum(axis=1)
+            precision = _pinvh(covariance, xp)
+            dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
         else:
-            support = np.ones(n_samples, dtype=bool)
-            covariance = np.asarray([[np.var(X)]])
-            location = np.asarray([np.mean(X)])
+            support = xp.ones(n_samples, dtype=xp.bool, device=device)
+            covariance = xp.reshape(xp.var(X), (1, 1))
+            location = xp.reshape(xp.mean(X), (1,))
             X_centered = X - location
             # get precision matrix in an optimized way
-            precision = linalg.pinvh(covariance)
-            dist = (np.dot(X_centered, precision) * (X_centered)).sum(axis=1)
+            precision = _pinvh(covariance, xp)
+            dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
     # Starting FastMCD algorithm for p-dimensional case
     if (n_samples > 500) and (n_features > 1):
         # 1. Find candidate supports on subsets
         # a. split the set in subsets of size ~ 300
         n_subsets = n_samples // 300
         n_samples_subsets = n_samples // n_subsets
-        samples_shuffle = random_state.permutation(n_samples)
+        samples_shuffle = xp.asarray(random_state.permutation(n_samples), device=device)
         h_subset = int(np.ceil(n_samples_subsets * (n_support / float(n_samples))))
         # b. perform a total of 500 trials
         n_trials_tot = 500
@@ -527,19 +545,28 @@ def fast_mcd(
         n_best_sub = 10
         n_trials = max(10, n_trials_tot // n_subsets)
         n_best_tot = n_subsets * n_best_sub
-        all_best_locations = np.zeros((n_best_tot, n_features))
+        # NumPy: float64, as `empirical_covariance` upcasts float32 inputs.
+        kwargs = {
+            "dtype": None if _is_numpy_namespace(xp) else X.dtype,
+            "device": device,
+        }
+        all_best_locations = xp.zeros((n_best_tot, n_features), **kwargs)
         try:
-            all_best_covariances = np.zeros((n_best_tot, n_features, n_features))
+            all_best_covariances = xp.zeros(
+                (n_best_tot, n_features, n_features), **kwargs
+            )
         except MemoryError:
             # The above is too big. Let's try with something much small
             # (and less optimal)
             n_best_tot = 10
-            all_best_covariances = np.zeros((n_best_tot, n_features, n_features))
+            all_best_covariances = xp.zeros(
+                (n_best_tot, n_features, n_features), **kwargs
+            )
             n_best_sub = 2
         for i in range(n_subsets):
             low_bound = i * n_samples_subsets
             high_bound = low_bound + n_samples_subsets
-            current_subset = X[samples_shuffle[low_bound:high_bound]]
+            current_subset = xp.take(X, samples_shuffle[low_bound:high_bound], axis=0)
             best_locations_sub, best_covariances_sub, _, _ = select_candidates(
                 current_subset,
                 h_subset,
@@ -549,9 +576,9 @@ def fast_mcd(
                 cov_computation_method=cov_computation_method,
                 random_state=random_state,
             )
-            subset_slice = np.arange(i * n_best_sub, (i + 1) * n_best_sub)
-            all_best_locations[subset_slice] = best_locations_sub
-            all_best_covariances[subset_slice] = best_covariances_sub
+            subset_slice = slice(i * n_best_sub, (i + 1) * n_best_sub)
+            all_best_locations[subset_slice, ...] = best_locations_sub
+            all_best_covariances[subset_slice, ...] = best_covariances_sub
         # 2. Pool the candidate supports into a merged set
         # (possibly the full dataset)
         n_samples_merged = min(1500, n_samples)
@@ -561,9 +588,11 @@ def fast_mcd(
         else:
             n_best_merged = 1
         # find the best couples (location, covariance) on the merged set
-        selection = random_state.permutation(n_samples)[:n_samples_merged]
+        selection = xp.asarray(
+            random_state.permutation(n_samples)[:n_samples_merged], device=device
+        )
         locations_merged, covariances_merged, supports_merged, d = select_candidates(
-            X[selection],
+            xp.take(X, selection, axis=0),
             h_merged,
             n_trials=(all_best_locations, all_best_covariances),
             select=n_best_merged,
@@ -573,12 +602,12 @@ def fast_mcd(
         # 3. Finally get the overall best (locations, covariance) couple
         if n_samples < 1500:
             # directly get the best couple (location, covariance)
-            location = locations_merged[0]
-            covariance = covariances_merged[0]
-            support = np.zeros(n_samples, dtype=bool)
-            dist = np.zeros(n_samples)
-            support[selection] = supports_merged[0]
-            dist[selection] = d[0]
+            location = locations_merged[0, ...]
+            covariance = covariances_merged[0, ...]
+            # `selection` is a permutation of all the samples: invert it.
+            inverse_selection = xp.argsort(selection)
+            support = xp.take(supports_merged[0, ...], inverse_selection)
+            dist = xp.take(d[0, ...], inverse_selection)
         else:
             # select the best couple on the full dataset
             locations_full, covariances_full, supports_full, d = select_candidates(
@@ -589,10 +618,10 @@ def fast_mcd(
                 cov_computation_method=cov_computation_method,
                 random_state=random_state,
             )
-            location = locations_full[0]
-            covariance = covariances_full[0]
-            support = supports_full[0]
-            dist = d[0]
+            location = locations_full[0, ...]
+            covariance = covariances_full[0, ...]
+            support = supports_full[0, ...]
+            dist = d[0, ...]
     elif n_features > 1:
         # 1. Find the 10 best couples (location, covariance)
         # considering two iterations
@@ -616,10 +645,10 @@ def fast_mcd(
             cov_computation_method=cov_computation_method,
             random_state=random_state,
         )
-        location = locations_full[0]
-        covariance = covariances_full[0]
-        support = supports_full[0]
-        dist = d[0]
+        location = locations_full[0, ...]
+        covariance = covariances_full[0, ...]
+        support = supports_full[0, ...]
+        dist = d[0, ...]
 
     return location, covariance, support, dist
 
@@ -771,6 +800,11 @@ class MinCovDet(EmpiricalCovariance):
         self.support_fraction = support_fraction
         self.random_state = random_state
 
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.array_api_support = True
+        return tags
+
     @_fit_context(prefer_skip_nested_validation=True)
     def fit(self, X, y=None):
         """Fit a Minimum Covariance Determinant with the FastMCD algorithm.
@@ -790,10 +824,12 @@ class MinCovDet(EmpiricalCovariance):
             Returns the instance itself.
         """
         X = validate_data(self, X, ensure_min_samples=2, estimator="MinCovDet")
+        xp, _ = get_namespace(X)
         random_state = check_random_state(self.random_state)
         n_samples, n_features = X.shape
         # check that the empirical covariance is full rank
-        if (linalg.svdvals(np.dot(X.T, X)) > 1e-8).sum() != n_features:
+        svdvals = linalg.svdvals if _is_numpy_namespace(xp) else xp.linalg.svdvals
+        if not xp.all(svdvals(X.T @ X) > 1e-8):
             warnings.warn(
                 "The covariance matrix associated to your dataset is not full rank"
             )
@@ -805,13 +841,13 @@ class MinCovDet(EmpiricalCovariance):
             random_state=random_state,
         )
         if self.assume_centered:
-            raw_location = np.zeros(n_features)
+            raw_location = xp.zeros_like(raw_location)
             raw_covariance = self._nonrobust_covariance(
                 X[raw_support], assume_centered=True
             )
             # get precision matrix in an optimized way
-            precision = linalg.pinvh(raw_covariance)
-            raw_dist = np.sum(np.dot(X, precision) * X, 1)
+            precision = _pinvh(raw_covariance, xp)
+            raw_dist = xp.sum((X @ precision) * X, axis=1)
         self.raw_location_ = raw_location
         self.raw_covariance_ = raw_covariance
         self.raw_support_ = raw_support
@@ -822,6 +858,11 @@ class MinCovDet(EmpiricalCovariance):
         self.correct_covariance(X)
         # re-weight estimator
         self.reweight_covariance(X)
+        if X.dtype == xp.float32:
+            # NumPy computes the covariance of float32 data in float64.
+            for name in ("raw_covariance_", "covariance_", "precision_", "dist_"):
+                if (value := getattr(self, name)) is not None:
+                    setattr(self, name, xp.astype(value, xp.float32, copy=False))
 
         return self
 
@@ -851,10 +892,11 @@ class MinCovDet(EmpiricalCovariance):
 
         # Check that the covariance of the support data is not equal to 0.
         # Otherwise self.dist_ = 0 and thus correction = 0.
-        n_samples = len(self.dist_)
-        n_support = np.sum(self.support_)
+        xp, _ = get_namespace(self.raw_covariance_)
+        n_samples = self.dist_.shape[0]
+        n_support = int(xp.count_nonzero(self.support_))
         n_features = self.raw_covariance_.shape[0]
-        if n_support < n_samples and np.allclose(self.raw_covariance_, 0):
+        if n_support < n_samples and xp.all(xpx.isclose(self.raw_covariance_, 0.0)):
             raise ValueError(
                 "The covariance matrix of the support data "
                 "is equal to 0, try to increase support_fraction"
@@ -905,18 +947,18 @@ class MinCovDet(EmpiricalCovariance):
             Covariance Determinant Scatter Matrix Estimator, 1999, Journal of
             Multivariate Analysis, Volume 71, Issue 2, Pages 161-190
         """
+        xp, _ = get_namespace(data)
         n_samples, n_features = data.shape
         quantile_threshold = 0.025
-        mask = self.dist_ < chi2(n_features).isf(quantile_threshold)
+        mask = self.dist_ < float(chi2(n_features).isf(quantile_threshold))
         if self.assume_centered:
-            location_reweighted = np.zeros(n_features)
+            location_reweighted = xp.zeros_like(self.location_)
         else:
-            location_reweighted = data[mask].mean(0)
+            location_reweighted = xp.mean(data[mask], axis=0)
         covariance_reweighted = self._nonrobust_covariance(
             data[mask], assume_centered=self.assume_centered
         )
-        support_reweighted = np.zeros(n_samples, dtype=bool)
-        support_reweighted[mask] = True
+        support_reweighted = mask
         # Parameter alpha as in [Croux1999] Eq. 4.2
         consistency_factor = _consistency_factor(
             n_features=n_features, alpha=1 - quantile_threshold
@@ -925,5 +967,12 @@ class MinCovDet(EmpiricalCovariance):
         self.location_ = location_reweighted
         self.support_ = support_reweighted
         X_centered = data - self.location_
-        self.dist_ = np.sum(np.dot(X_centered, self.get_precision()) * X_centered, 1)
+        if _is_numpy_namespace(xp):
+            self.dist_ = np.sum(
+                np.dot(X_centered, self.get_precision()) * X_centered, 1
+            )
+        else:
+            self.dist_ = xp.sum(
+                (X_centered @ self.get_precision()) * X_centered, axis=1
+            )
         return location_reweighted, covariance_reweighted, support_reweighted
