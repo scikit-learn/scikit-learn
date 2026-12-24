@@ -53,10 +53,15 @@ def _solve_newton_system(hessian, gradient, xp):
     # solver on NumPy inputs. SciPy estimates the inverse norm from the
     # factorization. This Array API path obtains the full inverse.
     n_params = hessian.shape[0]
-    identity = xp.eye(n_params, dtype=hessian.dtype, device=array_device(hessian))
     solution = _solve_spd(
         hessian,
-        xp.concat((-gradient[:, None], identity), axis=1),
+        xp.concat(
+            (
+                -gradient[:, None],
+                xp.eye(n_params, dtype=hessian.dtype, device=array_device(hessian)),
+            ),
+            axis=1,
+        ),
         xp,
     )
     hessian_inverse = solution[:, 1:]
@@ -70,7 +75,7 @@ def _solve_newton_system(hessian, gradient, xp):
         raise _SingularMatrixError(
             "Hessian has a reciprocal condition number below machine precision."
         )
-    return solution[:, 0]
+    return xp.asarray(solution[:, 0], copy=True)
 
 
 def min_norm_subgradient(alpha, gradient, coef, linear_loss):

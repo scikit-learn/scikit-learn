@@ -18,6 +18,7 @@ from sklearn.linear_model._cd_fast import (
     enet_coordinate_descent_gram,
     enet_coordinate_descent_multinomial,
 )
+from sklearn.linear_model._glm import _newton_solver
 from sklearn.linear_model._glm._newton_solver import (
     NewtonCDGramSolver,
     NewtonCholeskySolver,
@@ -87,6 +88,30 @@ def test_solve_newton_system(array_namespace, device, dtype_name, ill_conditione
             step = _solve_newton_system(hessian, gradient, xp)
             assert step.dtype == gradient.dtype
             assert_allclose(_convert_to_numpy(hessian @ step, xp), [-1, 0])
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device, dtype_name",
+    yield_namespace_device_dtype_combinations(include_numpy_namespaces=False),
+)
+def test_solve_newton_system_step_owns_data(
+    array_namespace, device, dtype_name, monkeypatch
+):
+    """The returned step must not retain or alias the full augmented solution."""
+    xp, device = _array_api_for_tests(array_namespace, device, dtype_name)
+    dtype = getattr(xp, dtype_name or "float64")
+    hessian = xp.asarray([[1, 0], [0, 0.5]], dtype=dtype, device=device)
+    gradient = xp.asarray([1, 1], dtype=dtype, device=device)
+    # For this diagonal Hessian, the solve returns the step and two inverse columns.
+    solution = xp.asarray([[-1, 1, 0], [-2, 0, 2]], dtype=dtype, device=device)
+    monkeypatch.setattr(_newton_solver, "_solve_spd", lambda *_: solution)
+    with config_context(array_api_dispatch=True):
+        step = _solve_newton_system(hessian, gradient, xp)
+
+    solution[:, 0] = 0
+    assert step.dtype == gradient.dtype
+    assert step.device == gradient.device
+    assert_allclose(_convert_to_numpy(step, xp), [-1, -2])
 
 
 def test_newton_cholesky_array_api_zero_curvature():
