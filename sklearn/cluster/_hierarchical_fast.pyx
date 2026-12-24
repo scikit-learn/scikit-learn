@@ -516,6 +516,12 @@ def mst_linkage_core(
                 new_distance = current_distances[j]
                 new_node = j
 
+        if new_distance == INFINITY:
+            raise ValueError(
+                "Single linkage encountered non-finite distances. "
+                "Scale the input data to avoid numerical overflow."
+            )
+
         result[i, 0] = current_node
         result[i, 1] = new_node
         result[i, 2] = new_distance
