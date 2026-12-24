@@ -29,6 +29,7 @@ from sklearn.base import (
     _fit_context,
     is_classifier,
 )
+from sklearn.callback import CallbackSupportMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble._hist_gradient_boosting._gradient_boosting import (
     _update_raw_predictions,
@@ -47,6 +48,13 @@ from sklearn.utils._openmp_helpers import (
     _openmp_uses_active_wait,
 )
 from sklearn.utils._param_validation import Interval, RealNotInt, StrOptions
+from sklearn.utils.metadata_routing import (
+    MetadataRouter,
+    _manual_routing,
+    _raise_for_params,
+    _routing_enabled,
+    process_routing,
+)
 from sklearn.utils.multiclass import check_classification_targets
 from sklearn.utils.validation import (
     _check_categorical_features,
@@ -152,6 +160,7 @@ def _patch_raw_predict(estimator, raw_predictions):
     used by the estimator which is typically private API for now, hence the need
     for this patching mechanism.
     """
+    had_instance_attr = "_raw_predict" in vars(estimator)
     orig_raw_predict = estimator._raw_predict
 
     def _patched_raw_predicts(*args, **kwargs):
@@ -159,10 +168,14 @@ def _patch_raw_predict(estimator, raw_predictions):
 
     estimator._raw_predict = _patched_raw_predicts
     yield estimator
-    estimator._raw_predict = orig_raw_predict
+    if had_instance_attr:
+        estimator._raw_predict = orig_raw_predict
+    else:
+        # Don't leave a bound method on the instance, shallow copies would share it.
+        del estimator._raw_predict
 
 
-class BaseHistGradientBoosting(BaseEstimator, ABC):
+class BaseHistGradientBoosting(CallbackSupportMixin, BaseEstimator, ABC):
     """Base class for histogram-based gradient boosting estimators."""
 
     _parameter_constraints: dict = {
@@ -422,6 +435,7 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         X_val=None,
         y_val=None,
         sample_weight_val=None,
+        **params,
     ):
         """Fit the gradient boosting model.
 
@@ -458,17 +472,41 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
 
             .. versionadded:: 1.7
 
+        **params : dict
+            Parameters safely routed to the callbacks if `enable_metadata_routing=True`.
+
         Returns
         -------
         self : object
             Fitted estimator.
         """
+        _raise_for_params(params, self, "fit")
+
         fit_start_time = time()
         acc_find_split_time = 0.0  # time spent finding the best splits
         acc_apply_split_time = 0.0  # time spent splitting nodes
         acc_compute_hist_time = 0.0  # time spent computing histograms
         # time spent predicting X for gradient and hessians update
         acc_prediction_time = 0.0
+
+        # Keep references to the data as passed by the user, before any
+        # preprocessing, to pass it to callbacks.
+        callback_X, callback_y = X, y
+        if _routing_enabled():
+            routed_params = process_routing(
+                self,
+                "fit",
+                sample_weight=sample_weight,
+                X_val=X_val,
+                y_val=y_val,
+                sample_weight_val=sample_weight_val,
+                **params,
+            )
+        else:
+            routed_params = _manual_routing(
+                {"callback": self._get_manual_callback_params(sample_weight)}
+            )
+
         X, known_categories = self._preprocess_X(X, reset=True)
         y = _check_y(y, estimator=self)
         y = self._encode_y(y)
@@ -806,6 +844,17 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
 
             begin_at_stage = self.n_iter_
 
+        # One subtask per boosting iteration (only the remaining ones with warm_start).
+        callback_ctx = self._init_callback_context(
+            max_subtasks=self.max_iter - begin_at_stage
+        )
+        callback_ctx.call_on_fit_task_begin(
+            estimator=self,
+            X=callback_X,
+            y=callback_y,
+            metadata=routed_params.callback.on_fit_task_begin,
+        )
+
         # Allocate arrays only once for reuse in every boosting round. They are used in
         # Splitter, passed to it via TreeGrower.
         partition_buffer = np.empty(n_samples, dtype=np.uint32)
@@ -819,6 +868,15 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         )
 
         for iteration in range(begin_at_stage, self.max_iter):
+            iter_ctx = callback_ctx.subcontext(task_name="boosting-iter")
+            iter_ctx.call_on_fit_task_begin(
+                estimator=self,
+                X=callback_X,
+                y=callback_y,
+                metadata=routed_params.callback.on_fit_task_begin,
+                reconstruction_attributes=self._get_callback_reconstruction_attributes,
+            )
+
             if self.verbose >= 2:
                 iteration_start_time = time()
                 print(
@@ -956,8 +1014,16 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
             if self.verbose >= 2:
                 self._print_iteration_stats(iteration_start_time)
 
+            stopped_by_callback = iter_ctx.call_on_fit_task_end(
+                estimator=self,
+                X=callback_X,
+                y=callback_y,
+                metadata=routed_params.callback.on_fit_task_end,
+                reconstruction_attributes=self._get_callback_reconstruction_attributes,
+            )
+
             # maybe we could also early stop if all the trees are stumps?
-            if should_early_stop:
+            if should_early_stop or stopped_by_callback:
                 break
 
         if self.verbose:
@@ -998,7 +1064,25 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         self.train_score_ = np.asarray(self.train_score_)
         self.validation_score_ = np.asarray(self.validation_score_)
         del self._in_fit  # hard delete so we're sure it can't be used anymore
+
+        callback_ctx.call_on_fit_task_end(
+            estimator=self,
+            X=callback_X,
+            y=callback_y,
+            metadata=routed_params.callback.on_fit_task_end,
+            reconstruction_attributes={},  # The estimator is fully fitted.
+        )
         return self
+
+    def _get_callback_reconstruction_attributes(self):
+        """Attributes to make a copy of the estimator ready to predict mid-fit."""
+        return {
+            "_in_fit": False,  # Predict on raw, not binned, data.
+            # Copy the lists, they keep growing during fit.
+            "_predictors": list(self._predictors),
+            "train_score_": np.asarray(self.train_score_),
+            "validation_score_": np.asarray(self.validation_score_),
+        }
 
     @staticmethod
     def _get_heuristic_optimal_n_threads(max_n_threads, n_samples, n_features):
@@ -1475,13 +1559,14 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
 
         Returns
         -------
-        routing : MetadataRequest
-            A :class:`~sklearn.utils.metadata_routing.MetadataRequest` encapsulating
+        routing : MetadataRouter
+            A :class:`~sklearn.utils.metadata_routing.MetadataRouter` encapsulating
             routing information.
         """
-        requests = super().get_metadata_routing()
-        requests.fit.add_auto_request("X_val", "y_val", "sample_weight_val")
-        return requests
+        request = self._get_metadata_request()
+        request.fit.add_auto_request("X_val", "y_val", "sample_weight_val")
+        router = MetadataRouter(owner=self).add_self_request(request)
+        return self._add_callback_routing(router)
 
 
 class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
