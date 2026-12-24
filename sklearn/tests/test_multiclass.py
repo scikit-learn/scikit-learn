@@ -929,6 +929,7 @@ def test_support_missing_values(MultiClassClassifier):
     MultiClassClassifier(lr).fit(X, y).score(X, y)
 
 
+@pytest.mark.filterwarnings("ignore:Label .* is present in all training examples")
 @pytest.mark.parametrize("make_y", [np.ones, np.zeros])
 def test_constant_int_target(make_y):
     """Check that constant y target does not raise.
