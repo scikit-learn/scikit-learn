@@ -2923,13 +2923,7 @@ def test_logistic_regression_array_api_compliance(
 
     with config_context(array_api_dispatch=True):
         lr_xp = LogisticRegression(**lr_params).fit(
-            X_xp,
-            y_xp_or_np,
-            sample_weight=(
-                xp.asarray(sample_weight, device=device)
-                if sample_weight is not None
-                else None
-            ),
+            X_xp, y_xp_or_np, sample_weight=sample_weight
         )
         # Make sure that we converge when using the namespace/device specific fit.
         assert lr_xp.n_iter_.shape == lr_np.n_iter_.shape
