@@ -1241,7 +1241,9 @@ def test_classification_invariance_string_vs_numbers_labels(name):
             kwargs_str = {"pos_label": mapping[pos_label]}
             kwargs_cases.append((kwargs_int, kwargs_str))
     else:
+        # Default args checked for all metrics without `pos_label`
         kwargs_cases.append(({}, {}))
+
         if name in METRICS_WITH_LABELS:
             # Reversed class order
             labels = [1, 0]
