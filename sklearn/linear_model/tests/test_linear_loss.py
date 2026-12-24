@@ -592,6 +592,7 @@ def test_gradient_hessian_array_api(
                 else None
             ),
         )
+        assert array_device(grad) == array_device(hess) == array_device(X_xp)
 
     assert not expected_warning
     assert warning == expected_warning
@@ -600,7 +601,6 @@ def test_gradient_hessian_array_api(
     for actual, expected in ((grad, expected_grad), (hess, expected_hess)):
         assert type(actual) is type(X_xp)
         assert actual.dtype == X_xp.dtype
-        assert array_device(actual) == array_device(X_xp)
         assert actual.shape == expected.shape
         assert_allclose(_convert_to_numpy(actual, xp), expected, rtol=rtol, atol=atol)
     assert_allclose(

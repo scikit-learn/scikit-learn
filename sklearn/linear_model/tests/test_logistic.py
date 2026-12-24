@@ -3588,9 +3588,9 @@ def _check_newton_cholesky_fallback(X, y, array_namespace, device_name, dtype_na
                 X_input, y_input
             )
         probabilities = fitted.predict_proba(X_input)
+        assert array_device(probabilities) == array_device(X_input)
 
     assert type(probabilities) is type(X_input)
-    assert array_device(probabilities) == array_device(X_input)
     assert bool(xp.all(xp.isfinite(probabilities)))
     warned = any(
         issubclass(w.category, LinAlgWarning)
