@@ -1307,8 +1307,12 @@ def test_dataset_with_openml_error(monkeypatch, gzip_response):
     data_id = 1
     _monkey_patch_webbased_functions(monkeypatch, data_id, gzip_response)
     msg = "OpenML registered a problem with the dataset. It might be unusable. Error:"
-    with pytest.warns(UserWarning, match=msg):
+    msg_inactive = "Version 2 of dataset anneal is inactive"
+    with pytest.warns(UserWarning) as record:
         fetch_openml(data_id=data_id, cache=False, as_frame=False, parser="liac-arff")
+    messages = [str(w.message) for w in record]
+    assert any(msg in m for m in messages)
+    assert any(msg_inactive in m for m in messages)
 
 
 @pytest.mark.parametrize("gzip_response", [True, False])
@@ -1564,8 +1568,9 @@ def test_fetch_openml_verify_checksum(
         assert bunch.data.shape[0] > 0
     else:
         # Every download is corrupted: the retry is exhausted and we raise.
-        with pytest.raises(ValueError, match=error_match):
-            fetch()
+        with pytest.warns(RuntimeWarning, match=warn_match):
+            with pytest.raises(ValueError, match=error_match):
+                fetch()
 
     # The download was retried: it was attempted at least twice (the initial
     # try plus one retry; without caching the file is also reopened to parse it).

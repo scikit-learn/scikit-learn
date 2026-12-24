@@ -54,6 +54,12 @@ kernels = [
 ]
 non_fixed_kernels = [kernel for kernel in kernels if kernel != fixed_kernel]
 
+# With the data above, the optimal hyperparameters of several kernels are close to
+# their bounds.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:The optimal value found for dimension:sklearn.exceptions.ConvergenceWarning"
+)
+
 
 @pytest.mark.parametrize("kernel", kernels)
 def test_gpr_interpolation(kernel):
@@ -658,6 +664,8 @@ def test_gpr_consistency_std_cov_non_invertible_kernel():
     assert_allclose(std, np.sqrt(np.diagonal(cov)), rtol=1e-5)
 
 
+# The log of infinite bounds is computed before the error is raised.
+@pytest.mark.filterwarnings("ignore:invalid value encountered in log:RuntimeWarning")
 @pytest.mark.parametrize(
     "params, TypeError, err_msg",
     [

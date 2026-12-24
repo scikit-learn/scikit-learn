@@ -224,6 +224,21 @@ def test_perfect_checkerboard(global_random_seed):
     assert consensus_score(model.biclusters_, (rows, cols)) == 1
 
 
+@pytest.mark.parametrize("Estimator", [SpectralBiclustering, SpectralCoclustering])
+def test_svd_arpack_uses_random_state(Estimator, global_random_seed):
+    # Non-regression test: with `svd_method="arpack"`, the starting vector of
+    # `scipy.sparse.linalg.svds` must come from `random_state`, not from the
+    # global NumPy RNG, so that repeated calls give identical results.
+    X, _, _ = make_biclusters((30, 30), 3, noise=0.5, random_state=global_random_seed)
+    model = Estimator(
+        n_clusters=3, svd_method="arpack", random_state=global_random_seed
+    )
+    u1, v1 = model._svd(X, n_components=3, n_discard=0)
+    u2, v2 = model._svd(X, n_components=3, n_discard=0)
+    assert_array_equal(u1, u2)
+    assert_array_equal(v1, v2)
+
+
 @pytest.mark.parametrize(
     "params, type_err, err_msg",
     [
@@ -259,9 +274,9 @@ def test_spectralbiclustering_parameter_validation(params, type_err, err_msg):
 
 @pytest.mark.parametrize("est", (SpectralBiclustering(), SpectralCoclustering()))
 def test_n_features_in_(est):
-    X, _, _ = make_biclusters((3, 3), 3, random_state=0)
+    X, _, _ = make_biclusters((20, 20), 3, random_state=0)
 
     est = clone(est)
     assert not hasattr(est, "n_features_in_")
     est.fit(X)
-    assert est.n_features_in_ == 3
+    assert est.n_features_in_ == 20

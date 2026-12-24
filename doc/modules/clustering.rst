@@ -267,7 +267,7 @@ threads, please refer to our :ref:`parallelism` notes.
 .. dropdown:: References
 
   * `"k-means++: The advantages of careful seeding"
-    <http://ilpubs.stanford.edu:8090/778/1/2006-13.pdf>`_
+    <https://theory.stanford.edu/~sergei/papers/kMeansPP-soda.pdf>`_
     Arthur, David, and Sergei Vassilvitskii,
     *Proceedings of the eighteenth annual ACM-SIAM symposium on Discrete
     algorithms*, Society for Industrial and Applied Mathematics (2007)

@@ -13,6 +13,7 @@ from sklearn import config_context
 from sklearn._loss import HalfMultinomialLoss, HalfPoissonLoss, HalfSquaredError
 from sklearn._loss.loss import HalfPoissonLossArrayAPI
 from sklearn.exceptions import ConvergenceWarning
+from sklearn.linear_model import LogisticRegression
 from sklearn.linear_model._cd_fast import (
     enet_coordinate_descent_gram,
     enet_coordinate_descent_multinomial,
@@ -310,14 +311,36 @@ def test_newton_solver_line_search_failure_restores_state(coef_newton):
     assert_allclose(sol.coef, np.log(y), atol=1e-3)
 
 
+@pytest.mark.parametrize("l1_reg_strength", [0, 0.25])
+def test_newton_solver_line_search_rejects_null_step(l1_reg_strength):
+    """Test that the line search does not accept a step that leaves coef unchanged.
+
+    If the Newton step is below the floating point resolution of coef, loss and
+    gradient do not change at all. Far away from the optimum, such a step must not
+    pass as converged line search.
+    """
+    coef = np.array([3.0, 3.0])  # far away from the minimum
+    X, y, sol = _newton_solver_before_line_search(
+        coef_newton=[0, 0], coef=coef.copy(), l1_reg_strength=l1_reg_strength
+    )
+    sol.coef_newton = -1e-30 * sol.gradient
+    sol.gradient_times_newton = sol.gradient @ sol.coef_newton
+    assert_array_equal(coef + sol.coef_newton, coef)
+    # The line search stops early, smaller step sizes are not tried.
+    msg = "Line search of Newton solver .* did not converge after 1 line search"
+    with pytest.warns(ConvergenceWarning, match=msg):
+        sol.line_search(X=X, y=y, sample_weight=None)
+    assert sol.use_fallback_lbfgs_solve
+
+
 @pytest.mark.skipif(
     sp_version < parse_version("1.17"),
     reason="scipy version 1.17 required for sparse slicing",
 )
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("sparse_X", [False, True])
-@pytest.mark.parametrize("alpha", [0, 1])
-@pytest.mark.parametrize("max_iter", [1, 5])
+@pytest.mark.parametrize("alpha", [0, 0.1, 1])
+@pytest.mark.parametrize("max_iter", [1, 5, 20])
 def test_cd_multinomial(sparse_X, alpha, max_iter):
     """Test that enet_coordinate_descent_multinomial is equivalent to
     enet_coordinate_descent_gram."""
@@ -359,7 +382,7 @@ def test_cd_multinomial(sparse_X, alpha, max_iter):
             n_classes * n_features, n_classes * n_features, order="C"
         ),
         q=(H @ wflat - G).reshape(n_classes, -1, order="F").ravel(order="C"),
-        y=b.ravel(),  # used in dual gap
+        y_norm2=np.sum(b**2),  # used in dual gap
         max_iter=max_iter,
         tol=1e-20,
         rng=np.random.RandomState(0),
@@ -446,7 +469,7 @@ def test_cd_multinomial(sparse_X, alpha, max_iter):
         beta=beta,
         Q=H_centered,  # only 1 feature, so no reshaping
         q=q_centered,
-        y=b.ravel(),  # used in dual gap
+        y_norm2=np.sum(b**2),  # used in dual gap
         max_iter=max_iter,
         tol=1e-20,
         rng=np.random.RandomState(0),
@@ -470,3 +493,137 @@ def test_cd_multinomial(sparse_X, alpha, max_iter):
     )
     assert_allclose(w_cd[:, :-1], w_gram.reshape(n_classes, -1, order="F"))
     assert gap_cd == pytest.approx(gap_gram, abs=5e-9)
+
+
+@pytest.mark.parametrize("sparse_X", [False, True])
+@pytest.mark.parametrize("fit_intercept", [False, True])
+def test_cd_multinomial_screening(sparse_X, fit_intercept):
+    """Test that screening does not change enet_coordinate_descent_multinomial.
+
+    We start close to the solution, but with a non-zero value for a coefficient that
+    is zero at the solution. This coefficient gets screened right at the start.
+    """
+    n_samples, n_features, n_classes = 10, 3, 4
+    alpha, l1_ratio = 0.5, 0.9
+    y = np.arange(n_samples) % n_classes
+    X = np.zeros((n_samples, n_features), order="F")
+    X[:, 0] = np.arange(n_samples) / n_samples
+    X[:, 1] = np.arange(n_samples) % 3
+    X[:, 2] = np.arange(n_samples) % 2
+    clf = LogisticRegression(
+        solver="newton-cd-gram",
+        alpha=alpha,
+        l1_ratio=l1_ratio,
+        fit_intercept=fit_intercept,
+        tol=1e-10,
+    ).fit(X, y)
+    k, j = 0, 0
+    assert clf.coef_[k, j] == 0
+    W = np.c_[clf.coef_, clf.intercept_] if fit_intercept else clf.coef_
+    W = np.asfortranarray(W)
+    W[k, j] = 1e-4
+    raw = X @ W[:, :n_features].T
+    if fit_intercept:
+        raw += W[:, -1]
+    raw = np.asfortranarray(raw)
+    grad_pointwise, proba = HalfMultinomialLoss(n_classes=n_classes).gradient_proba(
+        y_true=y.astype(np.float64), raw_prediction=raw
+    )
+    grad_pointwise /= n_samples
+
+    w = {}
+    for do_screening in [False, True]:
+        w[do_screening], _, _, _ = enet_coordinate_descent_multinomial(
+            W=W.copy(order="F"),
+            alpha=l1_ratio * alpha / n_samples,
+            beta=(1 - l1_ratio) * alpha / n_samples,
+            X=sparse.csc_array(X) if sparse_X else X,
+            sample_weight=None,
+            raw_prediction=raw,
+            grad_pointwise=grad_pointwise.copy(),
+            proba=np.asfortranarray(proba),
+            fit_intercept=fit_intercept,
+            max_iter=100,
+            tol=1e-12,
+            do_screening=do_screening,
+            early_stopping=False,
+        )
+    assert w[True][k, j] == 0
+    assert_allclose(w[True], w[False], atol=1e-12)
+
+
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("alpha, beta", [(1e-2, 0.0), (1e-2, 1e-2), (0.0, 1e-2)])
+@pytest.mark.parametrize("seed", [21, 48, 50, 58])
+def test_cd_multinomial_dual_gap_extreme_proba(fit_intercept, alpha, beta, seed):
+    """Test the dual gap of enet_coordinate_descent_multinomial for extreme proba.
+
+    With coefficients far away from the optimum, many predicted probabilities are
+    close to 0 or 1. The entries of sqrt(D) of the LDL decomposition are then tiny,
+    the entries of b = A coef - (L sqrt(D))^-1 g huge, and recovering the residual R
+    from the tracked L sqrt(D) R is very ill-conditioned. The dual gap must still be
+    non-negative and accurate.
+
+    Non-regression test: for the given seeds and beta=0, the dual gap used to be
+    negative.
+    """
+    rng = np.random.RandomState(seed)
+    n_samples, n_features, n_classes = 200, 10, 4
+    X = np.asfortranarray(rng.standard_normal((n_samples, n_features)))
+    y = rng.randint(n_classes, size=n_samples).astype(np.float64)
+    coef = rng.standard_normal((n_classes, n_features + fit_intercept))
+    coef = np.asfortranarray(coef)
+    lin_loss = LinearModelLoss(
+        HalfMultinomialLoss(n_classes=n_classes), fit_intercept=fit_intercept
+    )
+    raw = np.asfortranarray(lin_loss.weight_intercept_raw(coef, X)[2])
+    grad_pointwise, proba = lin_loss.base_loss.gradient_proba(
+        y_true=y, raw_prediction=raw
+    )
+    grad_pointwise /= n_samples
+    proba = np.asfortranarray(proba)
+
+    tol = 1e-10
+    W, gap, scaled_tol, _ = enet_coordinate_descent_multinomial(
+        W=coef.copy(order="F"),
+        alpha=alpha,
+        beta=beta,
+        X=X,
+        sample_weight=None,
+        raw_prediction=raw,
+        grad_pointwise=grad_pointwise.copy(),
+        proba=proba.copy(order="F"),
+        fit_intercept=fit_intercept,
+        max_iter=1000,
+        tol=tol,
+        do_screening=False,
+        early_stopping=False,
+    )
+    assert gap >= 0
+
+    # Reference value of the dual gap, computed from the full gradient G and hessian H
+    # of the loss at coef. With d = W - coef (intercepts included), we have
+    #   A'R = -(G + H d)
+    #   ||R||^2 = ||R_0||^2 + d'Hd + 2 G'd    with R_0 = -(L sqrt(D))^-1 g
+    G, H, _ = lin_loss.gradient_hessian(coef.ravel(order="F"), X, y)
+    d = (np.asarray(W) - coef).ravel(order="F")
+    R_0 = np.asfortranarray(-grad_pointwise * np.sqrt(n_samples))
+    Multinomial_LDL_Decomposition(proba=proba.copy(order="F")).inverse_L_sqrt_D_matmul(
+        R_0
+    )
+    R_norm2 = np.sum(R_0**2) + d @ H @ d + 2 * G @ d
+    w = np.asarray(W)[:, :n_features].ravel(order="F")
+    XtA = -(G + H @ d)[: n_classes * n_features] - beta * w
+    if alpha == 0:
+        gap_ref = XtA @ XtA / (2 * beta)
+    else:
+        scale = min(1.0, alpha / np.max(np.abs(XtA)))
+        gap_ref = (
+            0.5 * (1 - scale) ** 2 * (R_norm2 + beta * w @ w)
+            + alpha * np.sum(np.abs(w))
+            - scale * w @ XtA
+        )
+    y_norm2 = scaled_tol / tol
+    eps = np.finfo(np.float64).eps
+    assert gap == pytest.approx(gap_ref, rel=1e-6, abs=1000 * eps * y_norm2)

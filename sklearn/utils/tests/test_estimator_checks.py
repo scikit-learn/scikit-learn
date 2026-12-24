@@ -9,6 +9,7 @@ import unittest
 import warnings
 from inspect import isgenerator
 from numbers import Integral, Real
+from threading import Lock
 
 import joblib
 import numpy as np
@@ -69,6 +70,7 @@ from sklearn.utils.estimator_checks import (
     check_dont_overwrite_parameters,
     check_estimator,
     check_estimator_cloneable,
+    check_estimator_internal_state_unchanged_by_inference,
     check_estimator_repr,
     check_estimator_sparse_array,
     check_estimator_sparse_matrix,
@@ -116,7 +118,7 @@ def _mark_thread_unsafe_if_pytest_imported(f):
 def _mark_no_check_spmatrix_if_pytest_imported(f):
     pytest = sys.modules.get("pytest")
     if pytest is not None:
-        return pytest.mark.no_check_spmatrix
+        return pytest.mark.no_check_spmatrix(f)
     else:
         return f
 
@@ -148,6 +150,22 @@ class ChangesDict(BaseEstimator):
     def predict(self, X):
         X = check_array(X)
         self.key = 1000
+        return np.ones(X.shape[0])
+
+
+class ChangesHarderToCatch(BaseEstimator):
+    """Change that won't get caught by ``check_dict_unchanged``."""
+
+    def __init__(self, key):
+        self.key = key
+
+    def fit(self, X, y=None):
+        X, y = validate_data(self, X, y)
+        return self
+
+    def predict(self, X):
+        X = check_array(X)
+        self.key[0] = 1000
         return np.ones(X.shape[0])
 
 
@@ -601,7 +619,6 @@ def test_check_array_api_input():
             "BrokenArrayAPI",
             BrokenArrayAPI(),
             X_ns_and_device=X_ns_and_device,
-            other_ns_and_device=X_ns_and_device,
             check_values=True,
         )
 
@@ -1783,3 +1800,39 @@ def test_check_positive_only_tag_during_fit():
         check_positive_only_tag_during_fit(
             "RequiresPositiveXBadTag", RequiresPositiveXBadTag()
         )
+
+
+def test_estimator_internal_state_unchanged_by_inference():
+    # This check validates that estimator state does not change at
+    # transform/predict/predict_proba/etc time, in ways that
+    # check_dict_unchanged can't catch.
+    msg = "State of ChangesHarderToCatch.* changed"
+    with raises(AssertionError, match=msg):
+        check_estimator_internal_state_unchanged_by_inference(
+            "test", ChangesHarderToCatch(np.array([0]))
+        )
+
+
+class EstWithUnpickleableAttribute(ClassifierMixin, BaseEstimator):
+    def fit(self, X, y):
+        self.classes_ = np.unique(y)
+        self._handle = Lock()  # stand-in for a native resource/unpicklable thing
+        return self
+
+    def predict(self, X):
+        return np.full(len(X), self.classes_[0])
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state.pop("_handle")
+        return state
+
+
+def test_estimator_internal_state_unchanged_by_inference_unpickleable_attribute():
+    """Unpickleable attributes don't cause a blowup.
+
+    Non-regression test for #35592
+    """
+    check_estimator_internal_state_unchanged_by_inference(
+        "test", EstWithUnpickleableAttribute()
+    )

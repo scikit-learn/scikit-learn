@@ -675,9 +675,10 @@ def test_select_fdr_regression(alpha, n_informative):
             noise=10,
         )
 
-        with warnings.catch_warnings(record=True):
+        with warnings.catch_warnings():
             # Warnings can be raised when no features are selected
             # (low alpha or very noisy data)
+            warnings.simplefilter("ignore", UserWarning)
             univariate_filter = SelectFdr(f_regression, alpha=alpha)
             X_r = univariate_filter.fit(X, y).transform(X)
             X_r2 = (
@@ -830,7 +831,7 @@ def test_nans():
 
 
 def test_invalid_k():
-    X = [[0, 1, 0], [0, -1, -1], [0, 0.5, 0.5]]
+    X = [[1, 1, 0], [0, -1, -1], [0.5, 0.5, 0.5]]
     y = [1, 0, 1]
 
     msg = "k=4 is greater than n_features=3. All the features will be returned."
@@ -845,8 +846,12 @@ def test_f_classif_constant_feature():
 
     X, y = make_classification(n_samples=10, n_features=5)
     X[:, 0] = 2.0
-    with pytest.warns(UserWarning):
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
         f_classif(X, y)
+    # Only our own warning and no numpy RuntimeWarning for 0 / 0.
+    assert [w.category for w in record] == [UserWarning]
+    assert "Features [0] are constant" in str(record[0].message)
 
 
 def test_no_feature_selected():
