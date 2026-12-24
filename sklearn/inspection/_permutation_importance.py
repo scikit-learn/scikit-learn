@@ -1,15 +1,17 @@
 """Permutation importance for estimators."""
 
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
+
 import numbers
 
 import numpy as np
 
-from ..ensemble._bagging import _generate_indices
-from ..metrics import check_scoring, get_scorer_names
-from ..model_selection._validation import _aggregate_score_dicts
-from ..utils import Bunch, _safe_indexing, check_array, check_random_state
-from ..utils._indexing import _safe_assign
-from ..utils._param_validation import (
+from sklearn.ensemble._bagging import _generate_indices
+from sklearn.metrics import check_scoring, get_scorer_names
+from sklearn.model_selection._validation import _aggregate_score_dicts
+from sklearn.utils import Bunch, check_array, check_random_state, safe_indexing
+from sklearn.utils._param_validation import (
     HasMethods,
     Integral,
     Interval,
@@ -17,9 +19,7 @@ from ..utils._param_validation import (
     StrOptions,
     validate_params,
 )
-from ..utils._set_output import _get_adapter_from_container
-from ..utils.parallel import Parallel, delayed
-from ..utils.validation import _is_pandas_df, _is_polars_df
+from sklearn.utils.parallel import Parallel, delayed
 
 
 def _weights_scorer(scorer, estimator, X, y, sample_weight):
@@ -38,7 +38,6 @@ def _calculate_permutation_scores(
     n_repeats,
     scorer,
     max_samples,
-    adapter,
 ):
     """Calculate score when `col_idx` is permuted."""
     random_state = check_random_state(random_state)
@@ -56,12 +55,10 @@ def _calculate_permutation_scores(
             n_population=X.shape[0],
             n_samples=max_samples,
         )
-        X_permuted = _safe_indexing(X, row_indices, axis=0)
-        y = _safe_indexing(y, row_indices, axis=0)
+        X_permuted = safe_indexing(X, row_indices, axis=0)
+        y = safe_indexing(y, row_indices, axis=0)
         if sample_weight is not None:
-            sample_weight = _safe_indexing(sample_weight, row_indices, axis=0)
-    elif adapter is not None:
-        X_permuted = adapter.copy(X)
+            sample_weight = safe_indexing(sample_weight, row_indices, axis=0)
     else:
         X_permuted = X.copy()
 
@@ -69,11 +66,12 @@ def _calculate_permutation_scores(
     shuffling_idx = np.arange(X_permuted.shape[0])
     for _ in range(n_repeats):
         random_state.shuffle(shuffling_idx)
-        col = _safe_indexing(
-            _safe_indexing(X_permuted, col_idx, axis=1),
-            shuffling_idx,
-        )
-        X_permuted = _safe_assign(X_permuted, col, column_indexer=col_idx)
+        if hasattr(X_permuted, "iloc"):
+            col = X_permuted.iloc[shuffling_idx, col_idx]
+            col.index = X_permuted.index
+            X_permuted[X_permuted.columns[col_idx]] = col
+        else:
+            X_permuted[:, col_idx] = X_permuted[shuffling_idx, col_idx]
         scores.append(_weights_scorer(scorer, estimator, X_permuted, y, sample_weight))
 
     if isinstance(scores[0], dict):
@@ -178,21 +176,22 @@ def permutation_importance(
         Scorer to use.
         If `scoring` represents a single score, one can use:
 
-        - a single string (see :ref:`scoring_parameter`);
-        - a callable (see :ref:`scoring`) that returns a single value.
+        - str: see :ref:`scoring_string_names` for options.
+        - callable: a scorer callable object (e.g., function) with signature
+          ``scorer(estimator, X, y)``. See :ref:`scoring_callable` for details.
+        - `None`: the `estimator`'s
+          :ref:`default evaluation criterion <scoring_api_overview>` is used.
 
         If `scoring` represents multiple scores, one can use:
 
         - a list or tuple of unique strings;
         - a callable returning a dictionary where the keys are the metric
           names and the values are the metric scores;
-        - a dictionary with metric names as keys and callables a values.
+        - a dictionary with metric names as keys and callables as values.
 
         Passing multiple scores to `scoring` is more efficient than calling
         `permutation_importance` for each of the scores as it reuses
         predictions to avoid redundant computation.
-
-        If None, the estimator's default scorer is used.
 
     n_repeats : int, default=5
         Number of times to permute a feature.
@@ -212,8 +211,6 @@ def permutation_importance(
 
     sample_weight : array-like of shape (n_samples,), default=None
         Sample weights used in scoring.
-
-        .. versionadded:: 0.24
 
     max_samples : int or float, default=1.0
         The number of samples to draw from X to compute feature importance
@@ -263,15 +260,12 @@ def permutation_importance(
     >>> result = permutation_importance(clf, X, y, n_repeats=10,
     ...                                 random_state=0)
     >>> result.importances_mean
-    array([0.4666..., 0.       , 0.       ])
+    array([0.4666, 0.       , 0.       ])
     >>> result.importances_std
-    array([0.2211..., 0.       , 0.       ])
+    array([0.2211, 0.       , 0.       ])
     """
-    if _is_pandas_df(X) or _is_polars_df(X):
-        adapter = _get_adapter_from_container(X)
-    else:
-        adapter = None
-        X = check_array(X, force_all_finite="allow-nan", dtype=None)
+    if not hasattr(X, "iloc"):
+        X = check_array(X, ensure_all_finite="allow-nan", dtype=None)
 
     # Precompute random seed from the random state to be used
     # to get a fresh independent RandomState instance for each
@@ -300,7 +294,6 @@ def permutation_importance(
             n_repeats,
             scorer,
             max_samples,
-            adapter,
         )
         for col_idx in range(X.shape[1])
     )

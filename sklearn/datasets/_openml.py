@@ -1,3 +1,6 @@
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
+
 import gzip
 import hashlib
 import json
@@ -7,34 +10,34 @@ import time
 from contextlib import closing
 from functools import wraps
 from os.path import join
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from warnings import warn
 
 import numpy as np
 
-from ..utils import Bunch
-from ..utils._optional_dependencies import check_pandas_support  # noqa
-from ..utils._param_validation import (
+from sklearn.datasets import get_data_home
+from sklearn.datasets._arff_parser import load_arff_from_gzip_file
+from sklearn.utils import Bunch
+from sklearn.utils._optional_dependencies import check_pandas_support
+from sklearn.utils._param_validation import (
     Integral,
     Interval,
     Real,
     StrOptions,
     validate_params,
 )
-from . import get_data_home
-from ._arff_parser import load_arff_from_gzip_file
 
 __all__ = ["fetch_openml"]
 
-_OPENML_PREFIX = "https://api.openml.org/"
-_SEARCH_NAME = "api/v1/json/data/list/data_name/{}/limit/2"
-_DATA_INFO = "api/v1/json/data/{}"
-_DATA_FEATURES = "api/v1/json/data/features/{}"
-_DATA_QUALITIES = "api/v1/json/data/qualities/{}"
-_DATA_FILE = "data/v1/download/{}"
+_SEARCH_NAME = "https://www.openml.org/api/v1/json/data/list/data_name/{}/limit/2"
+_DATA_INFO = "https://www.openml.org/api/v1/json/data/{}"
+_DATA_FEATURES = "https://www.openml.org/api/v1/json/data/features/{}"
+_DATA_QUALITIES = "https://www.openml.org/api/v1/json/data/qualities/{}"
 
 OpenmlQualitiesType = List[Dict[str, str]]
 OpenmlFeaturesType = List[Dict[str, str]]
@@ -44,22 +47,35 @@ def _get_local_path(openml_path: str, data_home: str) -> str:
     return os.path.join(data_home, "openml.org", openml_path + ".gz")
 
 
+def _openml_path_from_url(url: str) -> str:
+    """Return the OpenML cache-relative path encoded in a download/API ``url``.
+
+    This is the path component of the URL, used both to download the resource
+    and to mirror it as sub-folders of the local cache folder.
+
+    >>> from sklearn.datasets._openml import _openml_path_from_url
+    >>> _openml_path_from_url("https://www.openml.org/data/v1/download/42/iris.arff")
+    'data/v1/download/42/iris.arff'
+    """
+    return urlparse(url).path.lstrip("/")
+
+
 def _retry_with_clean_cache(
     openml_path: str,
     data_home: Optional[str],
-    no_retry_exception: Optional[Exception] = None,
+    no_retry_exception: Optional[type[Exception]] = None,
 ) -> Callable:
-    """If the first call to the decorated function fails, the local cached
-    file is removed, and the function is called again. If ``data_home`` is
-    ``None``, then the function is called once. We can provide a specific
-    exception to not retry on using `no_retry_exception` parameter.
+    """If the first call to the decorated function fails, the local cached file
+    (if any) is removed and the function is called again. The retry happens
+    whether or not ``data_home`` is set: when caching is disabled there is no
+    file to remove and the function is simply called a second time. We can
+    provide a specific exception to not retry on using `no_retry_exception`
+    parameter.
     """
 
     def decorator(f):
         @wraps(f)
         def wrapper(*args, **kw):
-            if data_home is None:
-                return f(*args, **kw)
             try:
                 return f(*args, **kw)
             except URLError:
@@ -69,10 +85,18 @@ def _retry_with_clean_cache(
                     exc, no_retry_exception
                 ):
                     raise
-                warn("Invalid cache, redownloading file", RuntimeWarning)
-                local_path = _get_local_path(openml_path, data_home)
-                if os.path.exists(local_path):
-                    os.unlink(local_path)
+                if data_home is None:
+                    warn(
+                        "Downloaded file could have been corrupted, redownloading.",
+                        RuntimeWarning,
+                    )
+                else:
+                    local_path = _get_local_path(openml_path, data_home)
+                    warn(
+                        f"Invalid cache, redownloading file to {local_path}",
+                        RuntimeWarning,
+                    )
+                    Path(local_path).unlink(missing_ok=True)
                 return f(*args, **kw)
 
         return wrapper
@@ -107,6 +131,10 @@ def _retry_on_network_error(
                     warn(
                         f"A network error occurred while downloading {url}. Retrying..."
                     )
+                    # Avoid a ResourceWarning on Python 3.14 and later.
+                    if isinstance(e, HTTPError):
+                        e.close()
+
                     retry_counter -= 1
                     time.sleep(delay)
 
@@ -116,16 +144,17 @@ def _retry_on_network_error(
 
 
 def _open_openml_url(
-    openml_path: str, data_home: Optional[str], n_retries: int = 3, delay: float = 1.0
+    url: str, data_home: Optional[str], n_retries: int = 3, delay: float = 1.0
 ):
     """
     Returns a resource from OpenML.org. Caches it to data_home if required.
 
     Parameters
     ----------
-    openml_path : str
-        OpenML URL that will be accessed. This will be prefixes with
-        _OPENML_PREFIX.
+    url : str
+        OpenML URL that will be downloaded and cached locally. The path component
+        of the URL is used to replicate the tree structure as sub-folders of the local
+        cache folder.
 
     data_home : str
         Directory to which the files will be cached. If None, no caching will
@@ -147,7 +176,7 @@ def _open_openml_url(
     def is_gzip_encoded(_fsrc):
         return _fsrc.info().get("Content-Encoding", "") == "gzip"
 
-    req = Request(_OPENML_PREFIX + openml_path)
+    req = Request(url)
     req.add_header("Accept-encoding", "gzip")
 
     if data_home is None:
@@ -156,6 +185,7 @@ def _open_openml_url(
             return gzip.GzipFile(fileobj=fsrc, mode="rb")
         return fsrc
 
+    openml_path = _openml_path_from_url(url)
     local_path = _get_local_path(openml_path, data_home)
     dir_name, file_name = os.path.split(local_path)
     if not os.path.exists(local_path):
@@ -232,7 +262,7 @@ def _get_json_content_from_openml_api(
         An exception otherwise.
     """
 
-    @_retry_with_clean_cache(url, data_home=data_home)
+    @_retry_with_clean_cache(_openml_path_from_url(url), data_home=data_home)
     def _load_json():
         with closing(
             _open_openml_url(url, data_home, n_retries=n_retries, delay=delay)
@@ -521,11 +551,15 @@ def _load_arff_response(
         actual_md5_checksum = md5.hexdigest()
 
     if actual_md5_checksum != md5_checksum:
+        location = f"downloaded from {url}"
+        if data_home is not None:
+            local_path = _get_local_path(_openml_path_from_url(url), data_home)
+            location += f" and cached at {local_path}"
         raise ValueError(
-            f"md5 checksum of local file for {url} does not match description: "
-            f"expected: {md5_checksum} but got {actual_md5_checksum}. "
-            "Downloaded file could have been modified / corrupted, clean cache "
-            "and retry..."
+            f"The md5 checksum of the file {location} does not match the expected "
+            f"checksum from the dataset description: expected {md5_checksum} but "
+            f"got {actual_md5_checksum}. The downloaded file could have been "
+            "modified or corrupted; clean the cache and retry."
         )
 
     def _open_url_and_load_gzip_file(url, data_home, n_retries, delay, arff_params):
@@ -679,7 +713,7 @@ def _download_data_to_bunch(
         no_retry_exception = ParserError
 
     X, y, frame, categories = _retry_with_clean_cache(
-        url, data_home, no_retry_exception
+        _openml_path_from_url(url), data_home, no_retry_exception
     )(_load_arff_response)(
         url,
         data_home,
@@ -792,8 +826,6 @@ def fetch_openml(
 
     Read more in the :ref:`User Guide <openml>`.
 
-    .. versionadded:: 0.20
-
     .. note:: EXPERIMENTAL
 
         The API is experimental (particularly the return value structure),
@@ -854,10 +886,6 @@ def fetch_openml(
         where the categories are provided in the attribute `categories` of the
         `Bunch` instance. When `parser="pandas"`, no ordinal encoding is made.
 
-        .. versionchanged:: 0.24
-           The default value of `as_frame` changed from `False` to `'auto'`
-           in 0.24.
-
     n_retries : int, default=3
         Number of retries when HTTP errors or network timeouts are encountered.
         Error with status code 412 won't be retried as they represent OpenML
@@ -884,7 +912,7 @@ def fetch_openml(
 
     read_csv_kwargs : dict, default=None
         Keyword arguments passed to :func:`pandas.read_csv` when loading the data
-        from a ARFF file and using the pandas parser. It can allow to
+        from an ARFF file and using the pandas parser. It can allow to
         overwrite some default parameters.
 
         .. versionadded:: 1.3
@@ -906,8 +934,6 @@ def fetch_openml(
             The names of the dataset columns.
         target_names: list
             The names of the target columns.
-
-        .. versionadded:: 0.22
 
         categories : dict or None
             Maps each categorical feature name to a list of values, such
@@ -1063,7 +1089,7 @@ def fetch_openml(
                 )
             else:
                 err_msg = (
-                    f"Using `parser={parser!r}` wit dense data requires pandas to be "
+                    f"Using `parser={parser!r}` with dense data requires pandas to be "
                     "installed. Alternatively, explicitly set `parser='liac-arff'`."
                 )
             raise ImportError(err_msg) from exc
@@ -1123,7 +1149,7 @@ def fetch_openml(
         shape = None
 
     # obtain the data
-    url = _DATA_FILE.format(data_description["file_id"])
+    url = data_description["url"]
     bunch = _download_data_to_bunch(
         url,
         return_sparse,

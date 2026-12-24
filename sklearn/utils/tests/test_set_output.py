@@ -25,11 +25,18 @@ def test_pandas_adapter():
     pd = pytest.importorskip("pandas")
     X_np = np.asarray([[1, 0, 3], [0, 0, 1]])
     columns = np.asarray(["f0", "f1", "f2"], dtype=object)
-    index = np.asarray([0, 1])
+    index = np.asarray([1, 2])
     X_df_orig = pd.DataFrame([[1, 2], [1, 3]], index=index)
+    X_ser_orig = pd.Series([2, 3], index=index)
 
     adapter = ADAPTERS_MANAGER.adapters["pandas"]
-    X_container = adapter.create_container(X_np, X_df_orig, columns=lambda: columns)
+    X_container = adapter.create_container(X_np, X_df_orig, columns=columns)
+    assert isinstance(X_container, pd.DataFrame)
+    assert_array_equal(X_container.columns, columns)
+    assert_array_equal(X_container.index, index)
+
+    # use original index when the original is a series
+    X_container = adapter.create_container(X_np, X_ser_orig, columns=columns)
     assert isinstance(X_container, pd.DataFrame)
     assert_array_equal(X_container.columns, columns)
     assert_array_equal(X_container.index, index)
@@ -91,7 +98,7 @@ def test_polars_adapter():
     X_df_orig = pl.DataFrame(X_np, schema=columns, orient="row")
 
     adapter = ADAPTERS_MANAGER.adapters["polars"]
-    X_container = adapter.create_container(X_np, X_df_orig, columns=lambda: columns)
+    X_container = adapter.create_container(X_np, X_df_orig, columns=columns)
 
     assert isinstance(X_container, pl.DataFrame)
     assert_array_equal(X_container.columns, columns)
@@ -336,7 +343,7 @@ def test_set_output_mro():
 
     class Base(_SetOutputMixin):
         def transform(self, X):
-            return "Base"  # noqa
+            return "Base"
 
     class A(Base):
         pass
@@ -454,7 +461,7 @@ def test_check_library_installed(monkeypatch):
 
 
 def test_get_adapter_from_container():
-    """Check the behavior of `_get_adapter_from_container`."""
+    """Check the behavior fo `_get_adapter_from_container`."""
     pd = pytest.importorskip("pandas")
     X = pd.DataFrame({"a": [1, 2, 3], "b": [10, 20, 100]})
     adapter = _get_adapter_from_container(X)

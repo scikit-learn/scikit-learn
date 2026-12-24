@@ -10,10 +10,8 @@ This format is used as the default format for both svmlight and the
 libsvm command line programs.
 """
 
-# Authors: Mathieu Blondel <mathieu@mblondel.org>
-#          Lars Buitinck
-#          Olivier Grisel <olivier.grisel@ensta.org>
-# License: BSD 3 clause
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 import os.path
 from contextlib import closing
@@ -22,25 +20,19 @@ from numbers import Integral
 import numpy as np
 import scipy.sparse as sp
 
-from .. import __version__
-from ..utils import check_array
-from ..utils._param_validation import HasMethods, Interval, StrOptions, validate_params
-from ..utils.fixes import _IS_PYPY
-
-if not _IS_PYPY:
-    from ._svmlight_format_fast import (
-        _dump_svmlight_file,
-        _load_svmlight_file,
-    )
-else:
-
-    def _load_svmlight_file(*args, **kwargs):
-        raise NotImplementedError(
-            "load_svmlight_file is currently not "
-            "compatible with PyPy (see "
-            "https://github.com/scikit-learn/scikit-learn/issues/11543 "
-            "for the status updates)."
-        )
+from sklearn import __version__
+from sklearn.datasets._svmlight_format_fast import (
+    _dump_svmlight_file,
+    _load_svmlight_file,
+)
+from sklearn.utils import check_array
+from sklearn.utils._param_validation import (
+    HasMethods,
+    Interval,
+    StrOptions,
+    validate_params,
+)
+from sklearn.utils._sparse import _align_api_if_sparse
 
 
 @validate_params(
@@ -99,8 +91,7 @@ def load_svmlight_file(
 
     This implementation is written in Cython and is reasonably fast.
     However, a faster API-compatible loader is also available at:
-
-      https://github.com/mblondel/svmlight-loader
+    https://github.com/mblondel/svmlight-loader
 
     Parameters
     ----------
@@ -399,10 +390,8 @@ def load_svmlight_files(
         for f in files
     ]
 
-    if (
-        zero_based is False
-        or zero_based == "auto"
-        and all(len(tmp[1]) and np.min(tmp[1]) > 0 for tmp in r)
+    if zero_based is False or (
+        zero_based == "auto" and all(len(tmp[1]) and np.min(tmp[1]) > 0 for tmp in r)
     ):
         for _, indices, _, _, _ in r:
             indices -= 1
@@ -421,9 +410,9 @@ def load_svmlight_files(
     result = []
     for data, indices, indptr, y, query_values in r:
         shape = (indptr.shape[0] - 1, n_features)
-        X = sp.csr_matrix((data, indices, indptr), shape)
+        X = sp.csr_array((data, indices, indptr), shape)
         X.sort_indices()
-        result += X, y
+        result += _align_api_if_sparse(X), y
         if query_id:
             result.append(query_values)
 
@@ -524,9 +513,6 @@ def dump_svmlight_file(
     multilabel : bool, default=False
         Samples may have several labels each (see
         https://www.csie.ntu.edu.tw/~cjlin/libsvmtools/datasets/multilabel.html).
-
-        .. versionadded:: 0.17
-           parameter `multilabel` to support multilabel datasets.
 
     Examples
     --------

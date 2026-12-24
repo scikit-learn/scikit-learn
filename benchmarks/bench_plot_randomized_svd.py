@@ -63,7 +63,8 @@ References
     A. Szlam et al. 2014
 """
 
-# Author: Giorgio Patrini
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 import gc
 import os.path
@@ -87,6 +88,7 @@ from sklearn.datasets import (
 from sklearn.utils import gen_batches
 from sklearn.utils._arpack import _init_arpack_v0
 from sklearn.utils.extmath import randomized_svd
+from sklearn.utils.fixes import _scipy_rng_kwarg
 from sklearn.utils.validation import check_random_state
 
 try:
@@ -187,7 +189,7 @@ def get_data(dataset_name):
         data = np.repeat(data, 10)
         row = np.random.uniform(0, small_size, sparsity)
         col = np.random.uniform(0, small_size, sparsity)
-        X = sp.sparse.csr_matrix((data, (row, col)), shape=(size, small_size))
+        X = sp.sparse.csr_array((data, (row, col)), shape=(size, small_size))
         del data
         del row
         del col
@@ -314,7 +316,11 @@ def norm_diff(A, norm=2, msg=True, random_state=None):
     if norm == 2:
         # s = sp.linalg.norm(A, ord=2)  # slow
         v0 = _init_arpack_v0(min(A.shape), random_state)
-        value = sp.sparse.linalg.svds(A, k=1, return_singular_vectors=False, v0=v0)
+        # `rng` is not used by svds since `v0` is given; passing it
+        # explicitly avoids a SciPy warning.
+        value = sp.sparse.linalg.svds(
+            A, k=1, return_singular_vectors=False, v0=v0, **_scipy_rng_kwarg(None)
+        )
     else:
         if sp.sparse.issparse(A):
             value = sp.sparse.linalg.norm(A, ord=norm)

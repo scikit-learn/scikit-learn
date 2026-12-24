@@ -17,7 +17,6 @@ from sklearn.utils._testing import (
     assert_array_almost_equal,
     assert_array_equal,
     create_memmap_backed_data,
-    fails_if_pypy,
 )
 from sklearn.utils.fixes import CSR_CONTAINERS
 
@@ -26,8 +25,6 @@ datafile = "svmlight_classification.txt"
 multifile = "svmlight_multilabel.txt"
 invalidfile = "svmlight_invalid.txt"
 invalidfile2 = "svmlight_invalid_order.txt"
-
-pytestmark = fails_if_pypy
 
 
 def _svmlight_local_test_file_path(filename):
@@ -287,7 +284,8 @@ def test_dump(csr_container):
                     # where X.astype(dtype) overflows. The result is
                     # then platform dependent and X_dense.astype(dtype) may be
                     # different from X_sparse.astype(dtype).asarray().
-                    X_input = X.astype(dtype)
+                    with np.errstate(invalid="ignore"):
+                        X_input = X.astype(dtype)
 
                     dump_svmlight_file(
                         X_input, y, f, comment="test", zero_based=zero_based

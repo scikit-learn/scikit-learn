@@ -6,8 +6,8 @@ over the internet, all details are available on the official website:
     http://vis-www.cs.umass.edu/lfw/
 """
 
-# Copyright (c) 2011 Olivier Grisel <olivier.grisel@ensta.org>
-# License: BSD 3 clause
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 import logging
 from numbers import Integral, Real
@@ -17,14 +17,18 @@ from os.path import exists, isdir, join
 import numpy as np
 from joblib import Memory
 
-from ..utils import Bunch
-from ..utils._param_validation import Hidden, Interval, StrOptions, validate_params
-from ..utils.fixes import tarfile_extractall
-from ._base import (
+from sklearn.datasets._base import (
     RemoteFileMetadata,
     _fetch_remote,
     get_data_home,
     load_descr,
+)
+from sklearn.utils import Bunch
+from sklearn.utils._param_validation import (
+    Hidden,
+    Interval,
+    StrOptions,
+    validate_params,
 )
 
 logger = logging.getLogger(__name__)
@@ -118,7 +122,8 @@ def _check_fetch_lfw(
 
         logger.debug("Decompressing the data archive to %s", data_folder_path)
         with tarfile.open(archive_path, "r:gz") as fp:
-            tarfile_extractall(fp, path=lfw_home)
+            fp.extractall(path=lfw_home, filter="data")
+
         remove(archive_path)
 
     return lfw_home, data_folder_path
@@ -168,13 +173,14 @@ def _load_imgs(file_paths, slice_, color, resize):
 
         # Checks if jpeg reading worked. Refer to issue #3594 for more
         # details.
-        pil_img = Image.open(file_path)
-        pil_img = pil_img.crop(
-            (w_slice.start, h_slice.start, w_slice.stop, h_slice.stop)
-        )
-        if resize is not None:
-            pil_img = pil_img.resize((w, h))
-        face = np.asarray(pil_img, dtype=np.float32)
+
+        with Image.open(file_path) as pil_img:
+            pil_img = pil_img.crop(
+                (w_slice.start, h_slice.start, w_slice.stop, h_slice.stop)
+            )
+            if resize is not None:
+                pil_img = pil_img.resize((w, h))
+            face = np.asarray(pil_img, dtype=np.float32)
 
         if face.ndim == 0:
             raise RuntimeError(
@@ -299,7 +305,7 @@ def fetch_lfw_people(
         Ratio used to resize the each face picture. If `None`, no resizing is
         performed.
 
-    min_faces_per_person : int, default=None
+    min_faces_per_person : int, default=0
         The extracted dataset will only retain pictures of people that have at
         least `min_faces_per_person` different pictures.
 
@@ -321,8 +327,6 @@ def fetch_lfw_people(
         If True, returns ``(dataset.data, dataset.target)`` instead of a Bunch
         object. See below for more information about the `dataset.data` and
         `dataset.target` object.
-
-        .. versionadded:: 0.20
 
     n_retries : int, default=3
         Number of retries when HTTP errors are encountered.
@@ -362,8 +366,6 @@ def fetch_lfw_people(
         shape (n_samples, n_features) with each row representing one
         sample and each column representing the features. The second
         ndarray of shape (n_samples,) containing the target samples.
-
-        .. versionadded:: 0.20
 
     Examples
     --------
@@ -469,7 +471,7 @@ def _fetch_lfw_pairs(
     n_faces = shape.pop(0)
     shape.insert(0, 2)
     shape.insert(0, n_faces // 2)
-    pairs.shape = shape
+    pairs = pairs.reshape(shape)
 
     return pairs, target, np.array(["Different persons", "Same person"])
 
@@ -511,11 +513,11 @@ def fetch_lfw_pairs(
     Features            real, between 0 and 255
     =================   =======================
 
-    In the official `README.txt`_ this task is described as the
-    "Restricted" task.  As I am not sure as to implement the
-    "Unrestricted" variant correctly, I left it as unsupported for now.
-
-      .. _`README.txt`: http://vis-www.cs.umass.edu/lfw/README.txt
+    In the `original paper <https://people.cs.umass.edu/~elm/papers/lfw.pdf>`_
+    the "pairs" version corresponds to the "restricted task", where
+    the experimenter should not use the name of a person to infer
+    the equivalence or non-equivalence of two face images that
+    are not explicitly given in the training set.
 
     The original images are 250 x 250 pixels, but the default slice and resize
     arguments reduce them to 62 x 47.
@@ -595,7 +597,7 @@ def fetch_lfw_pairs(
     >>> from sklearn.datasets import fetch_lfw_pairs
     >>> lfw_pairs_train = fetch_lfw_pairs(subset='train')
     >>> list(lfw_pairs_train.target_names)
-    ['Different persons', 'Same person']
+    [np.str_('Different persons'), np.str_('Same person')]
     >>> lfw_pairs_train.pairs.shape
     (2200, 2, 62, 47)
     >>> lfw_pairs_train.data.shape

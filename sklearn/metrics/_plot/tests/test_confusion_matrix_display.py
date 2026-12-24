@@ -5,6 +5,7 @@ from numpy.testing import (
     assert_array_equal,
 )
 
+from sklearn.base import clone
 from sklearn.compose import make_column_transformer
 from sklearn.datasets import make_classification
 from sklearn.exceptions import NotFittedError
@@ -13,12 +14,6 @@ from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC, SVR
-
-# TODO: Remove when https://github.com/numpy/numpy/issues/14397 is resolved
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:In future, it will be an error for 'np.bool_':DeprecationWarning:"
-    "matplotlib.*"
-)
 
 
 def test_confusion_matrix_display_validation(pyplot):
@@ -281,6 +276,7 @@ def test_confusion_matrix_contrast(pyplot):
 )
 def test_confusion_matrix_pipeline(pyplot, clf):
     """Check the behaviour of the plotting with more complex pipeline."""
+    clf = clone(clf)
     n_classes = 5
     X, y = make_classification(
         n_samples=100, n_informative=5, n_classes=n_classes, random_state=0

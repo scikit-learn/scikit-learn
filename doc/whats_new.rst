@@ -15,6 +15,11 @@ Changelogs and release notes for all scikit-learn releases are linked in this pa
 .. toctree::
    :maxdepth: 2
 
+   whats_new/v1.11.rst
+   whats_new/v1.10.rst
+   whats_new/v1.9.rst
+   whats_new/v1.8.rst
+   whats_new/v1.7.rst
    whats_new/v1.6.rst
    whats_new/v1.5.rst
    whats_new/v1.4.rst

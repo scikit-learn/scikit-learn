@@ -4,17 +4,19 @@
 channels:
   - conda-forge
 dependencies:
-  - python=3.9
+  - python=3.14
   - numpy
   - blas
   - scipy
-  - cython
+  - cython!=3.2.6,!=3.2.7,!=3.2.8,!=3.2.9
   - joblib
+  - narwhals
   - threadpoolctl
   - matplotlib
   - pandas
+  - rich
   - pyamg
-  - pytest<8
+  - pytest
   - pytest-xdist
   - pillow
   - pip
@@ -28,7 +30,6 @@ dependencies:
   - sphinx-gallery
   - sphinx-copybutton
   - numpydoc
-  - sphinx-prompt
   - plotly
   - polars
   - pooch
@@ -36,8 +37,6 @@ dependencies:
   - sphinx-remove-toctrees
   - sphinx-design
   - pydata-sphinx-theme
-  - pip
-  - pip:
-    - jupyterlite-sphinx
-    - jupyterlite-pyodide-kernel
-    - sphinxcontrib-sass
+  - towncrier
+  - jupyterlite-sphinx<0.23
+  - jupyterlite-pyodide-kernel

@@ -1,22 +1,28 @@
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
+
 import numbers
 import sys
 import warnings
-from collections import UserList
 from itertools import compress, islice
 
+import narwhals.stable.v2 as nw
 import numpy as np
 from scipy.sparse import issparse
 
-from ._array_api import _is_numpy_namespace, get_namespace
-from ._param_validation import Interval, validate_params
-from .extmath import _approximate_mode
-from .validation import (
+from sklearn.utils._array_api import (
+    _is_numpy_namespace,
+    get_namespace,
+    get_namespace_and_device,
+    move_to,
+)
+from sklearn.utils._dataframe import is_pyarrow_data
+from sklearn.utils._param_validation import Interval, validate_params
+from sklearn.utils.extmath import _approximate_mode
+from sklearn.utils.fixes import SCIPY_VERSION_BELOW_1_12
+from sklearn.utils.validation import (
+    _check_sample_weight,
     _is_arraylike_not_scalar,
-    _is_pandas_df,
-    _is_pandas_df_or_series,
-    _is_polars_df,
-    _is_polars_df_or_series,
-    _use_interchange_protocol,
     check_array,
     check_consistent_length,
     check_random_state,
@@ -25,14 +31,66 @@ from .validation import (
 
 def _array_indexing(array, key, key_dtype, axis):
     """Index an array or scipy.sparse consistently across NumPy version."""
-    xp, is_array_api = get_namespace(array)
+    xp, is_array_api, device = get_namespace_and_device(array)
     if is_array_api:
-        return xp.take(array, key, axis=axis)
-    if issparse(array) and key_dtype == "bool":
-        key = np.asarray(key)
+        if hasattr(key, "shape"):
+            key = move_to(key, xp=xp, device=device)
+        elif isinstance(key, (int, slice)):
+            # Passthrough for valid __getitem__ inputs as noted in the array
+            # API spec.
+            pass
+        else:
+            key = xp.asarray(key, device=device)
+
+        if hasattr(key, "dtype"):
+            if xp.isdtype(key.dtype, "integral"):
+                return xp.take(array, key, axis=axis)
+            elif xp.isdtype(key.dtype, "bool"):
+                # Array API does not support boolean indexing for n-dim arrays
+                # yet hence the need to turn to equivalent integer indexing.
+                indices = xp.arange(array.shape[axis], device=device)
+                return xp.take(array, indices[key], axis=axis)
+
+    if issparse(array):
+        if key_dtype == "bool":
+            key = np.asarray(key)
+        elif SCIPY_VERSION_BELOW_1_12:
+            if isinstance(key, numbers.Integral):
+                key = [key]
     if isinstance(key, tuple):
         key = list(key)
     return array[key, ...] if axis == 0 else array[:, key]
+
+
+def _narwhals_indexing(X, key, key_dtype, axis):
+    """Index a narwhals dataframe or series."""
+    X = nw.from_native(X, allow_series=True)
+    if not (isinstance(key, (list, slice)) or key is None):
+        # Note that at least tuples should be converted to either list or ndarray as
+        # tuples in __getitem__ are special: x[(1, 2)] is equal to x[1, 2].
+        # Also, not all backends of narwhals support ndarray, but all support lists.
+        key = np.asarray(key).tolist()
+
+    if axis == 1:
+        if key_dtype == "bool":
+            subset = X.select(col for (col, select) in zip(X.columns, key) if select)
+            return subset.to_native()
+        return X[:, key].to_native()
+
+    # From here on axis == 0:
+    if key_dtype == "bool":
+        X_indexed = X.filter(key)
+    else:
+        X_indexed = X[key]
+
+    if np.isscalar(key):
+        if len(X.shape) <= 1:
+            return X_indexed
+        # TODO: `X_indexed` is a DataFrame with a single row; we return a Series to be
+        # consistent with pandas. Narwhals would return a dataframe which is
+        # advantageous if the columns have different dtypes.
+        return np.array([col.item(0) for col in X_indexed.iter_columns()])
+    return X_indexed.to_native()
 
 
 def _pandas_indexing(X, key, key_dtype, axis):
@@ -58,37 +116,8 @@ def _list_indexing(X, key, key_dtype):
     if key_dtype == "bool":
         # key is a boolean array-like
         return list(compress(X, key))
-    # key is a integer array-like of key
+    # key is an integer array-like of key
     return [X[idx] for idx in key]
-
-
-def _polars_indexing(X, key, key_dtype, axis):
-    """Indexing X with polars interchange protocol."""
-    # Polars behavior is more consistent with lists
-    if isinstance(key, np.ndarray):
-        # Convert each element of the array to a Python scalar
-        key = key.tolist()
-    elif not (np.isscalar(key) or isinstance(key, slice)):
-        key = list(key)
-
-    if axis == 1:
-        # Here we are certain to have a polars DataFrame; which can be indexed with
-        # integer and string scalar, and list of integer, string and boolean
-        return X[:, key]
-
-    if key_dtype == "bool":
-        # Boolean mask can be indexed in the same way for Series and DataFrame (axis=0)
-        return X.filter(key)
-
-    # Integer scalar and list of integer can be indexed in the same way for Series and
-    # DataFrame (axis=0)
-    X_indexed = X[key]
-    if np.isscalar(key) and len(X.shape) == 2:
-        # `X_indexed` is a DataFrame with a single row; we return a Series to be
-        # consistent with pandas
-        pl = sys.modules["polars"]
-        return pl.Series(X_indexed.row(0))
-    return X_indexed
 
 
 def _determine_key_type(key, accept_slice=True):
@@ -145,9 +174,7 @@ def _determine_key_type(key, accept_slice=True):
         if key_start_type is not None:
             return key_start_type
         return key_stop_type
-    # TODO(1.9) remove UserList when the force_int_remainder_cols param
-    # of ColumnTransformer is removed
-    if isinstance(key, (list, tuple, UserList)):
+    if isinstance(key, (list, tuple)):
         unique_key = set(key)
         key_type = {_determine_key_type(elt) for elt in unique_key}
         if not key_type:
@@ -175,18 +202,16 @@ def _determine_key_type(key, accept_slice=True):
     raise ValueError(err_msg)
 
 
-def _safe_indexing(X, indices, *, axis=0):
-    """Return rows, items or columns of `X` using indices.
+def safe_indexing(X, indices, *, axis=0):
+    """Return rows, items or columns of X using indices.
 
-    .. warning::
-
-        This utility is documented, but **private**. This means that
-        backward compatibility might be broken without any deprecation
-        cycle.
+    .. versionadded:: 1.10
+       Previously available as `_safe_indexing`, which remains as an alias
+       for now but will be deprecated in 1.14 and removed in 1.15.
 
     Parameters
     ----------
-    X : array-like, sparse matrix, dataframe, series
+    X : array-like, sparse-matrix, list, pandas.DataFrame, pandas.Series
         Data from which to sample rows, items or columns. `list` are only
         supported when `axis=0`.
     indices : bool, int, str, slice, array-like
@@ -219,11 +244,11 @@ def _safe_indexing(X, indices, *, axis=0):
     Examples
     --------
     >>> import numpy as np
-    >>> from sklearn.utils import _safe_indexing
+    >>> from sklearn.utils import safe_indexing
     >>> data = np.array([[1, 2], [3, 4], [5, 6]])
-    >>> _safe_indexing(data, 0, axis=0)  # select the first row
+    >>> safe_indexing(data, 0, axis=0)  # select the first row
     array([1, 2])
-    >>> _safe_indexing(data, 0, axis=1)  # select the first column
+    >>> safe_indexing(data, 0, axis=1)  # select the first column
     array([1, 3, 5])
     """
     if indices is None:
@@ -238,184 +263,104 @@ def _safe_indexing(X, indices, *, axis=0):
     indices_dtype = _determine_key_type(indices)
 
     if axis == 0 and indices_dtype == "str":
-        raise ValueError("String indexing is not supported with 'axis=0'")
+        raise ValueError(
+            f"String indexing (indices={indices}) is not supported with 'axis=0'. "
+            "Did you mean to use axis=1 for column selection?"
+        )
 
     if axis == 1 and isinstance(X, list):
         raise ValueError("axis=1 is not supported for lists")
 
-    if axis == 1 and hasattr(X, "shape") and len(X.shape) != 2:
+    if axis == 1 and (ndim := len(getattr(X, "shape", [0]))) != 2:
         raise ValueError(
             "'X' should be a 2D NumPy array, 2D sparse matrix or "
             "dataframe when indexing the columns (i.e. 'axis=1'). "
-            "Got {} instead with {} dimension(s).".format(type(X), len(X.shape))
+            f"Got {type(X)} instead with {ndim} dimension(s)."
         )
 
     if (
         axis == 1
         and indices_dtype == "str"
-        and not (_is_pandas_df(X) or _use_interchange_protocol(X))
+        and not (
+            nw.dependencies.is_into_dataframe(X) or nw.dependencies.is_into_series(X)
+        )
     ):
         raise ValueError(
             "Specifying the columns using strings is only supported for dataframes."
         )
 
     if hasattr(X, "iloc"):
-        # TODO: we should probably use _is_pandas_df_or_series(X) instead but this
-        # would require updating some tests such as test_train_test_split_mock_pandas.
+        # TODO: we should probably use is_pandas_df_or_series(X) instead but:
+        # 1) Currently, it (probably) works for dataframes compliant to pandas' API.
+        # 2) Updating would require updating some tests such as
+        #    test_train_test_split_mock_pandas.
+        # 3) Should also work with _narwhals_indexing, but
+        #    test_safe_indexing_pandas_no_settingwithcopy_warning does not pass.
         return _pandas_indexing(X, indices, indices_dtype, axis=axis)
-    elif _is_polars_df_or_series(X):
-        return _polars_indexing(X, indices, indices_dtype, axis=axis)
-    elif hasattr(X, "shape"):
+    elif nw.dependencies.is_into_dataframe(X) or nw.dependencies.is_into_series(X):
+        return _narwhals_indexing(X, indices, indices_dtype, axis=axis)
+    elif is_pyarrow_data(X):
+        # Narwhals Series are backed by ChunkedArray, not Array.
+        # To reuse `_narwhals_indexing`, we temporarily convert to `ChunkedArray`.
+        pa = sys.modules["pyarrow"]
+        X = pa.chunked_array(X)
+        ret = _narwhals_indexing(X, indices, indices_dtype, axis=axis)
+        if isinstance(ret, pa.ChunkedArray):
+            return ret.combine_chunks()
+        return ret
+    if hasattr(X, "shape"):
         return _array_indexing(X, indices, indices_dtype, axis=axis)
     else:
         return _list_indexing(X, indices, indices_dtype)
 
 
-def _safe_assign(X, values, *, row_indexer=None, column_indexer=None):
-    """Safe assignment to a 2-dimensional `X` by indices.
+# Many third-party libraries import `_safe_indexing` from `sklearn.utils`, keep it
+# working without warnings for a few releases so that they can switch to
+# `safe_indexing`.
+# TODO(1.14): deprecate `_safe_indexing` (raise a FutureWarning when called).
+# TODO(1.15): remove `_safe_indexing`.
+_safe_indexing = safe_indexing
 
-    This returns the updated `X` after assigning `values`. However, there is no
-    guarantee whether `X` will be modified in-place.
+
+def _safe_assign(X, values, *, row_indexer=None, column_indexer=None):
+    """Safe assignment to a numpy array, sparse matrix, or pandas dataframe.
 
     Parameters
     ----------
-    X : ndarray, sparse matrix, dataframe
+    X : {ndarray, sparse-matrix, dataframe}
         Array to be modified. It is expected to be 2-dimensional.
 
-    values : scalar or array-like
+    values : ndarray
         The values to be assigned to `X`.
 
-        - If both `row_indexer` and `column_indexer` are scalars, it should be scalar.
-        - If one of `row_indexer` or `column_indexer` is scalar, it should be
-          1-dimensional with the corresponding shape or scalar that will be broadcasted.
-        - Otherwise, it should be 2-dimensional with the corresponding shape or scalar
-          that will be broadcasted.
-
-    row_indexer : scalar or array-like, dtype={int, bool}, default=None
+    row_indexer : array-like, dtype={int, bool}, default=None
         A 1-dimensional array to select the rows of interest. If `None`, all
         rows are selected.
 
-    column_indexer : scalar or array-like, dtype={int, bool}, default=None
+    column_indexer : array-like, dtype={int, bool}, default=None
         A 1-dimensional array to select the columns of interest. If `None`, all
         columns are selected.
     """
-    if len(X.shape) != 2:
-        raise ValueError(
-            f"Only 2D containers are supported; got shape {X.shape} instead."
-        )
-
-    if _is_pandas_df(X):
-        return _safe_assign_pandas(X, values, row_indexer, column_indexer)
-    elif _is_polars_df(X):
-        return _safe_assign_polars(X, values, row_indexer, column_indexer)
-    else:  # numpy array or sparse container
-        return _safe_assign_array(X, values, row_indexer, column_indexer)
-
-
-def _safe_assign_array(X, values, row_indexer, column_indexer):
-    """Helper for `_safe_assign` when `X` is numpy array or sparse container."""
-    if np.isscalar(column_indexer) and np.isscalar(row_indexer):
-        X[row_indexer, column_indexer] = values
-        return X
-
-    if np.isscalar(column_indexer):
-        column_indexer = [column_indexer]
-        if not np.isscalar(values):
-            values = np.asarray(values)[:, None]
-    elif np.isscalar(row_indexer):
-        row_indexer = [row_indexer]
-        if not np.isscalar(values):
-            values = np.asarray(values)[None, :]
-
-    if row_indexer is None and column_indexer is None:
-        X[:, :] = values
-    elif row_indexer is None:  # `column_indexer` is not None
-        X[:, column_indexer] = values
-    elif column_indexer is None:  # `row_indexer` is not None
-        X[row_indexer, :] = values
-    else:  # both `row_indexer` and `column_indexer` are not None
-        X[np.ix_(row_indexer, column_indexer)] = values
-    return X
-
-
-def _safe_assign_pandas(X, values, row_indexer, column_indexer):
-    """Helper for `_safe_assign` when `X` is pandas dataframe."""
-    row_indexer = slice(None) if row_indexer is None else row_indexer
-    column_indexer = slice(None) if column_indexer is None else column_indexer
-
-    # pandas may match index when using `iloc` to set values on certain platforms;
-    # we want to avoid this behavior and behave as if `values` is just an array
-    if _is_pandas_df_or_series(values):
-        values = values.values
-
-    with warnings.catch_warnings():
-        # pandas >= 1.5 raises a warning when using iloc to set values in a column
-        # that does not have the same type as the column being set. It happens
-        # for instance when setting a categorical column with a string.
-        # In the future the behavior won't change and the warning should disappear.
-        # TODO(1.3): check if the warning is still raised or remove the filter.
-        warnings.simplefilter("ignore", FutureWarning)
-        X.iloc[row_indexer, column_indexer] = values
-    return X
-
-
-def _safe_assign_polars(X, values, row_indexer, column_indexer):
-    """Helper for `_safe_assign` when `X` is polars dataframe."""
-    pl = sys.modules["polars"]
-    row_indices = np.arange(X.shape[0])[
-        slice(None) if row_indexer is None else row_indexer
-    ]
-
-    if np.isscalar(column_indexer):
-        if row_indexer is None and isinstance(values, pl.Series):
-            # Assigning a categorical series to a column of a dataframe does not
-            # work with the normal assignment method below; in fact with the current
-            # implementation it does not work except for the case of setting a whole
-            # column which is this special case
-            X.replace_column(column_indexer, values)
-        elif np.isscalar(row_indexer):
-            X[int(row_indices), column_indexer] = values
-        else:
-            X[row_indices, column_indexer] = values
-        return X
-
-    row_indices = np.atleast_1d(row_indices)
+    row_indexer = slice(None, None, None) if row_indexer is None else row_indexer
     column_indexer = (
-        slice(None) if column_indexer is None else np.atleast_1d(column_indexer)
+        slice(None, None, None) if column_indexer is None else column_indexer
     )
-    column_indices = np.asarray(X.columns)[column_indexer]
 
-    if np.isscalar(values):
-
-        def get_expr(vals, col):
-            expr = pl
-            for row_ind in row_indices:
-                expr = expr.when(index=row_ind).then(values)
-            return expr.otherwise(pl.col(col)).alias(col)
-
-        expressions = (get_expr(None, col) for col in column_indices)
-    else:
-
-        def get_expr(vals, col):
-            expr = pl
-            # TODO: `strict=True` when minimum supported Python version is 3.10
-            for val, row_ind in zip(vals, row_indices):
-                expr = expr.when(index=row_ind).then(val)
-            return expr.otherwise(pl.col(col)).alias(col)
-
-        # TODO: `strict=True` when minimum supported Python version is 3.10
-        expressions = (
-            get_expr(vals, col)
-            for vals, col in zip(np.atleast_2d(values).T, column_indices)
-        )
-
-    return X.with_columns(X.with_row_index().select(expressions))
+    if hasattr(X, "iloc"):  # pandas dataframe
+        with warnings.catch_warnings():
+            # pandas raises a warning when using iloc to set values in a column
+            # that does not have the same type as the column being set.
+            # That warning will be an error in a future pandas release.
+            warnings.simplefilter("ignore", FutureWarning)
+            X.iloc[row_indexer, column_indexer] = values
+    else:  # numpy array or sparse matrix
+        X[row_indexer, column_indexer] = values
 
 
 def _get_column_indices_for_bool_or_int(key, n_columns):
     # Convert key into list of positive integer indexes
     try:
-        idx = _safe_indexing(np.arange(n_columns), key)
+        idx = safe_indexing(np.arange(n_columns), key)
     except IndexError as e:
         raise ValueError(
             f"all features must be in [0, {n_columns - 1}] or [-{n_columns}, 0]"
@@ -427,72 +372,34 @@ def _get_column_indices(X, key):
     """Get feature column indices for input data X and key.
 
     For accepted values of `key`, see the docstring of
-    :func:`_safe_indexing`.
+    :func:`safe_indexing`.
     """
     key_dtype = _determine_key_type(key)
-    if _use_interchange_protocol(X):
-        return _get_column_indices_interchange(X.__dataframe__(), key, key_dtype)
 
-    n_columns = X.shape[1]
+    if nw.dependencies.is_into_dataframe(X):
+        # Note: narwhals raises DuplicateError if column names are not unique.
+        df_nw = nw.from_native(X)
+        n_columns = df_nw.shape[1]
+        column_names = df_nw.columns
+    else:
+        n_columns = X.shape[1]
+        column_names = None
+
     if isinstance(key, (list, tuple)) and not key:
         # we get an empty list
         return []
     elif key_dtype in ("bool", "int"):
         return _get_column_indices_for_bool_or_int(key, n_columns)
     else:
-        try:
-            all_columns = X.columns
-        except AttributeError:
+        if column_names is None:
             raise ValueError(
                 "Specifying the columns using strings is only supported for dataframes."
             )
-        if isinstance(key, str):
-            columns = [key]
-        elif isinstance(key, slice):
-            start, stop = key.start, key.stop
-            if start is not None:
-                start = all_columns.get_loc(start)
-            if stop is not None:
-                # pandas indexing with strings is endpoint included
-                stop = all_columns.get_loc(stop) + 1
-            else:
-                stop = n_columns + 1
-            return list(islice(range(n_columns), start, stop))
-        else:
-            columns = list(key)
-
-        try:
-            column_indices = []
-            for col in columns:
-                col_idx = all_columns.get_loc(col)
-                if not isinstance(col_idx, numbers.Integral):
-                    raise ValueError(
-                        f"Selected columns, {columns}, are not unique in dataframe"
-                    )
-                column_indices.append(col_idx)
-
-        except KeyError as e:
-            raise ValueError("A given column is not a column of the dataframe") from e
-
-        return column_indices
-
-
-def _get_column_indices_interchange(X_interchange, key, key_dtype):
-    """Same as _get_column_indices but for X with __dataframe__ protocol."""
-
-    n_columns = X_interchange.num_columns()
-
-    if isinstance(key, (list, tuple)) and not key:
-        # we get an empty list
-        return []
-    elif key_dtype in ("bool", "int"):
-        return _get_column_indices_for_bool_or_int(key, n_columns)
-    else:
-        column_names = list(X_interchange.column_names())
 
         if isinstance(key, slice):
             if key.step not in [1, None]:
                 raise NotImplementedError("key.step must be 1 or None")
+
             start, stop = key.start, key.stop
             if start is not None:
                 start = column_names.index(start)
@@ -502,13 +409,14 @@ def _get_column_indices_interchange(X_interchange, key, key_dtype):
             else:
                 stop = n_columns + 1
             return list(islice(range(n_columns), start, stop))
-
-        selected_columns = [key] if np.isscalar(key) else key
-
-        try:
-            return [column_names.index(col) for col in selected_columns]
-        except ValueError as e:
-            raise ValueError("A given column is not a column of the dataframe") from e
+        else:
+            selected_columns = [key] if np.isscalar(key) else key
+            try:
+                return [column_names.index(col) for col in selected_columns]
+            except ValueError as e:
+                missing = {*selected_columns} - {*column_names}
+                msg = f"Some column names are not columns of the dataframe: {missing}"
+                raise ValueError(msg) from e
 
 
 @validate_params(
@@ -517,10 +425,18 @@ def _get_column_indices_interchange(X_interchange, key, key_dtype):
         "n_samples": [Interval(numbers.Integral, 1, None, closed="left"), None],
         "random_state": ["random_state"],
         "stratify": ["array-like", "sparse matrix", None],
+        "sample_weight": ["array-like", None],
     },
     prefer_skip_nested_validation=True,
 )
-def resample(*arrays, replace=True, n_samples=None, random_state=None, stratify=None):
+def resample(
+    *arrays,
+    replace=True,
+    n_samples=None,
+    random_state=None,
+    stratify=None,
+    sample_weight=None,
+):
     """Resample arrays or sparse matrices in a consistent way.
 
     The default strategy implements one step of the bootstrapping
@@ -534,7 +450,10 @@ def resample(*arrays, replace=True, n_samples=None, random_state=None, stratify=
         sparse matrices with consistent first dimension.
 
     replace : bool, default=True
-        Implements resampling with replacement. If False, this will implement
+        Implements resampling with replacement. It must be set to True
+        whenever sampling with non-uniform weights: a few data points with very large
+        weights are expected to be sampled several times with probability to preserve
+        the distribution induced by the weights. If False, this will implement
         (sliced) random permutations.
 
     n_samples : int, default=None
@@ -553,6 +472,13 @@ def resample(*arrays, replace=True, n_samples=None, random_state=None, stratify=
             (n_samples, n_outputs), default=None
         If not None, data is split in a stratified fashion, using this as
         the class labels.
+
+    sample_weight : array-like of shape (n_samples,), default=None
+        Contains weight values to be associated with each sample. Values are
+        normalized to sum to one and interpreted as probability for sampling
+        each data point.
+
+        .. versionadded:: 1.7
 
     Returns
     -------
@@ -573,8 +499,8 @@ def resample(*arrays, replace=True, n_samples=None, random_state=None, stratify=
       >>> X = np.array([[1., 0.], [2., 1.], [0., 0.]])
       >>> y = np.array([0, 1, 2])
 
-      >>> from scipy.sparse import coo_matrix
-      >>> X_sparse = coo_matrix(X)
+      >>> from scipy.sparse import coo_array
+      >>> X_sparse = coo_array(X)
 
       >>> from sklearn.utils import resample
       >>> X, X_sparse, y = resample(X, X_sparse, y, random_state=0)
@@ -584,8 +510,8 @@ def resample(*arrays, replace=True, n_samples=None, random_state=None, stratify=
              [1., 0.]])
 
       >>> X_sparse
-      <3x2 sparse matrix of type '<... 'numpy.float64'>'
-          with 4 stored elements in Compressed Sparse Row format>
+      <Compressed Sparse Row sparse array of dtype 'float64'
+          with 4 stored elements and shape (3, 2)>
 
       >>> X_sparse.toarray()
       array([[1., 0.],
@@ -624,9 +550,29 @@ def resample(*arrays, replace=True, n_samples=None, random_state=None, stratify=
 
     check_consistent_length(*arrays)
 
+    if sample_weight is not None and not replace:
+        raise NotImplementedError(
+            "Resampling with sample_weight is only implemented for replace=True."
+        )
+    if sample_weight is not None and stratify is not None:
+        raise NotImplementedError(
+            "Resampling with sample_weight is only implemented for stratify=None."
+        )
     if stratify is None:
         if replace:
-            indices = random_state.randint(0, n_samples, size=(max_n_samples,))
+            if sample_weight is not None:
+                sample_weight = _check_sample_weight(
+                    sample_weight, first, dtype=np.float64
+                )
+                p = sample_weight / sample_weight.sum()
+            else:
+                p = None
+            indices = random_state.choice(
+                n_samples,
+                size=max_n_samples,
+                p=p,
+                replace=True,
+            )
         else:
             indices = np.arange(n_samples)
             random_state.shuffle(indices)
@@ -662,7 +608,7 @@ def resample(*arrays, replace=True, n_samples=None, random_state=None, stratify=
 
     # convert sparse matrices to CSR for row-based indexing
     arrays = [a.tocsr() if issparse(a) else a for a in arrays]
-    resampled_arrays = [_safe_indexing(a, indices) for a in arrays]
+    resampled_arrays = [safe_indexing(a, indices) for a in arrays]
     if len(resampled_arrays) == 1:
         # syntactic sugar for the unit argument case
         return resampled_arrays[0]
@@ -711,8 +657,8 @@ def shuffle(*arrays, random_state=None, n_samples=None):
       >>> X = np.array([[1., 0.], [2., 1.], [0., 0.]])
       >>> y = np.array([0, 1, 2])
 
-      >>> from scipy.sparse import coo_matrix
-      >>> X_sparse = coo_matrix(X)
+      >>> from scipy.sparse import coo_array
+      >>> X_sparse = coo_array(X)
 
       >>> from sklearn.utils import shuffle
       >>> X, X_sparse, y = shuffle(X, X_sparse, y, random_state=0)
@@ -722,8 +668,8 @@ def shuffle(*arrays, random_state=None, n_samples=None):
              [1., 0.]])
 
       >>> X_sparse
-      <3x2 sparse matrix of type '<... 'numpy.float64'>'
-          with 3 stored elements in Compressed Sparse Row format>
+      <Compressed Sparse Row sparse array of dtype 'float64'
+          with 3 stored elements and shape (3, 2)>
 
       >>> X_sparse.toarray()
       array([[0., 0.],

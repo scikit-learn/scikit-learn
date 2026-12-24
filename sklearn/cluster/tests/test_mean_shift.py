@@ -3,8 +3,6 @@ Testing for mean shift clustering methods
 
 """
 
-import warnings
-
 import numpy as np
 import pytest
 
@@ -78,7 +76,10 @@ def test_mean_shift(
     assert cluster_centers.dtype == global_dtype
 
 
-def test_parallel(global_dtype):
+# TODO: remove mark once loky bug is fixed:
+# https://github.com/joblib/loky/issues/458
+@pytest.mark.thread_unsafe
+def test_parallel(global_dtype, global_random_seed):
     centers = np.array([[1, 1], [-1, -1], [1, -1]]) + 10
     X, _ = make_blobs(
         n_samples=50,
@@ -86,7 +87,7 @@ def test_parallel(global_dtype):
         centers=centers,
         cluster_std=0.4,
         shuffle=True,
-        random_state=11,
+        random_state=global_random_seed,
     )
 
     X = X.astype(global_dtype, copy=False)
@@ -163,7 +164,7 @@ def test_bin_seeds(global_dtype):
 
     # With a bin size of 0.01 and min_bin_freq of 1, 6 bins should be found
     # we bail and use the whole data here.
-    with warnings.catch_warnings(record=True):
+    with pytest.warns(UserWarning, match="Binning data failed"):
         test_bins = get_bin_seeds(X, 0.01, 1)
     assert_allclose(test_bins, X)
 

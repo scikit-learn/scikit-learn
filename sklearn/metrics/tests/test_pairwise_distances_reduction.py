@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 from scipy.spatial.distance import cdist
 
-from sklearn import _threadpool_controller
 from sklearn.metrics import euclidean_distances, pairwise_distances
 from sklearn.metrics._pairwise_distances_reduction import (
     ArgKmin,
@@ -15,14 +14,17 @@ from sklearn.metrics._pairwise_distances_reduction import (
     BaseDistancesReductionDispatcher,
     RadiusNeighbors,
     RadiusNeighborsClassMode,
+    _base,
     sqeuclidean_row_norms,
 )
+from sklearn.utils._openmp_helpers import _openmp_effective_n_threads
 from sklearn.utils._testing import (
     assert_allclose,
     assert_array_equal,
     create_memmap_backed_data,
 )
 from sklearn.utils.fixes import CSR_CONTAINERS
+from sklearn.utils.parallel import _get_threadpool_controller
 
 # Common supported metric between scipy.spatial.distance.cdist
 # and BaseDistanceReductionDispatcher.
@@ -228,9 +230,9 @@ def _non_trivial_radius(
     # on average. Yielding too many results would make the test slow (because
     # checking the results is expensive for large result sets), yielding 0 most
     # of the time would make the test useless.
-    assert (
-        precomputed_dists is not None or metric is not None
-    ), "Either metric or precomputed_dists must be provided."
+    assert precomputed_dists is not None or metric is not None, (
+        "Either metric or precomputed_dists must be provided."
+    )
 
     if precomputed_dists is None:
         assert X is not None
@@ -1200,7 +1202,7 @@ def test_n_threads_agnosticism(
         **compute_parameters,
     )
 
-    with _threadpool_controller.limit(limits=1, user_api="openmp"):
+    with _get_threadpool_controller().limit(limits=1, user_api="openmp"):
         dist, indices = Dispatcher.compute(
             X,
             Y,
@@ -1213,6 +1215,32 @@ def test_n_threads_agnosticism(
     ASSERT_RESULT[(Dispatcher, dtype)](
         ref_dist, dist, ref_indices, indices, **check_parameters
     )
+
+
+@pytest.mark.parametrize("metric", ["euclidean", "manhattan"])
+def test_argkmin_n_threads_under_blas_limit(metric, monkeypatch):
+    """Check that ArgKmin uses the number of OpenMP threads of the caller.
+
+    ArgKmin limits BLAS to sequential calls. With OpenBLAS's OpenMP threading layer,
+    `limits=1, user_api="blas"` also sets the number of OpenMP threads to 1.
+    """
+    n_threads_seen = []
+
+    def spy_openmp_effective_n_threads(*args, **kwargs):
+        n_threads = _openmp_effective_n_threads(*args, **kwargs)
+        n_threads_seen.append(n_threads)
+        return n_threads
+
+    monkeypatch.setattr(
+        _base, "_openmp_effective_n_threads", spy_openmp_effective_n_threads
+    )
+    X = np.random.RandomState(0).rand(100, 10)
+
+    with _get_threadpool_controller().limit(limits=2, user_api="openmp"):
+        expected_n_threads = _openmp_effective_n_threads()
+        ArgKmin.compute(X, X, k=3, metric=metric)
+
+    assert n_threads_seen == [expected_n_threads]
 
 
 @pytest.mark.parametrize(

@@ -14,12 +14,8 @@ script :ref:`sphx_glr_auto_examples_text_plot_document_clustering.py`.
 
 """
 
-# Author: Peter Prettenhofer <peter.prettenhofer@gmail.com>
-#         Olivier Grisel <olivier.grisel@ensta.org>
-#         Mathieu Blondel <mathieu@mblondel.org>
-#         Arturo Amor <david-arturo.amor-quiroz@inria.fr>
-#         Lars Buitinck
-# License: BSD 3 clause
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 
 # %%
@@ -371,7 +367,7 @@ from sklearn.svm import LinearSVC
 
 results = []
 for clf, name in (
-    (LogisticRegression(C=5, max_iter=1000), "Logistic Regression"),
+    (LogisticRegression(alpha=0.1, max_iter=1000), "Logistic Regression"),
     (RidgeClassifier(alpha=1.0, solver="sparse_cg"), "Ridge Classifier"),
     (KNeighborsClassifier(n_neighbors=100), "kNN"),
     (RandomForestClassifier(), "Random Forest"),

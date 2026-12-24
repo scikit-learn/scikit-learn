@@ -5,14 +5,8 @@ a base estimator to be provided in their constructor. The meta-estimator
 extends single output estimators to multioutput estimators.
 """
 
-# Author: Tim Head <betatim@gmail.com>
-# Author: Hugo Bowne-Anderson <hugobowne@gmail.com>
-# Author: Chris Rivera <chris.richard.rivera@gmail.com>
-# Author: Michael Williamson
-# Author: James Ashton Nichols <james.ashton.nichols@gmail.com>
-#
-# License: BSD 3 clause
-
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 from abc import ABCMeta, abstractmethod
 from numbers import Integral
@@ -20,7 +14,7 @@ from numbers import Integral
 import numpy as np
 import scipy.sparse as sp
 
-from .base import (
+from sklearn.base import (
     BaseEstimator,
     ClassifierMixin,
     MetaEstimatorMixin,
@@ -29,32 +23,35 @@ from .base import (
     clone,
     is_classifier,
 )
-from .model_selection import cross_val_predict
-from .utils import Bunch, check_random_state
-from .utils._param_validation import HasMethods, StrOptions
-from .utils._response import _get_response_values
-from .utils._user_interface import _print_elapsed_time
-from .utils.metadata_routing import (
+from sklearn.model_selection import cross_val_predict
+from sklearn.utils import check_random_state, get_tags
+from sklearn.utils._param_validation import HasMethods, StrOptions
+from sklearn.utils._response import _get_response_values
+from sklearn.utils._sparse import _align_api_if_sparse
+from sklearn.utils._user_interface import _print_elapsed_time
+from sklearn.utils.metadata_routing import (
     MetadataRouter,
     MethodMapping,
+    _manual_routing,
     _raise_for_params,
     _routing_enabled,
     process_routing,
 )
-from .utils.metaestimators import available_if
-from .utils.multiclass import check_classification_targets
-from .utils.parallel import Parallel, delayed
-from .utils.validation import (
+from sklearn.utils.metaestimators import available_if
+from sklearn.utils.multiclass import check_classification_targets
+from sklearn.utils.parallel import Parallel, delayed
+from sklearn.utils.validation import (
     _check_method_params,
     _check_response_method,
     check_is_fitted,
     has_fit_parameter,
+    validate_data,
 )
 
 __all__ = [
-    "MultiOutputRegressor",
-    "MultiOutputClassifier",
     "ClassifierChain",
+    "MultiOutputClassifier",
+    "MultiOutputRegressor",
     "RegressorChain",
 ]
 
@@ -159,7 +156,7 @@ class _MultiOutputEstimator(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta
 
         first_time = not hasattr(self, "estimators_")
 
-        y = self._validate_data(X="no_validation", y=y, multi_output=True)
+        y = validate_data(self, X="no_validation", y=y, multi_output=True)
 
         if y.ndim == 1:
             raise ValueError(
@@ -183,12 +180,8 @@ class _MultiOutputEstimator(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta
                     "Underlying estimator does not support sample weights."
                 )
 
-            if sample_weight is not None:
-                routed_params = Bunch(
-                    estimator=Bunch(partial_fit=Bunch(sample_weight=sample_weight))
-                )
-            else:
-                routed_params = Bunch(estimator=Bunch(partial_fit=Bunch()))
+            sw = {"sample_weight": sample_weight} if sample_weight is not None else {}
+            routed_params = _manual_routing({"estimator": {"partial_fit": sw}})
 
         self.estimators_ = Parallel(n_jobs=self.n_jobs)(
             delayed(_partial_fit_estimator)(
@@ -233,8 +226,6 @@ class _MultiOutputEstimator(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta
         **fit_params : dict of string -> object
             Parameters passed to the ``estimator.fit`` method of each step.
 
-            .. versionadded:: 0.23
-
         Returns
         -------
         self : object
@@ -243,7 +234,7 @@ class _MultiOutputEstimator(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta
         if not hasattr(self.estimator, "fit"):
             raise ValueError("The base estimator should implement a fit method")
 
-        y = self._validate_data(X="no_validation", y=y, multi_output=True)
+        y = validate_data(self, X="no_validation", y=y, multi_output=True)
 
         if is_classifier(self):
             check_classification_targets(y)
@@ -270,10 +261,10 @@ class _MultiOutputEstimator(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta
                     "Underlying estimator does not support sample weights."
                 )
 
-            fit_params_validated = _check_method_params(X, params=fit_params)
-            routed_params = Bunch(estimator=Bunch(fit=fit_params_validated))
+            fit_kwargs = dict(_check_method_params(X, params=fit_params))
             if sample_weight is not None:
-                routed_params.estimator.fit["sample_weight"] = sample_weight
+                fit_kwargs["sample_weight"] = sample_weight
+            routed_params = _manual_routing({"estimator": {"fit": fit_kwargs}})
 
         self.estimators_ = Parallel(n_jobs=self.n_jobs)(
             delayed(_fit_estimator)(
@@ -313,8 +304,12 @@ class _MultiOutputEstimator(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta
 
         return np.asarray(y).T
 
-    def _more_tags(self):
-        return {"multioutput_only": True}
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.input_tags.sparse = get_tags(self.estimator).input_tags.sparse
+        tags.target_tags.single_output = False
+        tags.target_tags.multi_output = True
+        return tags
 
     def get_metadata_routing(self):
         """Get metadata routing of this object.
@@ -330,7 +325,7 @@ class _MultiOutputEstimator(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta
             A :class:`~sklearn.utils.metadata_routing.MetadataRouter` encapsulating
             routing information.
         """
-        router = MetadataRouter(owner=self.__class__.__name__).add(
+        router = MetadataRouter(owner=self).add(
             estimator=self.estimator,
             method_mapping=MethodMapping()
             .add(caller="partial_fit", callee="partial_fit")
@@ -345,8 +340,6 @@ class MultiOutputRegressor(RegressorMixin, _MultiOutputEstimator):
     This strategy consists of fitting one regressor per target. This is a
     simple strategy for extending regressors that do not natively support
     multi-target regression.
-
-    .. versionadded:: 0.18
 
     Parameters
     ----------
@@ -366,9 +359,6 @@ class MultiOutputRegressor(RegressorMixin, _MultiOutputEstimator):
         ``-1`` means using all available processes / threads.
         See :term:`Glossary <n_jobs>` for more details.
 
-        .. versionchanged:: 0.20
-            `n_jobs` default changed from `1` to `None`.
-
     Attributes
     ----------
     estimators_ : list of ``n_output`` estimators
@@ -377,8 +367,6 @@ class MultiOutputRegressor(RegressorMixin, _MultiOutputEstimator):
     n_features_in_ : int
         Number of features seen during :term:`fit`. Only defined if the
         underlying `estimator` exposes such an attribute when fit.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Only defined if the
@@ -402,7 +390,7 @@ class MultiOutputRegressor(RegressorMixin, _MultiOutputEstimator):
     >>> X, y = load_linnerud(return_X_y=True)
     >>> regr = MultiOutputRegressor(Ridge(random_state=123)).fit(X, y)
     >>> regr.predict(X[[0]])
-    array([[176..., 35..., 57...]])
+    array([[176, 35.1, 57.1]])
     """
 
     def __init__(self, estimator, *, n_jobs=None):
@@ -439,7 +427,9 @@ class MultiOutputRegressor(RegressorMixin, _MultiOutputEstimator):
         self : object
             Returns a fitted instance.
         """
-        super().partial_fit(X, y, sample_weight=sample_weight, **partial_fit_params)
+        return super().partial_fit(
+            X, y, sample_weight=sample_weight, **partial_fit_params
+        )
 
 
 class MultiOutputClassifier(ClassifierMixin, _MultiOutputEstimator):
@@ -469,9 +459,6 @@ class MultiOutputClassifier(ClassifierMixin, _MultiOutputEstimator):
         ``-1`` means using all available processes / threads.
         See :term:`Glossary <n_jobs>` for more details.
 
-        .. versionchanged:: 0.20
-            `n_jobs` default changed from `1` to `None`.
-
     Attributes
     ----------
     classes_ : ndarray of shape (n_classes,)
@@ -483,8 +470,6 @@ class MultiOutputClassifier(ClassifierMixin, _MultiOutputEstimator):
     n_features_in_ : int
         Number of features seen during :term:`fit`. Only defined if the
         underlying `estimator` exposes such an attribute when fit.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Only defined if the
@@ -503,9 +488,9 @@ class MultiOutputClassifier(ClassifierMixin, _MultiOutputEstimator):
     >>> import numpy as np
     >>> from sklearn.datasets import make_multilabel_classification
     >>> from sklearn.multioutput import MultiOutputClassifier
-    >>> from sklearn.linear_model import LogisticRegression
+    >>> from sklearn.svm import LinearSVC
     >>> X, y = make_multilabel_classification(n_classes=3, random_state=0)
-    >>> clf = MultiOutputClassifier(LogisticRegression()).fit(X, y)
+    >>> clf = MultiOutputClassifier(LinearSVC()).fit(X, y)
     >>> clf.predict(X[-2:])
     array([[1, 1, 1],
            [1, 0, 1]])
@@ -532,8 +517,6 @@ class MultiOutputClassifier(ClassifierMixin, _MultiOutputEstimator):
 
         **fit_params : dict of string -> object
             Parameters passed to the ``estimator.fit`` method of each step.
-
-            .. versionadded:: 0.23
 
         Returns
         -------
@@ -573,11 +556,6 @@ class MultiOutputClassifier(ClassifierMixin, _MultiOutputEstimator):
                 such arrays if n_outputs > 1.
             The class probabilities of the input samples. The order of the
             classes corresponds to that in the attribute :term:`classes_`.
-
-            .. versionchanged:: 0.19
-                This function now returns a list of arrays where the length of
-                the list is ``n_outputs``, and each array is (``n_samples``,
-                ``n_classes``) for that particular output.
         """
         check_is_fitted(self)
         results = [estimator.predict_proba(X) for estimator in self.estimators_]
@@ -614,19 +592,21 @@ class MultiOutputClassifier(ClassifierMixin, _MultiOutputEstimator):
         y_pred = self.predict(X)
         return np.mean(np.all(y == y_pred, axis=1))
 
-    def _more_tags(self):
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
         # FIXME
-        return {"_skip_test": True}
+        tags._skip_test = True
+        return tags
 
 
 def _available_if_base_estimator_has(attr):
-    """Return a function to check if `base_estimator` or `estimators_` has `attr`.
+    """Return a function to check if `estimator` or `estimators_` has `attr`.
 
     Helper for Chain implementations.
     """
 
     def _check(self):
-        return hasattr(self.base_estimator, attr) or all(
+        return hasattr(self.estimator, attr) or all(
             hasattr(est, attr) for est in self.estimators_
         )
 
@@ -635,7 +615,7 @@ def _available_if_base_estimator_has(attr):
 
 class _BaseChain(BaseEstimator, metaclass=ABCMeta):
     _parameter_constraints: dict = {
-        "base_estimator": [HasMethods(["fit", "predict"])],
+        "estimator": [HasMethods(["fit", "predict"])],
         "order": ["array-like", StrOptions({"random"}), None],
         "cv": ["cv_object", StrOptions({"prefit"})],
         "random_state": ["random_state"],
@@ -643,9 +623,15 @@ class _BaseChain(BaseEstimator, metaclass=ABCMeta):
     }
 
     def __init__(
-        self, base_estimator, *, order=None, cv=None, random_state=None, verbose=False
+        self,
+        estimator,
+        *,
+        order=None,
+        cv=None,
+        random_state=None,
+        verbose=False,
     ):
-        self.base_estimator = base_estimator
+        self.estimator = estimator
         self.order = order
         self.cv = cv
         self.random_state = random_state
@@ -659,7 +645,7 @@ class _BaseChain(BaseEstimator, metaclass=ABCMeta):
     def _get_predictions(self, X, *, output_method):
         """Get predictions for each model in the chain."""
         check_is_fitted(self)
-        X = self._validate_data(X, accept_sparse=True, reset=False)
+        X = validate_data(self, X, accept_sparse=True, reset=False)
         Y_output_chain = np.zeros((X.shape[0], len(self.estimators_)))
         Y_feature_chain = np.zeros((X.shape[0], len(self.estimators_)))
 
@@ -694,7 +680,7 @@ class _BaseChain(BaseEstimator, metaclass=ABCMeta):
         inv_order[self.order_] = np.arange(len(self.order_))
         Y_output = Y_output_chain[:, inv_order]
 
-        return Y_output
+        return _align_api_if_sparse(Y_output)
 
     @abstractmethod
     def fit(self, X, Y, **fit_params):
@@ -711,14 +697,12 @@ class _BaseChain(BaseEstimator, metaclass=ABCMeta):
         **fit_params : dict of string -> object
             Parameters passed to the `fit` method of each step.
 
-            .. versionadded:: 0.23
-
         Returns
         -------
         self : object
             Returns a fitted instance.
         """
-        X, Y = self._validate_data(X, Y, multi_output=True, accept_sparse=True)
+        X, Y = validate_data(self, X, Y, multi_output=True, accept_sparse=True)
 
         random_state = check_random_state(self.random_state)
         self.order_ = self.order
@@ -733,7 +717,7 @@ class _BaseChain(BaseEstimator, metaclass=ABCMeta):
         elif sorted(self.order_) != list(range(Y.shape[1])):
             raise ValueError("invalid order")
 
-        self.estimators_ = [clone(self.base_estimator) for _ in range(Y.shape[1])]
+        self.estimators_ = [clone(self.estimator) for _ in range(Y.shape[1])]
 
         if self.cv is None:
             Y_pred_chain = Y[:, self.order_]
@@ -768,11 +752,11 @@ class _BaseChain(BaseEstimator, metaclass=ABCMeta):
         if _routing_enabled():
             routed_params = process_routing(self, "fit", **fit_params)
         else:
-            routed_params = Bunch(estimator=Bunch(fit=fit_params))
+            routed_params = _manual_routing({"estimator": {"fit": fit_params}})
 
         if hasattr(self, "chain_method"):
             chain_method = _check_response_method(
-                self.base_estimator,
+                self.estimator,
                 self.chain_method,
             ).__name__
             self.chain_method_ = chain_method
@@ -797,7 +781,7 @@ class _BaseChain(BaseEstimator, metaclass=ABCMeta):
             if self.cv is not None and chain_idx < len(self.estimators_) - 1:
                 col_idx = X.shape[1] + chain_idx
                 cv_result = cross_val_predict(
-                    self.base_estimator,
+                    self.estimator,
                     X_aug[:, :col_idx],
                     y=y,
                     cv=self.cv,
@@ -828,6 +812,11 @@ class _BaseChain(BaseEstimator, metaclass=ABCMeta):
         """
         return self._get_predictions(X, output_method="predict")
 
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.input_tags.sparse = get_tags(self.estimator).input_tags.sparse
+        return tags
+
 
 class ClassifierChain(MetaEstimatorMixin, ClassifierMixin, _BaseChain):
     """A multi-label model that arranges binary classifiers into a chain.
@@ -843,11 +832,9 @@ class ClassifierChain(MetaEstimatorMixin, ClassifierMixin, _BaseChain):
 
     Read more in the :ref:`User Guide <classifierchain>`.
 
-    .. versionadded:: 0.19
-
     Parameters
     ----------
-    base_estimator : estimator
+    estimator : estimator
         The base estimator from which the classifier chain is built.
 
     order : array-like of shape (n_outputs,) or 'random', default=None
@@ -875,7 +862,7 @@ class ClassifierChain(MetaEstimatorMixin, ClassifierMixin, _BaseChain):
         - None, to use true labels when fitting,
         - integer, to specify the number of folds in a (Stratified)KFold,
         - :term:`CV splitter`,
-        - An iterable yielding (train, test) splits as arrays of indices.
+        - an iterable yielding (train, test) splits as arrays of indices.
 
     chain_method : {'predict', 'predict_proba', 'predict_log_proba', \
             'decision_function'} or list of such str's, default='predict'
@@ -924,8 +911,6 @@ class ClassifierChain(MetaEstimatorMixin, ClassifierMixin, _BaseChain):
         Number of features seen during :term:`fit`. Only defined if the
         underlying `base_estimator` exposes such an attribute when fit.
 
-        .. versionadded:: 0.24
-
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -955,16 +940,16 @@ class ClassifierChain(MetaEstimatorMixin, ClassifierMixin, _BaseChain):
     >>> X_train, X_test, Y_train, Y_test = train_test_split(
     ...    X, Y, random_state=0
     ... )
-    >>> base_lr = LogisticRegression(solver='lbfgs', random_state=0)
+    >>> base_lr = LogisticRegression()
     >>> chain = ClassifierChain(base_lr, order='random', random_state=0)
     >>> chain.fit(X_train, Y_train).predict(X_test)
     array([[1., 1., 0.],
            [1., 0., 0.],
            [0., 1., 0.]])
     >>> chain.predict_proba(X_test)
-    array([[0.8387..., 0.9431..., 0.4576...],
-           [0.8878..., 0.3684..., 0.2640...],
-           [0.0321..., 0.9935..., 0.0626...]])
+    array([[0.8387, 0.9431, 0.4576],
+           [0.8878, 0.3684, 0.2640],
+           [0.0321, 0.9935, 0.0626]])
     """
 
     _parameter_constraints: dict = {
@@ -980,7 +965,7 @@ class ClassifierChain(MetaEstimatorMixin, ClassifierMixin, _BaseChain):
 
     def __init__(
         self,
-        base_estimator,
+        estimator,
         *,
         order=None,
         cv=None,
@@ -989,7 +974,7 @@ class ClassifierChain(MetaEstimatorMixin, ClassifierMixin, _BaseChain):
         verbose=False,
     ):
         super().__init__(
-            base_estimator,
+            estimator,
             order=order,
             cv=cv,
             random_state=random_state,
@@ -1093,14 +1078,20 @@ class ClassifierChain(MetaEstimatorMixin, ClassifierMixin, _BaseChain):
             A :class:`~sklearn.utils.metadata_routing.MetadataRouter` encapsulating
             routing information.
         """
-        router = MetadataRouter(owner=self.__class__.__name__).add(
-            estimator=self.base_estimator,
+
+        router = MetadataRouter(owner=self).add(
+            estimator=self.estimator,
             method_mapping=MethodMapping().add(caller="fit", callee="fit"),
         )
         return router
 
-    def _more_tags(self):
-        return {"_skip_test": True, "multioutput_only": True}
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        # FIXME
+        tags._skip_test = True
+        tags.target_tags.single_output = False
+        tags.target_tags.multi_output = True
+        return tags
 
 
 class RegressorChain(MetaEstimatorMixin, RegressorMixin, _BaseChain):
@@ -1112,11 +1103,9 @@ class RegressorChain(MetaEstimatorMixin, RegressorMixin, _BaseChain):
 
     Read more in the :ref:`User Guide <regressorchain>`.
 
-    .. versionadded:: 0.20
-
     Parameters
     ----------
-    base_estimator : estimator
+    estimator : estimator
         The base estimator from which the regressor chain is built.
 
     order : array-like of shape (n_outputs,) or 'random', default=None
@@ -1144,7 +1133,7 @@ class RegressorChain(MetaEstimatorMixin, RegressorMixin, _BaseChain):
         - None, to use true labels when fitting,
         - integer, to specify the number of folds in a (Stratified)KFold,
         - :term:`CV splitter`,
-        - An iterable yielding (train, test) splits as arrays of indices.
+        - an iterable yielding (train, test) splits as arrays of indices.
 
     random_state : int, RandomState instance or None, optional (default=None)
         If ``order='random'``, determines random number generation for the
@@ -1166,13 +1155,11 @@ class RegressorChain(MetaEstimatorMixin, RegressorMixin, _BaseChain):
         A list of clones of base_estimator.
 
     order_ : list
-        The order of labels in the classifier chain.
+        The order of labels in the regressor chain.
 
     n_features_in_ : int
         Number of features seen during :term:`fit`. Only defined if the
         underlying `base_estimator` exposes such an attribute when fit.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -1190,9 +1177,9 @@ class RegressorChain(MetaEstimatorMixin, RegressorMixin, _BaseChain):
     --------
     >>> from sklearn.multioutput import RegressorChain
     >>> from sklearn.linear_model import LogisticRegression
-    >>> logreg = LogisticRegression(solver='lbfgs')
+    >>> logreg = LogisticRegression()
     >>> X, Y = [[1, 0], [0, 1], [1, 1]], [[0, 2], [1, 1], [2, 0]]
-    >>> chain = RegressorChain(base_estimator=logreg, order=[0, 1]).fit(X, Y)
+    >>> chain = RegressorChain(logreg, order=[0, 1]).fit(X, Y)
     >>> chain.predict(X)
     array([[0., 2.],
            [1., 1.],
@@ -1218,8 +1205,6 @@ class RegressorChain(MetaEstimatorMixin, RegressorMixin, _BaseChain):
             Parameters passed to the `fit` method at each step
             of the regressor chain.
 
-            .. versionadded:: 0.23
-
         Returns
         -------
         self : object
@@ -1242,11 +1227,15 @@ class RegressorChain(MetaEstimatorMixin, RegressorMixin, _BaseChain):
             A :class:`~sklearn.utils.metadata_routing.MetadataRouter` encapsulating
             routing information.
         """
-        router = MetadataRouter(owner=self.__class__.__name__).add(
-            estimator=self.base_estimator,
+
+        router = MetadataRouter(owner=self).add(
+            estimator=self.estimator,
             method_mapping=MethodMapping().add(caller="fit", callee="fit"),
         )
         return router
 
-    def _more_tags(self):
-        return {"multioutput_only": True}
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.target_tags.single_output = False
+        tags.target_tags.multi_output = True
+        return tags

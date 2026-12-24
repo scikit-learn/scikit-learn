@@ -1,15 +1,7 @@
 """K-means clustering."""
 
-# Authors: Gael Varoquaux <gael.varoquaux@normalesup.org>
-#          Thomas Rueckstiess <ruecksti@in.tum.de>
-#          James Bergstra <james.bergstra@umontreal.ca>
-#          Jan Schlueter <scikit-learn@jan-schlueter.de>
-#          Nelle Varoquaux
-#          Peter Prettenhofer <peter.prettenhofer@gmail.com>
-#          Olivier Grisel <olivier.grisel@ensta.org>
-#          Mathieu Blondel <mathieu@mblondel.org>
-#          Robert Layton <robertlayton@gmail.com>
-# License: BSD 3 clause
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 import warnings
 from abc import ABC, abstractmethod
@@ -18,41 +10,54 @@ from numbers import Integral, Real
 import numpy as np
 import scipy.sparse as sp
 
-from .. import _threadpool_controller
-from ..base import (
+from sklearn.base import (
     BaseEstimator,
     ClassNamePrefixFeaturesOutMixin,
     ClusterMixin,
     TransformerMixin,
     _fit_context,
 )
-from ..exceptions import ConvergenceWarning
-from ..metrics.pairwise import _euclidean_distances, euclidean_distances
-from ..utils import check_array, check_random_state
-from ..utils._openmp_helpers import _openmp_effective_n_threads
-from ..utils._param_validation import Interval, StrOptions, validate_params
-from ..utils.extmath import row_norms, stable_cumsum
-from ..utils.sparsefuncs import mean_variance_axis
-from ..utils.sparsefuncs_fast import assign_rows_csr
-from ..utils.validation import (
-    _check_sample_weight,
-    _is_arraylike_not_scalar,
-    check_is_fitted,
-)
-from ._k_means_common import (
+from sklearn.cluster._k_means_common import (
     CHUNK_SIZE,
     _inertia_dense,
     _inertia_sparse,
     _is_same_clustering,
+    _kmeans_plusplus_sample_candidates,
+    _kmeans_plusplus_trials_dense,
+    _kmeans_plusplus_trials_sparse,
 )
-from ._k_means_elkan import (
+from sklearn.cluster._k_means_elkan import (
     elkan_iter_chunked_dense,
     elkan_iter_chunked_sparse,
     init_bounds_dense,
     init_bounds_sparse,
 )
-from ._k_means_lloyd import lloyd_iter_chunked_dense, lloyd_iter_chunked_sparse
-from ._k_means_minibatch import _minibatch_update_dense, _minibatch_update_sparse
+from sklearn.cluster._k_means_lloyd import (
+    lloyd_iter_chunked_dense,
+    lloyd_iter_chunked_sparse,
+)
+from sklearn.cluster._k_means_minibatch import (
+    _minibatch_update_dense,
+    _minibatch_update_sparse,
+)
+from sklearn.exceptions import ConvergenceWarning
+from sklearn.metrics.pairwise import euclidean_distances
+from sklearn.utils import check_array, check_random_state
+from sklearn.utils._openmp_helpers import _openmp_effective_n_threads
+from sklearn.utils._param_validation import Interval, StrOptions, validate_params
+from sklearn.utils.extmath import row_norms
+from sklearn.utils.parallel import (
+    _get_threadpool_controller,
+    _threadpool_controller_decorator,
+)
+from sklearn.utils.sparsefuncs import mean_variance_axis
+from sklearn.utils.sparsefuncs_fast import assign_rows_csr
+from sklearn.utils.validation import (
+    _check_sample_weight,
+    _is_arraylike_not_scalar,
+    check_is_fitted,
+    validate_data,
+)
 
 ###############################################################################
 # Initialization heuristic
@@ -79,8 +84,6 @@ def kmeans_plusplus(
     n_local_trials=None,
 ):
     """Init n_clusters seeds according to k-means++.
-
-    .. versionadded:: 0.24
 
     Parameters
     ----------
@@ -139,13 +142,19 @@ def kmeans_plusplus(
     ...               [10, 2], [10, 4], [10, 0]])
     >>> centers, indices = kmeans_plusplus(X, n_clusters=2, random_state=0)
     >>> centers
-    array([[10,  2],
-           [ 1,  0]])
+    array([[10.,  2.],
+           [ 1.,  0.]])
     >>> indices
     array([3, 2])
     """
     # Check data
-    check_array(X, accept_sparse="csr", dtype=[np.float64, np.float32])
+    X = check_array(
+        X,
+        accept_sparse="csr",
+        dtype=[np.float64, np.float32],
+        order="C",
+        accept_large_sparse=False,
+    )
     sample_weight = _check_sample_weight(sample_weight, X, dtype=X.dtype)
 
     if X.shape[0] < n_clusters:
@@ -157,7 +166,9 @@ def kmeans_plusplus(
     if x_squared_norms is None:
         x_squared_norms = row_norms(X, squared=True)
     else:
-        x_squared_norms = check_array(x_squared_norms, dtype=X.dtype, ensure_2d=False)
+        x_squared_norms = check_array(
+            x_squared_norms, dtype=X.dtype, ensure_2d=False, order="C"
+        )
 
     if x_squared_norms.shape[0] != X.shape[0]:
         raise ValueError(
@@ -169,17 +180,46 @@ def kmeans_plusplus(
 
     # Call private k-means++
     centers, indices = _kmeans_plusplus(
-        X, n_clusters, x_squared_norms, sample_weight, random_state, n_local_trials
+        X,
+        n_clusters,
+        x_squared_norms,
+        sample_weight,
+        random_state,
+        n_local_trials,
+        n_threads=_openmp_effective_n_threads(),
     )
 
     return centers, indices
 
 
+# Threadpoolctl context to limit the number of threads in second level of
+# nested parallelism (i.e. BLAS) to avoid oversubscription.
+@_threadpool_controller_decorator(limits=1, user_api="blas")
 def _kmeans_plusplus(
-    X, n_clusters, x_squared_norms, sample_weight, random_state, n_local_trials=None
+    X,
+    n_clusters,
+    x_squared_norms,
+    sample_weight,
+    random_state,
+    n_local_trials=None,
+    n_threads=1,
 ):
     """Computational component for initialization of n_clusters by
     k-means++. Prior validation of data is assumed.
+
+    The centers are picked among the samples as follows:
+
+    1. The first center is drawn with a probability proportional to
+       `sample_weight`.
+    2. `n_local_trials` candidates for the next center are drawn with a
+       probability proportional to their potential. The potential of a sample
+       is its squared distance to the closest center already picked, weighted
+       by `sample_weight`.
+    3. Greedily pick the candidate that would produce the smallest inertia
+       if added to the centers. The inertia is the sum of the potentials.
+
+    Repeat 2-3 until `n_clusters` centers are picked. With `n_local_trials=1`,
+    this is the original k-means++.
 
     Parameters
     ----------
@@ -205,6 +245,11 @@ def _kmeans_plusplus(
         Set to None to make the number of trials depend logarithmically
         on the number of seeds (2+log(k)); this is the default.
 
+    n_threads : int, default=1
+        The maximum number of OpenMP threads to use. It must be computed by the
+        caller: with OpenBLAS's OpenMP threading layer, the BLAS limit of this
+        function also sets the default number of OpenMP threads to 1.
+
     Returns
     -------
     centers : ndarray of shape (n_clusters, n_features)
@@ -214,9 +259,12 @@ def _kmeans_plusplus(
         The index location of the chosen centers in the data array X. For a
         given index and center, X[index] = center.
     """
-    n_samples, n_features = X.shape
-
-    centers = np.empty((n_clusters, n_features), dtype=X.dtype)
+    n_samples = X.shape[0]
+    n_chunks = int(np.ceil(n_samples / CHUNK_SIZE))
+    # Each k-means++ step is a parallel region with little work for small
+    # datasets, where starting and synchronizing many threads would dominate:
+    # use at most one thread per 2**16 elements of X (or non-zero values).
+    n_threads = min(n_threads, max(1, X.size // 2**16))
 
     # Set the number of local seeding trials if none is given
     if n_local_trials is None:
@@ -225,55 +273,170 @@ def _kmeans_plusplus(
         # that it helped.
         n_local_trials = 2 + int(np.log(n_clusters))
 
-    # Pick first center randomly and track index of point
-    center_id = random_state.choice(n_samples, p=sample_weight / sample_weight.sum())
-    indices = np.full(n_clusters, -1, dtype=int)
-    if sp.issparse(X):
-        centers[0] = X[[center_id]].toarray()
-    else:
-        centers[0] = X[center_id]
-    indices[0] = center_id
+    # The potential of a sample is its squared distance to the closest center,
+    # weighted by `sample_weight`. Candidates are sampled with a probability
+    # proportional to the potential, and the candidate that gives the smallest
+    # total potential (i.e. inertia) is added to the centers.
+    #
+    # trials_dist_sq[:, j, i] is the squared distance from sample i to its
+    # closest center, with candidate j added to the centers.
+    trials_dist_sq = np.empty((2, n_local_trials, n_samples), dtype=X.dtype)
+    # trials_chunk_potentials[:, j, k] is the sum of the potentials of the
+    # samples of the k-th chunk of CHUNK_SIZE samples, with candidate j added to
+    # the centers.
+    # Each chunk is summed by a single thread, without synchronization, and the
+    # fixed chunk size makes the result independent of the number of threads
+    # (see `_kmeans_plusplus_trials_dense`).
+    trials_chunk_potentials = np.empty((2, n_local_trials, n_chunks), dtype=np.float64)
+    # Both arrays are twice as large as needed to act as "ping-pong" buffers.
+    # At each step, `closest_dist_sq` and `chunk_potentials` are read from views
+    # inside the half written at the previous iteration.
+    # This spares memory copies at the cost of a slightly larger memory usage.
 
-    # Initialize list of closest distances and calculate current potential
-    closest_dist_sq = _euclidean_distances(
-        centers[0, np.newaxis], X, Y_norm_squared=x_squared_norms, squared=True
+    # The sparse kernel reads the columns of X: convert it once for all the steps
+    X_csc = None
+    if sp.issparse(X):
+        X_csc = X.tocsc()
+        X_csc.sort_indices()
+
+    # Pick first center randomly and track index of point
+    first_center_idx = random_state.choice(
+        n_samples, p=sample_weight / sample_weight.sum()
     )
-    current_pot = closest_dist_sq @ sample_weight
+    center_indices = np.full(n_clusters, -1, dtype=int)
+    center_indices[0] = first_center_idx
+
+    # Initialize the closest distances and the potential per chunk, i.e.:
+    #   trials_dist_sq[0, 0] = euclidean_distances(
+    #       X[[first_center_idx]], X, squared=True
+    #   )[0]
+    #   trials_chunk_potentials[0, 0] = np.add.reduceat(
+    #       sample_weight * trials_dist_sq[0, 0], np.arange(0, n_samples, CHUNK_SIZE)
+    #   )
+
+    # There is no center yet, hence closest distances of +inf. Half 1 of the
+    # buffers is only written by the first step, so one of its rows can hold them.
+    trials_dist_sq[1, 0] = np.inf
+    _kmeans_plusplus_trials(
+        X,
+        X_csc,
+        x_squared_norms,
+        sample_weight,
+        candidate_indices=np.array([first_center_idx], dtype=np.intp),
+        closest_dist_sq=trials_dist_sq[1, 0],  # IN
+        trials_dist_sq=trials_dist_sq[0, :1],  # OUT
+        trials_chunk_potentials=trials_chunk_potentials[0, :1],  # OUT
+        n_threads=n_threads,
+    )
+    # The first center is "trial" 0 in half 0 of the buffers
+    best_trial_idx = 0
+
+    candidate_indices = np.empty(n_local_trials, dtype=np.intp)
 
     # Pick the remaining n_clusters-1 points
     for c in range(1, n_clusters):
+        # Read the half written by the previous step, write in the other
+        # half of the two "ping-pong" arrays.
+        in_idx = (c - 1) % 2
+        out_idx = c % 2
+        closest_dist_sq = trials_dist_sq[in_idx, best_trial_idx]
+        chunk_potentials = trials_chunk_potentials[in_idx, best_trial_idx]
+
         # Choose center candidates by sampling with probability proportional
-        # to the squared distance to the closest existing center
-        rand_vals = random_state.uniform(size=n_local_trials) * current_pot
-        candidate_ids = np.searchsorted(
-            stable_cumsum(sample_weight * closest_dist_sq), rand_vals
+        # to the potential, i.e. up to rounding errors:
+        #   potential_cumsum = np.cumsum(sample_weight * closest_dist_sq)
+        #   random_potentials = (
+        #       random_state.uniform(size=n_local_trials) * potential_cumsum[-1]
+        #   )
+        #   candidate_indices[:] = np.searchsorted(potential_cumsum, random_potentials)
+        _kmeans_plusplus_sample_candidates(
+            random_state,
+            chunk_potentials,
+            closest_dist_sq,
+            sample_weight,
+            candidate_indices,
         )
-        # XXX: numerical imprecision can result in a candidate_id out of range
-        np.clip(candidate_ids, None, closest_dist_sq.size - 1, out=candidate_ids)
 
-        # Compute distances to center candidates
-        distance_to_candidates = _euclidean_distances(
-            X[candidate_ids], X, Y_norm_squared=x_squared_norms, squared=True
+        # Compute the closest distances and the potential per chunk for each
+        # candidate, i.e.:
+        #   dist_sq = euclidean_distances(X[candidate_indices], X, squared=True)
+        #   trials_dist_sq[out_idx] = np.minimum(closest_dist_sq, dist_sq)
+        #   trials_chunk_potentials[out_idx] = np.add.reduceat(
+        #       sample_weight * trials_dist_sq[out_idx],
+        #       np.arange(0, n_samples, CHUNK_SIZE),
+        #       axis=1,
+        #   )
+        _kmeans_plusplus_trials(
+            X,
+            X_csc,
+            x_squared_norms,
+            sample_weight,
+            candidate_indices,
+            closest_dist_sq,
+            trials_dist_sq[out_idx],
+            trials_chunk_potentials[out_idx],
+            n_threads,
         )
 
-        # update closest distances squared and potential for each candidate
-        np.minimum(closest_dist_sq, distance_to_candidates, out=distance_to_candidates)
-        candidates_pot = distance_to_candidates @ sample_weight.reshape(-1, 1)
-
-        # Decide which candidate is the best
-        best_candidate = np.argmin(candidates_pot)
-        current_pot = candidates_pot[best_candidate]
-        closest_dist_sq = distance_to_candidates[best_candidate]
-        best_candidate = candidate_ids[best_candidate]
+        # Pick the candidate with the smallest potential. The kernel only sums
+        # within each chunk of samples, finish the sum over the chunks here.
+        best_trial_idx = np.argmin(trials_chunk_potentials[out_idx].sum(axis=1))
 
         # Permanently add best center candidate found in local tries
-        if sp.issparse(X):
-            centers[c] = X[[best_candidate]].toarray()
-        else:
-            centers[c] = X[best_candidate]
-        indices[c] = best_candidate
+        center_indices[c] = candidate_indices[best_trial_idx]
 
-    return centers, indices
+    centers = X[center_indices]
+    if sp.issparse(X):
+        centers = centers.toarray()
+
+    return centers, center_indices
+
+
+# fmt: off
+def _kmeans_plusplus_trials(
+    X,                          # IN (n_samples, n_features)
+    X_csc,                      # IN (n_samples, n_features) or None
+    x_squared_norms,            # IN (n_samples,)
+    sample_weight,              # IN (n_samples,)
+    candidate_indices,          # IN (n_trials,)
+    closest_dist_sq,            # IN (n_samples,)
+    trials_dist_sq,             # OUT (n_trials, n_samples)
+    trials_chunk_potentials,    # OUT (n_trials, n_chunks)
+    n_threads,
+):
+    # fmt: on
+    """Evaluate k-means++ candidate centers, see `_kmeans_plusplus_trials_dense`.
+
+    `X_csc` is X in CSC format if X is sparse, None otherwise.
+    """
+    candidates = X[candidate_indices]
+    candidates_squared_norms = x_squared_norms[candidate_indices]
+    if sp.issparse(X):
+        _kmeans_plusplus_trials_sparse(
+            X,
+            X_csc,
+            x_squared_norms,
+            sample_weight,
+            candidate_indices,
+            candidates.toarray(),
+            candidates_squared_norms,
+            closest_dist_sq,
+            trials_dist_sq,
+            trials_chunk_potentials,
+            n_threads,
+        )
+    else:
+        _kmeans_plusplus_trials_dense(
+            X,
+            x_squared_norms,
+            sample_weight,
+            candidates,
+            candidates_squared_norms,
+            closest_dist_sq,
+            trials_dist_sq,
+            trials_chunk_potentials,
+            n_threads,
+        )
 
 
 ###############################################################################
@@ -395,9 +558,6 @@ def k_means(
         well-defined clusters, by using the triangle inequality. However it's
         more memory intensive due to the allocation of an extra array of shape
         `(n_samples, n_clusters)`.
-
-        .. versionchanged:: 0.18
-            Added Elkan algorithm
 
         .. versionchanged:: 1.1
             Renamed "full" to "lloyd", and deprecated "auto" and "full".
@@ -624,7 +784,7 @@ def _kmeans_single_elkan(
 
 # Threadpoolctl context to limit the number of threads in second level of
 # nested parallelism (i.e. BLAS) to avoid oversubscription.
-@_threadpool_controller.wrap(limits=1, user_api="blas")
+@_threadpool_controller_decorator(limits="sequential_blas_under_openmp")
 def _kmeans_single_lloyd(
     X,
     sample_weight,
@@ -770,10 +930,6 @@ def _labels_inertia(X, sample_weight, centers, n_threads=1, return_inertia=True)
     sample_weight : ndarray of shape (n_samples,)
         The weights for each observation in X.
 
-    x_squared_norms : ndarray of shape (n_samples,)
-        Precomputed squared euclidean norm of each data point, to speed up
-        computations.
-
     centers : ndarray of shape (n_clusters, n_features)
         The cluster centers.
 
@@ -827,8 +983,8 @@ def _labels_inertia(X, sample_weight, centers, n_threads=1, return_inertia=True)
 
 
 # Same as _labels_inertia but in a threadpool_limits context.
-_labels_inertia_threadpool_limit = _threadpool_controller.wrap(
-    limits=1, user_api="blas"
+_labels_inertia_threadpool_limit = _threadpool_controller_decorator(
+    limits="sequential_blas_under_openmp"
 )(_labels_inertia)
 
 
@@ -876,9 +1032,6 @@ class _BaseKMeans(
                 f"n_samples={X.shape[0]} should be >= n_clusters={self.n_clusters}."
             )
 
-        # tol
-        self._tol = _tolerance(X, self.tol)
-
         # n-init
         if self.n_init == "auto":
             if isinstance(self.init, str) and self.init == "k-means++":
@@ -922,7 +1075,7 @@ class _BaseKMeans(
 
         n_active_threads = int(np.ceil(n_samples / CHUNK_SIZE))
         if n_active_threads < self._n_threads:
-            modules = _threadpool_controller.info()
+            modules = _get_threadpool_controller().info()
             has_vcomp = "vcomp" in [module["prefix"] for module in modules]
             has_mkl = ("mkl", "intel") in [
                 (module["internal_api"], module.get("threading_layer", None))
@@ -931,12 +1084,15 @@ class _BaseKMeans(
             if has_vcomp and has_mkl:
                 self._warn_mkl_vcomp(n_active_threads)
 
-    def _validate_center_shape(self, X, centers):
-        """Check if centers is compatible with X and n_clusters."""
-        if centers.shape[0] != self.n_clusters:
+    def _validate_center_shape(self, X, centers, n_centroids=None):
+        """Check if the shape of the centers is correct."""
+        if n_centroids is None:
+            n_centroids = self.n_clusters
+
+        if centers.shape[0] != n_centroids:
             raise ValueError(
                 f"The shape of the initial centers {centers.shape} does not "
-                f"match the number of clusters {self.n_clusters}."
+                f"match the number of clusters {n_centroids}."
             )
         if centers.shape[1] != X.shape[1]:
             raise ValueError(
@@ -945,7 +1101,8 @@ class _BaseKMeans(
             )
 
     def _check_test_data(self, X):
-        X = self._validate_data(
+        X = validate_data(
+            self,
             X,
             accept_sparse="csr",
             reset=False,
@@ -964,6 +1121,7 @@ class _BaseKMeans(
         sample_weight,
         init_size=None,
         n_centroids=None,
+        n_threads=1,
     ):
         """Compute the initial centroids.
 
@@ -998,6 +1156,9 @@ class _BaseKMeans(
             If left to 'None' the number of centroids will be equal to
             number of clusters to form (self.n_clusters).
 
+        n_threads : int, default=1
+            The number of OpenMP threads to use for the k-means++ init.
+
         Returns
         -------
         centers : ndarray of shape (n_clusters, n_features)
@@ -1020,6 +1181,7 @@ class _BaseKMeans(
                 random_state=random_state,
                 x_squared_norms=x_squared_norms,
                 sample_weight=sample_weight,
+                n_threads=n_threads,
             )
         elif isinstance(init, str) and init == "random":
             seeds = random_state.choice(
@@ -1034,7 +1196,7 @@ class _BaseKMeans(
         elif callable(init):
             centers = init(X, n_clusters, random_state=random_state)
             centers = check_array(centers, dtype=X.dtype, copy=False, order="C")
-            self._validate_center_shape(X, centers)
+            self._validate_center_shape(X, centers, n_centroids=n_clusters)
 
         if sp.issparse(centers):
             centers = centers.toarray()
@@ -1180,14 +1342,10 @@ class _BaseKMeans(
         )
         return -scores
 
-    def _more_tags(self):
-        return {
-            "_xfail_checks": {
-                "check_sample_weights_invariance": (
-                    "zero sample_weight is not equivalent to removing samples"
-                ),
-            },
-        }
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.input_tags.sparse = True
+        return tags
 
 
 class KMeans(_BaseKMeans):
@@ -1225,8 +1383,11 @@ class KMeans(_BaseKMeans):
         * If a callable is passed, it should take arguments X, n_clusters and a\
         random state and return an initialization.
 
-        For an example of how to use the different `init` strategy, see the example
-        entitled :ref:`sphx_glr_auto_examples_cluster_plot_kmeans_digits.py`.
+        For an example of how to use the different `init` strategies, see
+        :ref:`sphx_glr_auto_examples_cluster_plot_kmeans_digits.py`.
+
+        For an evaluation of the impact of initialization, see the example
+        :ref:`sphx_glr_auto_examples_cluster_plot_kmeans_stability_low_dim_dense.py`.
 
     n_init : 'auto' or int, default='auto'
         Number of times the k-means algorithm is run with different centroid
@@ -1278,9 +1439,6 @@ class KMeans(_BaseKMeans):
         more memory intensive due to the allocation of an extra array of shape
         `(n_samples, n_clusters)`.
 
-        .. versionchanged:: 0.18
-            Added Elkan algorithm
-
         .. versionchanged:: 1.1
             Renamed "full" to "lloyd", and deprecated "auto" and "full".
             Changed "auto" to use "lloyd" instead of "elkan".
@@ -1304,8 +1462,6 @@ class KMeans(_BaseKMeans):
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -1359,20 +1515,17 @@ class KMeans(_BaseKMeans):
     array([[10.,  2.],
            [ 1.,  2.]])
 
-    For a more detailed example of K-Means using the iris dataset see
-    :ref:`sphx_glr_auto_examples_cluster_plot_cluster_iris.py`.
-
     For examples of common problems with K-Means and how to address them see
     :ref:`sphx_glr_auto_examples_cluster_plot_kmeans_assumptions.py`.
-
-    For an example of how to use K-Means to perform color quantization see
-    :ref:`sphx_glr_auto_examples_cluster_plot_color_quantization.py`.
 
     For a demonstration of how K-Means can be used to cluster text documents see
     :ref:`sphx_glr_auto_examples_text_plot_document_clustering.py`.
 
     For a comparison between K-Means and MiniBatchKMeans refer to example
     :ref:`sphx_glr_auto_examples_cluster_plot_mini_batch_kmeans.py`.
+
+    For a comparison between K-Means and BisectingKMeans refer to example
+    :ref:`sphx_glr_auto_examples_cluster_plot_bisect_kmeans.py`.
     """
 
     _parameter_constraints: dict = {
@@ -1451,14 +1604,13 @@ class KMeans(_BaseKMeans):
             are assigned equal weight. `sample_weight` is not used during
             initialization if `init` is a callable or a user provided array.
 
-            .. versionadded:: 0.20
-
         Returns
         -------
         self : object
             Fitted estimator.
         """
-        X = self._validate_data(
+        X = validate_data(
+            self,
             X,
             accept_sparse="csr",
             dtype=[np.float64, np.float32],
@@ -1492,6 +1644,14 @@ class KMeans(_BaseKMeans):
         # precompute squared norms of data points
         x_squared_norms = row_norms(X, squared=True)
 
+        if sp.issparse(X):
+            self._tol = _tolerance(X, self.tol)
+        else:
+            # X is centered: the mean of the feature variances is the mean squared
+            # norm of the rows divided by n_features. Unlike np.var, this needs no
+            # extra pass over X and no X-sized temporary.
+            self._tol = self.tol * x_squared_norms.mean() / X.shape[1]
+
         if self._algorithm == "elkan":
             kmeans_single = _kmeans_single_elkan
         else:
@@ -1508,6 +1668,7 @@ class KMeans(_BaseKMeans):
                 init=init,
                 random_state=random_state,
                 sample_weight=sample_weight,
+                n_threads=self._n_threads,
             )
             if self.verbose:
                 print("Initialization complete")
@@ -1579,9 +1740,6 @@ def _mini_batch_step(
 
     X : {ndarray, sparse matrix} of shape (n_samples, n_features)
         The original data array. If sparse, must be in CSR format.
-
-    x_squared_norms : ndarray of shape (n_samples,)
-        Squared euclidean norm of each data point.
 
     sample_weight : ndarray of shape (n_samples,)
         The weights for each observation in `X`.
@@ -1714,14 +1872,18 @@ class MiniBatchKMeans(_BaseKMeans):
         If a callable is passed, it should take arguments X, n_clusters and a
         random state and return an initialization.
 
+        For an evaluation of the impact of initialization, see the example
+        :ref:`sphx_glr_auto_examples_cluster_plot_kmeans_stability_low_dim_dense.py`.
+
     max_iter : int, default=100
         Maximum number of iterations over the complete dataset before
         stopping independently of any early stopping criterion heuristics.
 
     batch_size : int, default=1024
         Size of the mini batches.
-        For faster computations, you can set the ``batch_size`` greater than
-        256 * number of cores to enable parallelism on all cores.
+        For faster computations, you can set `batch_size > 256 * number_of_cores`
+        to enable :ref:`parallelism <lower-level-parallelism-with-openmp>`
+        on all cores.
 
         .. versionchanged:: 1.0
            `batch_size` default changed from 100 to 1024.
@@ -1818,8 +1980,6 @@ class MiniBatchKMeans(_BaseKMeans):
     n_features_in_ : int
         Number of features seen during :term:`fit`.
 
-        .. versionadded:: 0.24
-
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -1841,6 +2001,9 @@ class MiniBatchKMeans(_BaseKMeans):
     of requesting clusters and the number of returned clusters will not
     always match. One solution is to set `reassignment_ratio=0`, which
     prevents reassignments of clusters that are too small.
+
+    See :ref:`sphx_glr_auto_examples_cluster_plot_birch_vs_minibatchkmeans.py` for a
+    comparison with :class:`~sklearn.cluster.BIRCH`.
 
     Examples
     --------
@@ -1869,10 +2032,13 @@ class MiniBatchKMeans(_BaseKMeans):
     ...                          max_iter=10,
     ...                          n_init="auto").fit(X)
     >>> kmeans.cluster_centers_
-    array([[3.55102041, 2.48979592],
-           [1.06896552, 1.        ]])
+    array([[3.20967742, 3.56451613],
+           [1.32758621, 0.77586207]])
     >>> kmeans.predict([[0, 0], [4, 4]])
     array([1, 0], dtype=int32)
+
+    For a comparison of Mini-Batch K-Means clustering with other clustering algorithms,
+    see :ref:`sphx_glr_auto_examples_cluster_plot_cluster_comparison.py`
     """
 
     _parameter_constraints: dict = {
@@ -1918,6 +2084,8 @@ class MiniBatchKMeans(_BaseKMeans):
 
     def _check_params_vs_input(self, X):
         super()._check_params_vs_input(X, default_n_init=3)
+
+        self._tol = _tolerance(X, self.tol)
 
         self._batch_size = min(self.batch_size, X.shape[0])
 
@@ -2060,14 +2228,13 @@ class MiniBatchKMeans(_BaseKMeans):
             are assigned equal weight. `sample_weight` is not used during
             initialization if `init` is a callable or a user provided array.
 
-            .. versionadded:: 0.20
-
         Returns
         -------
         self : object
             Fitted estimator.
         """
-        X = self._validate_data(
+        X = validate_data(
+            self,
             X,
             accept_sparse="csr",
             dtype=[np.float64, np.float32],
@@ -2112,6 +2279,7 @@ class MiniBatchKMeans(_BaseKMeans):
                 random_state=random_state,
                 init_size=self._init_size,
                 sample_weight=sample_weight,
+                n_threads=self._n_threads,
             )
 
             # Compute inertia on a validation set.
@@ -2142,18 +2310,32 @@ class MiniBatchKMeans(_BaseKMeans):
         # Initialize number of samples seen since last reassignment
         self._n_since_last_reassign = 0
 
-        n_steps = (self.max_iter * n_samples) // self._batch_size
+        sum_of_weights = np.sum(sample_weight)
 
-        with _threadpool_controller.limit(limits=1, user_api="blas"):
+        n_steps = (self.max_iter * n_samples) // self._batch_size
+        normalized_sample_weight = sample_weight / sum_of_weights
+        unit_sample_weight = np.ones_like(sample_weight, shape=(self._batch_size,))
+
+        with _get_threadpool_controller().limit(limits="sequential_blas_under_openmp"):
             # Perform the iterative optimization until convergence
             for i in range(n_steps):
                 # Sample a minibatch from the full dataset
-                minibatch_indices = random_state.randint(0, n_samples, self._batch_size)
-
+                minibatch_indices = random_state.choice(
+                    n_samples,
+                    self._batch_size,
+                    p=normalized_sample_weight,
+                    replace=True,
+                )
                 # Perform the actual update step on the minibatch data
+                # Note: since the sampling of the minibatch is sample_weight aware,
+                # we pass fixed unit weights to the `_mini_batch_step` call to avoid
+                # accounting for the weights twice. Also note that `_mini_batch_step`
+                # can be called with non-unit weights when the caller constructs
+                # the batches explicitly by calling the public `partial_fit` method
+                # instead.
                 batch_inertia = _mini_batch_step(
                     X=X[minibatch_indices],
-                    sample_weight=sample_weight[minibatch_indices],
+                    sample_weight=unit_sample_weight,
                     centers=centers,
                     centers_new=centers_new,
                     weight_sums=self._counts,
@@ -2191,7 +2373,7 @@ class MiniBatchKMeans(_BaseKMeans):
                 n_threads=self._n_threads,
             )
         else:
-            self.inertia_ = self._ewa_inertia * n_samples
+            self.inertia_ = self._ewa_inertia * sum_of_weights
 
         return self
 
@@ -2223,7 +2405,8 @@ class MiniBatchKMeans(_BaseKMeans):
         """
         has_centers = hasattr(self, "cluster_centers_")
 
-        X = self._validate_data(
+        X = validate_data(
+            self,
             X,
             accept_sparse="csr",
             dtype=[np.float64, np.float32],
@@ -2262,6 +2445,7 @@ class MiniBatchKMeans(_BaseKMeans):
                 random_state=self._random_state,
                 init_size=self._init_size,
                 sample_weight=sample_weight,
+                n_threads=self._n_threads,
             )
 
             # Initialize counts
@@ -2270,7 +2454,7 @@ class MiniBatchKMeans(_BaseKMeans):
             # Initialize number of samples seen since last reassignment
             self._n_since_last_reassign = 0
 
-        with _threadpool_controller.limit(limits=1, user_api="blas"):
+        with _get_threadpool_controller().limit(limits="sequential_blas_under_openmp"):
             _mini_batch_step(
                 X,
                 sample_weight=sample_weight,

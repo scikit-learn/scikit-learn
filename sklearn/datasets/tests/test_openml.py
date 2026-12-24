@@ -17,7 +17,6 @@ import sklearn
 from sklearn import config_context
 from sklearn.datasets import fetch_openml as fetch_openml_orig
 from sklearn.datasets._openml import (
-    _OPENML_PREFIX,
     _get_local_path,
     _open_openml_url,
     _retry_with_clean_cache,
@@ -28,12 +27,12 @@ from sklearn.utils._testing import (
     SkipTest,
     assert_allclose,
     assert_array_equal,
-    fails_if_pypy,
 )
 
 OPENML_TEST_DATA_MODULE = "sklearn.datasets.tests.data.openml"
 # if True, urlopen will be monkey patched to only use local files
 test_offline = True
+_MONKEY_PATCH_LOCAL_OPENML_PATH = "data/v1/download/{}"
 
 
 class _MockHTTPResponse:
@@ -73,10 +72,10 @@ def _monkey_patch_webbased_functions(context, data_id, gzip_response):
     # monkey patches the urlopen function. Important note: Do NOT use this
     # in combination with a regular cache directory, as the files that are
     # stored as cache should not be mixed up with real openml datasets
-    url_prefix_data_description = "https://api.openml.org/api/v1/json/data/"
-    url_prefix_data_features = "https://api.openml.org/api/v1/json/data/features/"
-    url_prefix_download_data = "https://api.openml.org/data/v1/"
-    url_prefix_data_list = "https://api.openml.org/api/v1/json/data/list/"
+    url_prefix_data_description = "https://www.openml.org/api/v1/json/data/"
+    url_prefix_data_features = "https://www.openml.org/api/v1/json/data/features/"
+    url_prefix_download_data = "https://www.openml.org/data/v1/download"
+    url_prefix_data_list = "https://www.openml.org/api/v1/json/data/list/"
 
     path_suffix = ".gz"
     read_fn = gzip.open
@@ -106,7 +105,9 @@ def _monkey_patch_webbased_functions(context, data_id, gzip_response):
         )
 
     def _mock_urlopen_shared(url, has_gzip_header, expected_prefix, suffix):
-        assert url.startswith(expected_prefix)
+        assert url.startswith(expected_prefix), (
+            f"{expected_prefix!r} does not match {url!r}"
+        )
 
         data_file_name = _file_name(url, suffix)
         data_file_path = resources.files(data_module) / data_file_name
@@ -137,20 +138,32 @@ def _monkey_patch_webbased_functions(context, data_id, gzip_response):
         )
 
     def _mock_urlopen_download_data(url, has_gzip_header):
+        # For simplicity the mock filenames don't contain the filename, i.e.
+        # the last part of the data description url after the last /.
+        # For example for id_1, data description download url is:
+        # gunzip -c sklearn/datasets/tests/data/openml/id_1/api-v1-jd-1.json.gz | grep '"url"  # noqa: E501
+        # "https:\/\/www.openml.org\/data\/v1\/download\/1\/anneal.arff"
+        # but the mock filename does not contain anneal.arff and is:
+        # sklearn/datasets/tests/data/openml/id_1/data-v1-dl-1.arff.gz.
+        # We only keep the part of the url before the last /
+        url_without_filename = url.rsplit("/", 1)[0]
+
         return _mock_urlopen_shared(
-            url=url,
+            url=url_without_filename,
             has_gzip_header=has_gzip_header,
             expected_prefix=url_prefix_download_data,
             suffix=".arff",
         )
 
     def _mock_urlopen_data_list(url, has_gzip_header):
-        assert url.startswith(url_prefix_data_list)
+        assert url.startswith(url_prefix_data_list), (
+            f"{url_prefix_data_list!r} does not match {url!r}"
+        )
 
         data_file_name = _file_name(url, ".json")
         data_file_path = resources.files(data_module) / data_file_name
 
-        # load the file itself, to simulate a http error
+        # load the file itself, to simulate an http error
         with data_file_path.open("rb") as f:
             decompressed_f = read_fn(f, "rb")
             decoded_s = decompressed_f.read().decode("utf-8")
@@ -192,9 +205,6 @@ def _monkey_patch_webbased_functions(context, data_id, gzip_response):
 # Test the behaviour of `fetch_openml` depending of the input parameters.
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 @pytest.mark.parametrize(
     "data_id, dataset_params, n_samples, n_features, n_targets",
     [
@@ -264,9 +274,6 @@ def test_fetch_openml_as_frame_true(
     assert bunch.categories is None
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 @pytest.mark.parametrize(
     "data_id, dataset_params, n_samples, n_features, n_targets",
     [
@@ -329,9 +336,6 @@ def test_fetch_openml_as_frame_false(
     assert isinstance(bunch.categories, dict)
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 @pytest.mark.parametrize("data_id", [61, 1119, 40945])
 def test_fetch_openml_consistency_parser(monkeypatch, data_id):
     """Check the consistency of the LIAC-ARFF and pandas parsers."""
@@ -396,9 +400,6 @@ def test_fetch_openml_consistency_parser(monkeypatch, data_id):
     pd.testing.assert_frame_equal(frame_liac_with_fixed_dtypes, frame_pandas)
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 @pytest.mark.parametrize("parser", ["liac-arff", "pandas"])
 def test_fetch_openml_equivalence_array_dataframe(monkeypatch, parser):
     """Check the equivalence of the dataset when using `as_frame=False` and
@@ -426,9 +427,6 @@ def test_fetch_openml_equivalence_array_dataframe(monkeypatch, parser):
     assert_array_equal(bunch_as_frame_false.target, bunch_as_frame_true.target)
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 @pytest.mark.parametrize("parser", ["liac-arff", "pandas"])
 def test_fetch_openml_iris_pandas(monkeypatch, parser):
     """Check fetching on a numerical only dataset with string labels."""
@@ -477,9 +475,6 @@ def test_fetch_openml_iris_pandas(monkeypatch, parser):
     assert frame.index.is_unique
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 @pytest.mark.parametrize("parser", ["liac-arff", "pandas"])
 @pytest.mark.parametrize("target_column", ["petalwidth", ["petalwidth", "petallength"]])
 def test_fetch_openml_forcing_targets(monkeypatch, parser, target_column):
@@ -513,9 +508,6 @@ def test_fetch_openml_forcing_targets(monkeypatch, parser, target_column):
         assert bunch_forcing_target.data.shape == (150, 4)
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 @pytest.mark.parametrize("data_id", [61, 2, 561, 40589, 1119])
 @pytest.mark.parametrize("parser", ["liac-arff", "pandas"])
 def test_fetch_openml_equivalence_frame_return_X_y(monkeypatch, data_id, parser):
@@ -545,9 +537,6 @@ def test_fetch_openml_equivalence_frame_return_X_y(monkeypatch, data_id, parser)
         pd.testing.assert_frame_equal(bunch.target, y)
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 @pytest.mark.parametrize("data_id", [61, 561, 40589, 1119])
 @pytest.mark.parametrize("parser", ["liac-arff", "pandas"])
 def test_fetch_openml_equivalence_array_return_X_y(monkeypatch, data_id, parser):
@@ -574,9 +563,6 @@ def test_fetch_openml_equivalence_array_return_X_y(monkeypatch, data_id, parser)
     assert_array_equal(bunch.target, y)
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 def test_fetch_openml_difference_parsers(monkeypatch):
     """Check the difference between liac-arff and pandas parser."""
     pytest.importorskip("pandas")
@@ -900,9 +886,6 @@ def datasets_missing_values():
     }
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 @pytest.mark.parametrize(
     "data_id, parser, expected_n_categories, expected_n_floats, expected_n_ints",
     [
@@ -1055,14 +1038,11 @@ def test_fetch_openml_sparse_arff_error(monkeypatch, params, err_msg):
         )
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 @pytest.mark.filterwarnings("ignore:Version 1 of dataset Australian is inactive")
 @pytest.mark.parametrize(
     "data_id, data_type",
     [
-        (61, "dataframe"),  # iris dataset version 1
+        (61, "pandas"),  # iris dataset version 1
         (292, "sparse"),  # Australian dataset version 1
     ],
 )
@@ -1072,13 +1052,10 @@ def test_fetch_openml_auto_mode(monkeypatch, data_id, data_type):
 
     _monkey_patch_webbased_functions(monkeypatch, data_id, True)
     data = fetch_openml(data_id=data_id, as_frame="auto", cache=False)
-    klass = pd.DataFrame if data_type == "dataframe" else scipy.sparse.csr_matrix
+    klass = pd.DataFrame if data_type == "pandas" else scipy.sparse.csr_matrix
     assert isinstance(data.data, klass)
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
 def test_convert_arff_data_dataframe_warning_low_memory_pandas(monkeypatch):
     """Check that we raise a warning regarding the working memory when using
     LIAC-ARFF parser."""
@@ -1330,8 +1307,12 @@ def test_dataset_with_openml_error(monkeypatch, gzip_response):
     data_id = 1
     _monkey_patch_webbased_functions(monkeypatch, data_id, gzip_response)
     msg = "OpenML registered a problem with the dataset. It might be unusable. Error:"
-    with pytest.warns(UserWarning, match=msg):
+    msg_inactive = "Version 2 of dataset anneal is inactive"
+    with pytest.warns(UserWarning) as record:
         fetch_openml(data_id=data_id, cache=False, as_frame=False, parser="liac-arff")
+    messages = [str(w.message) for w in record]
+    assert any(msg in m for m in messages)
+    assert any(msg_inactive in m for m in messages)
 
 
 @pytest.mark.parametrize("gzip_response", [True, False])
@@ -1380,22 +1361,24 @@ def test_open_openml_url_cache(monkeypatch, gzip_response, tmpdir):
     data_id = 61
 
     _monkey_patch_webbased_functions(monkeypatch, data_id, gzip_response)
-    openml_path = sklearn.datasets._openml._DATA_FILE.format(data_id)
+    openml_path = _MONKEY_PATCH_LOCAL_OPENML_PATH.format(data_id) + "/filename.arff"
+    url = f"https://www.openml.org/{openml_path}"
     cache_directory = str(tmpdir.mkdir("scikit_learn_data"))
     # first fill the cache
-    response1 = _open_openml_url(openml_path, cache_directory)
+    response1 = _open_openml_url(url, cache_directory)
     # assert file exists
     location = _get_local_path(openml_path, cache_directory)
     assert os.path.isfile(location)
     # redownload, to utilize cache
-    response2 = _open_openml_url(openml_path, cache_directory)
+    response2 = _open_openml_url(url, cache_directory)
     assert response1.read() == response2.read()
 
 
 @pytest.mark.parametrize("write_to_disk", [True, False])
 def test_open_openml_url_unlinks_local_path(monkeypatch, tmpdir, write_to_disk):
     data_id = 61
-    openml_path = sklearn.datasets._openml._DATA_FILE.format(data_id)
+    openml_path = _MONKEY_PATCH_LOCAL_OPENML_PATH.format(data_id) + "/filename.arff"
+    url = f"https://www.openml.org/{openml_path}"
     cache_directory = str(tmpdir.mkdir("scikit_learn_data"))
     location = _get_local_path(openml_path, cache_directory)
 
@@ -1408,14 +1391,14 @@ def test_open_openml_url_unlinks_local_path(monkeypatch, tmpdir, write_to_disk):
     monkeypatch.setattr(sklearn.datasets._openml, "urlopen", _mock_urlopen)
 
     with pytest.raises(ValueError, match="Invalid request"):
-        _open_openml_url(openml_path, cache_directory)
+        _open_openml_url(url, cache_directory)
 
     assert not os.path.exists(location)
 
 
 def test_retry_with_clean_cache(tmpdir):
     data_id = 61
-    openml_path = sklearn.datasets._openml._DATA_FILE.format(data_id)
+    openml_path = _MONKEY_PATCH_LOCAL_OPENML_PATH.format(data_id)
     cache_directory = str(tmpdir.mkdir("scikit_learn_data"))
     location = _get_local_path(openml_path, cache_directory)
     os.makedirs(os.path.dirname(location))
@@ -1438,7 +1421,7 @@ def test_retry_with_clean_cache(tmpdir):
 
 def test_retry_with_clean_cache_http_error(tmpdir):
     data_id = 61
-    openml_path = sklearn.datasets._openml._DATA_FILE.format(data_id)
+    openml_path = _MONKEY_PATCH_LOCAL_OPENML_PATH.format(data_id)
     cache_directory = str(tmpdir.mkdir("scikit_learn_data"))
 
     @_retry_with_clean_cache(openml_path, cache_directory)
@@ -1487,9 +1470,8 @@ def test_fetch_openml_cache(monkeypatch, gzip_response, tmpdir):
     np.testing.assert_array_equal(y_fetched, y_cached)
 
 
-# Known failure of PyPy for OpenML. See the following issue:
-# https://github.com/scikit-learn/scikit-learn/issues/18906
-@fails_if_pypy
+@pytest.mark.parametrize("cache", [False, True])
+@pytest.mark.parametrize("recoverable", [True, False])
 @pytest.mark.parametrize(
     "as_frame, parser",
     [
@@ -1499,15 +1481,24 @@ def test_fetch_openml_cache(monkeypatch, gzip_response, tmpdir):
         (False, "pandas"),
     ],
 )
-def test_fetch_openml_verify_checksum(monkeypatch, as_frame, cache, tmpdir, parser):
-    """Check that the checksum is working as expected."""
+def test_fetch_openml_verify_checksum(
+    monkeypatch, as_frame, tmpdir, parser, cache, recoverable
+):
+    """Check that the md5 checksum is enforced and a corrupted download retried.
+
+    The mock serves corrupted bytes on the first download. When ``recoverable``,
+    a valid copy is served on the retry, so the fetch succeeds; otherwise every
+    download is corrupted and a ``ValueError`` is raised once the retry is
+    exhausted. The retry happens whether or not caching is enabled.
+    """
     if as_frame or parser == "pandas":
         pytest.importorskip("pandas")
 
     data_id = 2
     _monkey_patch_webbased_functions(monkeypatch, data_id, True)
 
-    # create a temporary modified arff file
+    # Create a corrupted copy of the arff file (flip the last byte so that its
+    # md5 checksum does not match the description).
     original_data_module = OPENML_TEST_DATA_MODULE + "." + f"id_{data_id}"
     original_data_file_name = "data-v1-dl-1666876.arff.gz"
     original_data_path = resources.files(original_data_module) / original_data_file_name
@@ -1520,29 +1511,70 @@ def test_fetch_openml_verify_checksum(monkeypatch, as_frame, cache, tmpdir, pars
     with gzip.GzipFile(corrupt_copy_path, "wb") as modified_gzip:
         modified_gzip.write(data)
 
-    # Requests are already mocked by monkey_patch_webbased_functions.
-    # We want to reuse that mock for all requests except file download,
-    # hence creating a thin mock over the original mock
+    # Requests are already mocked by monkey_patch_webbased_functions. We reuse
+    # that mock for all requests except the data download, hence creating a thin
+    # mock over the original mock. Corrupted bytes are served on the first
+    # download; on subsequent downloads, valid bytes are served only when the
+    # failure is ``recoverable``.
     mocked_openml_url = sklearn.datasets._openml.urlopen
+    download_url = "https://www.openml.org/data/v1/download/1666876/anneal.arff"
+    download_calls = []
 
     def swap_file_mock(request, *args, **kwargs):
         url = request.get_full_url()
-        if url.endswith("data/v1/download/1666876"):
-            with open(corrupt_copy_path, "rb") as f:
-                corrupted_data = f.read()
-            return _MockHTTPResponse(BytesIO(corrupted_data), is_gzip=True)
-        else:
-            return mocked_openml_url(request)
+        if url.endswith("data/v1/download/1666876/anneal.arff"):
+            download_calls.append(url)
+            if len(download_calls) == 1 or not recoverable:
+                with open(corrupt_copy_path, "rb") as f:
+                    corrupted_data = f.read()
+                return _MockHTTPResponse(BytesIO(corrupted_data), is_gzip=True)
+        return mocked_openml_url(request)
 
     monkeypatch.setattr(sklearn.datasets._openml, "urlopen", swap_file_mock)
 
-    # validate failed checksum
-    with pytest.raises(ValueError) as exc:
-        sklearn.datasets.fetch_openml(
-            data_id=data_id, cache=False, as_frame=as_frame, parser=parser
+    if cache:
+        data_home = str(tmpdir.mkdir("scikit_learn_data"))
+    else:
+        data_home = None
+    fetch = partial(
+        fetch_openml_orig,
+        data_id=data_id,
+        data_home=data_home,
+        cache=cache,
+        as_frame=as_frame,
+        parser=parser,
+    )
+
+    # Both the redownload warning and the checksum error report the download
+    # URL, plus the local cache path (rooted at ``data_home``) when caching is on.
+    if cache:
+        cache_path = re.escape(data_home) + r".*1666876/anneal\.arff\.gz"
+        warn_match = f"Invalid cache, redownloading file to {cache_path}"
+        error_match = (
+            f"md5 checksum of the file downloaded from {re.escape(download_url)} "
+            f"and cached at {cache_path} does not match"
         )
-    # exception message should have file-path
-    assert exc.match("1666876")
+    else:
+        warn_match = r"Downloaded file could have been corrupted, redownloading\."
+        error_match = (
+            f"md5 checksum of the file downloaded from {re.escape(download_url)} "
+            "does not match"
+        )
+
+    if recoverable:
+        # The corrupted (cache) file is removed and a valid copy redownloaded.
+        with pytest.warns(RuntimeWarning, match=warn_match):
+            bunch = fetch()
+        assert bunch.data.shape[0] > 0
+    else:
+        # Every download is corrupted: the retry is exhausted and we raise.
+        with pytest.warns(RuntimeWarning, match=warn_match):
+            with pytest.raises(ValueError, match=error_match):
+                fetch()
+
+    # The download was retried: it was attempted at least twice (the initial
+    # try plus one retry; without caching the file is also reopened to parse it).
+    assert len(download_calls) >= 2
 
 
 def test_open_openml_url_retry_on_network_error(monkeypatch):
@@ -1555,18 +1587,20 @@ def test_open_openml_url_retry_on_network_error(monkeypatch):
         sklearn.datasets._openml, "urlopen", _mock_urlopen_network_error
     )
 
-    invalid_openml_url = "invalid-url"
+    invalid_openml_url = "https://api.openml.org/invalid-url"
 
     with pytest.warns(
         UserWarning,
         match=re.escape(
             "A network error occurred while downloading"
-            f" {_OPENML_PREFIX + invalid_openml_url}. Retrying..."
+            f" {invalid_openml_url}. Retrying..."
         ),
     ) as record:
-        with pytest.raises(HTTPError, match="Simulated network error"):
+        with pytest.raises(HTTPError, match="Simulated network error") as exc_info:
             _open_openml_url(invalid_openml_url, None, delay=0)
         assert len(record) == 3
+        # Avoid a ResourceWarning on Python 3.14 and later.
+        exc_info.value.close()
 
 
 ###############################################################################

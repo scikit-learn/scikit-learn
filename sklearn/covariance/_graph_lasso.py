@@ -2,9 +2,9 @@
 estimator.
 """
 
-# Author: Gael Varoquaux <gael.varoquaux@normalesup.org>
-# License: BSD 3 clause
-# Copyright: INRIA
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
+
 import operator
 import sys
 import time
@@ -14,29 +14,28 @@ from numbers import Integral, Real
 import numpy as np
 from scipy import linalg
 
-from ..base import _fit_context
-from ..exceptions import ConvergenceWarning
-
-# mypy error: Module 'sklearn.linear_model' has no attribute '_cd_fast'
-from ..linear_model import _cd_fast as cd_fast  # type: ignore
-from ..linear_model import lars_path_gram
-from ..model_selection import check_cv, cross_val_score
-from ..utils import Bunch
-from ..utils._param_validation import Interval, StrOptions, validate_params
-from ..utils.metadata_routing import (
+from sklearn.base import _fit_context
+from sklearn.covariance import EmpiricalCovariance, empirical_covariance, log_likelihood
+from sklearn.exceptions import ConvergenceWarning
+from sklearn.linear_model import _cd_fast as cd_fast
+from sklearn.linear_model import lars_path_gram
+from sklearn.model_selection import check_cv, cross_val_score
+from sklearn.utils._param_validation import Interval, StrOptions, validate_params
+from sklearn.utils.metadata_routing import (
     MetadataRouter,
     MethodMapping,
+    _manual_routing,
     _raise_for_params,
     _routing_enabled,
     process_routing,
 )
-from ..utils.parallel import Parallel, delayed
-from ..utils.validation import (
+from sklearn.utils.parallel import Parallel, delayed
+from sklearn.utils.validation import (
     _is_arraylike_not_scalar,
     check_random_state,
     check_scalar,
+    validate_data,
 )
-from . import EmpiricalCovariance, empirical_covariance, log_likelihood
 
 
 # Helper functions to compute the objective and dual objective functions
@@ -104,6 +103,7 @@ def _graphical_lasso(
     precision_ = linalg.pinvh(covariance_)
 
     indices = np.arange(n_features)
+    row_full = np.zeros(n_features, dtype=emp_cov.dtype)
     i = 0  # initialize the counter to be robust to `max_iter=0`
     costs = list()
     # The different l1 regression solver have different numerical errors
@@ -115,9 +115,12 @@ def _graphical_lasso(
         # be robust to the max_iter=0 edge case, see:
         # https://github.com/scikit-learn/scikit-learn/issues/4134
         d_gap = np.inf
+        # factor to tighten the tolerance of the inner solver (mode="cd")
+        cd_tol_factor = 1.0
         # set a sub_covariance buffer
         sub_covariance = np.copy(covariance_[1:, 1:], order="C")
         for i in range(max_iter):
+            n_cd_iter = 0  # number of CD iterations, summed over all columns
             for idx in range(n_features):
                 # To keep the contiguous matrix `sub_covariance` equal to
                 # covariance_[indices != idx].T[indices != idx]
@@ -136,18 +139,57 @@ def _graphical_lasso(
                             precision_[indices != idx, idx]
                             / (precision_[idx, idx] + 1000 * eps)
                         )
-                        coefs, _, _, _ = cd_fast.enet_coordinate_descent_gram(
-                            coefs,
-                            alpha,
-                            0,
-                            sub_covariance,
-                            row,
-                            row,
-                            max_iter,
-                            enet_tol,
-                            check_random_state(None),
-                            False,
-                        )
+                        # As a lasso problem with design matrix X and target y, we
+                        # have X'X = sub_covariance, X'y = row and therefore
+                        # ||y||^2 = row' sub_covariance^-1 row. The inverse of
+                        # sub_covariance is taken from the precision matrix P by
+                        # block inversion: P11 - p12 p12' / p22. This is only
+                        # exact if P is the inverse of covariance_.
+                        p22 = precision_[idx, idx]
+                        y_norm2 = 0.0
+                        if p22 > 0:
+                            row_full[indices != idx] = row
+                            row_full[idx] = 0
+                            P_row = precision_ @ row_full
+                            y_norm2 = row_full @ P_row - P_row[idx] ** 2 / p22
+                        if y_norm2 > 0:
+                            # A lasso solution with dual gap G is, in terms of the
+                            # log-likelihood, off by about 2 * p22 * G. Summed
+                            # over all columns, this should not exceed tol.
+                            cd_tol = tol / (2 * n_features * p22)
+                            # CD stops if its dual gap is smaller than
+                            # tol * y_norm2.
+                            cd_tol = min(enet_tol, cd_tol / y_norm2)
+                        else:
+                            y_norm2 = row @ row
+                            cd_tol = enet_tol
+                        cd_tol *= cd_tol_factor
+                        with warnings.catch_warnings():
+                            # Convergence is judged by the dual gap of the
+                            # graphical lasso, not by the one of CD.
+                            warnings.simplefilter("ignore", ConvergenceWarning)
+                            coefs, _, _, n_iter = cd_fast.enet_coordinate_descent_gram(
+                                w=coefs,
+                                alpha=alpha,
+                                beta=0,
+                                Q=sub_covariance,
+                                q=row,
+                                y_norm2=y_norm2,
+                                # TODO: It is not ideal that the max_iter of the
+                                # outer solver (graphical lasso) is coupled with the
+                                # max_iter of the inner solver (CD). Ideally, CD has
+                                # its own maximum number of iterations. A minimum of
+                                # 20 is rather arbitrary, but not unreasonable.
+                                max_iter=max(20, max_iter),
+                                tol=cd_tol,
+                                rng=check_random_state(None),
+                                random=False,
+                                positive=False,
+                                # Gap safe screening is only safe with the exact
+                                # y_norm2, but ours can be too small.
+                                do_screening=False,
+                            )
+                        n_cd_iter += n_iter
                     else:  # mode == "lars"
                         _, _, coefs = lars_path_gram(
                             Xy=row,
@@ -156,7 +198,7 @@ def _graphical_lasso(
                             alpha_min=alpha / (n_features - 1),
                             copy_Gram=True,
                             eps=eps,
-                            method="lars",
+                            method="lasso",
                             return_path=False,
                         )
                 # Update the precision matrix
@@ -183,6 +225,11 @@ def _graphical_lasso(
             costs.append((cost, d_gap))
             if np.abs(d_gap) < tol:
                 break
+            if mode == "cd" and n_cd_iter == 0:
+                # CD accepted its warm start for every column: its tolerance is
+                # met while the dual gap is not yet small enough. As further
+                # iterations would do the same, we tighten the tolerance of CD.
+                cd_tol_factor *= 0.1
             if not np.isfinite(cost) and i > 0:
                 raise FloatingPointError(
                     "Non SPD result: the system is too ill-conditioned for this solver"
@@ -267,10 +314,15 @@ def graphical_lasso(
         this value, iterations are stopped. Range is (0, inf].
 
     enet_tol : float, default=1e-4
-        The tolerance for the elastic net solver used to calculate the descent
-        direction. This parameter controls the accuracy of the search direction
-        for a given column update, not of the overall parameter estimate. Only
-        used for mode='cd'. Range is (0, inf].
+        Upper bound for the tolerance of the elastic net solver used to calculate
+        the descent direction. The tolerance of the elastic net solver is derived
+        from `tol` such that each column update is accurate enough for the
+        overall convergence criterion, but it is never larger than `enet_tol`.
+        Only used for mode='cd'. Range is (0, inf].
+
+        .. versionchanged:: 1.11
+            `enet_tol` only acts as an upper bound. Before, it was directly used
+            as tolerance of the elastic net solver.
 
     max_iter : int, default=100
         The maximum number of iterations.
@@ -333,9 +385,9 @@ def graphical_lasso(
     >>> emp_cov = empirical_covariance(X, assume_centered=True)
     >>> emp_cov, _ = graphical_lasso(emp_cov, alpha=0.05)
     >>> emp_cov
-    array([[ 1.68...,  0.21..., -0.20...],
-           [ 0.21...,  0.22..., -0.08...],
-           [-0.20..., -0.08...,  0.23...]])
+    array([[ 1.687,  0.212, -0.209],
+           [ 0.212,  0.221, -0.0817],
+           [-0.209, -0.0817, 0.232]])
     """
     model = GraphicalLasso(
         alpha=alpha,
@@ -391,6 +443,9 @@ class BaseGraphicalLasso(EmpiricalCovariance):
 class GraphicalLasso(BaseGraphicalLasso):
     """Sparse inverse covariance estimation with an l1-penalized estimator.
 
+    For a usage example see
+    :ref:`sphx_glr_auto_examples_applications_plot_stock_market.py`.
+
     Read more in the :ref:`User Guide <sparse_inverse_covariance>`.
 
     .. versionchanged:: v0.20
@@ -420,10 +475,15 @@ class GraphicalLasso(BaseGraphicalLasso):
         this value, iterations are stopped. Range is (0, inf].
 
     enet_tol : float, default=1e-4
-        The tolerance for the elastic net solver used to calculate the descent
-        direction. This parameter controls the accuracy of the search direction
-        for a given column update, not of the overall parameter estimate. Only
-        used for mode='cd'. Range is (0, inf].
+        Upper bound for the tolerance of the elastic net solver used to calculate
+        the descent direction. The tolerance of the elastic net solver is derived
+        from `tol` such that each column update is accurate enough for the
+        overall convergence criterion, but it is never larger than `enet_tol`.
+        Only used for mode='cd'. Range is (0, inf].
+
+        .. versionchanged:: 1.11
+            `enet_tol` only acts as an upper bound. Before, it was directly used
+            as tolerance of the elastic net solver.
 
     max_iter : int, default=100
         The maximum number of iterations.
@@ -467,8 +527,6 @@ class GraphicalLasso(BaseGraphicalLasso):
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -553,7 +611,7 @@ class GraphicalLasso(BaseGraphicalLasso):
             Returns the instance itself.
         """
         # Covariance does not make sense for a single feature
-        X = self._validate_data(X, ensure_min_features=2, ensure_min_samples=2)
+        X = validate_data(self, X, ensure_min_features=2, ensure_min_samples=2)
 
         if self.covariance == "precomputed":
             emp_cov = X.copy()
@@ -621,10 +679,15 @@ def graphical_lasso_path(
         number.
 
     enet_tol : float, default=1e-4
-        The tolerance for the elastic net solver used to calculate the descent
-        direction. This parameter controls the accuracy of the search direction
-        for a given column update, not of the overall parameter estimate. Only
-        used for mode='cd'. The tolerance must be a positive number.
+        Upper bound for the tolerance of the elastic net solver used to calculate
+        the descent direction. The tolerance of the elastic net solver is derived
+        from `tol` such that each column update is accurate enough for the
+        overall convergence criterion, but it is never larger than `enet_tol`.
+        Only used for mode='cd'. The tolerance must be a positive number.
+
+        .. versionchanged:: 1.11
+            `enet_tol` only acts as an upper bound. Before, it was directly used
+            as tolerance of the elastic net solver.
 
     max_iter : int, default=100
         The maximum number of iterations. This parameter should be a strictly
@@ -736,27 +799,29 @@ class GraphicalLassoCV(BaseGraphicalLasso):
         Possible inputs for cv are:
 
         - None, to use the default 5-fold cross-validation,
-        - integer, to specify the number of folds.
+        - integer, to specify the number of folds,
         - :term:`CV splitter`,
-        - An iterable yielding (train, test) splits as arrays of indices.
+        - an iterable yielding (train, test) splits as arrays of indices.
 
         For integer/None inputs :class:`~sklearn.model_selection.KFold` is used.
 
         Refer :ref:`User Guide <cross_validation>` for the various
         cross-validation strategies that can be used here.
 
-        .. versionchanged:: 0.20
-            ``cv`` default value if None changed from 3-fold to 5-fold.
-
     tol : float, default=1e-4
         The tolerance to declare convergence: if the dual gap goes below
         this value, iterations are stopped. Range is (0, inf].
 
     enet_tol : float, default=1e-4
-        The tolerance for the elastic net solver used to calculate the descent
-        direction. This parameter controls the accuracy of the search direction
-        for a given column update, not of the overall parameter estimate. Only
-        used for mode='cd'. Range is (0, inf].
+        Upper bound for the tolerance of the elastic net solver used to calculate
+        the descent direction. The tolerance of the elastic net solver is derived
+        from `tol` such that each column update is accurate enough for the
+        overall convergence criterion, but it is never larger than `enet_tol`.
+        Only used for mode='cd'. Range is (0, inf].
+
+        .. versionchanged:: 1.11
+            `enet_tol` only acts as an upper bound. Before, it was directly used
+            as tolerance of the elastic net solver.
 
     max_iter : int, default=100
         Maximum number of iterations.
@@ -840,8 +905,6 @@ class GraphicalLassoCV(BaseGraphicalLasso):
     n_features_in_ : int
         Number of features seen during :term:`fit`.
 
-        .. versionadded:: 0.24
-
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -889,6 +952,11 @@ class GraphicalLassoCV(BaseGraphicalLasso):
            [0.017, 0.036, 0.094, 0.69 ]])
     >>> np.around(cov.location_, decimals=3)
     array([0.073, 0.04 , 0.038, 0.143])
+
+    For an example comparing :class:`sklearn.covariance.GraphicalLassoCV`,
+    :func:`sklearn.covariance.ledoit_wolf` shrinkage and the empirical covariance
+    on high-dimensional gaussian data, see
+    :ref:`sphx_glr_auto_examples_covariance_plot_sparse_cov.py`.
     """
 
     _parameter_constraints: dict = {
@@ -959,7 +1027,7 @@ class GraphicalLassoCV(BaseGraphicalLasso):
         # Covariance does not make sense for a single feature
         _raise_for_params(params, self, "fit")
 
-        X = self._validate_data(X, ensure_min_features=2)
+        X = validate_data(self, X, ensure_min_features=2)
         if self.assume_centered:
             self.location_ = np.zeros(X.shape[1])
         else:
@@ -994,7 +1062,7 @@ class GraphicalLassoCV(BaseGraphicalLasso):
         if _routing_enabled():
             routed_params = process_routing(self, "fit", **params)
         else:
-            routed_params = Bunch(splitter=Bunch(split={}))
+            routed_params = _manual_routing({"splitter": {}})
 
         t0 = time.time()
         for i in range(n_refinements):
@@ -1129,7 +1197,7 @@ class GraphicalLassoCV(BaseGraphicalLasso):
             A :class:`~sklearn.utils.metadata_routing.MetadataRouter` encapsulating
             routing information.
         """
-        router = MetadataRouter(owner=self.__class__.__name__).add(
+        router = MetadataRouter(owner=self).add(
             splitter=check_cv(self.cv),
             method_mapping=MethodMapping().add(callee="split", caller="fit"),
         )

@@ -1,9 +1,7 @@
 """Univariate features selection."""
 
-# Authors: V. Michel, B. Thirion, G. Varoquaux, A. Gramfort, E. Duchesnay.
-#          L. Buitinck, A. Joly
-# License: BSD 3 clause
-
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 import warnings
 from numbers import Integral, Real
@@ -12,13 +10,13 @@ import numpy as np
 from scipy import special, stats
 from scipy.sparse import issparse
 
-from ..base import BaseEstimator, _fit_context
-from ..preprocessing import LabelBinarizer
-from ..utils import as_float_array, check_array, check_X_y, safe_mask, safe_sqr
-from ..utils._param_validation import Interval, StrOptions, validate_params
-from ..utils.extmath import row_norms, safe_sparse_dot
-from ..utils.validation import check_is_fitted
-from ._base import SelectorMixin
+from sklearn.base import BaseEstimator, _fit_context
+from sklearn.feature_selection._base import SelectorMixin
+from sklearn.preprocessing import LabelBinarizer
+from sklearn.utils import as_float_array, check_array, check_X_y, safe_mask, safe_sqr
+from sklearn.utils._param_validation import Interval, StrOptions, validate_params
+from sklearn.utils.extmath import row_norms, safe_sparse_dot
+from sklearn.utils.validation import check_is_fitted, validate_data
 
 
 def _clean_nans(scores):
@@ -110,7 +108,9 @@ def f_oneway(*args):
     constant_features_idx = np.where(msw == 0.0)[0]
     if np.nonzero(msb)[0].size != msb.size and constant_features_idx.size:
         warnings.warn("Features %s are constant." % constant_features_idx, UserWarning)
-    f = msb / msw
+    # 0 / 0 = nan for constant features, see warning above.
+    with np.errstate(invalid="ignore"):
+        f = msb / msw
     # flatten matrix to vector in sparse case
     f = np.asarray(f).ravel()
     prob = special.fdtrc(dfbn, dfwn, f)
@@ -160,13 +160,13 @@ def f_classif(X, y):
     ... )
     >>> f_statistic, p_values = f_classif(X, y)
     >>> f_statistic
-    array([2.2...e+02, 7.0...e-01, 1.6...e+00, 9.3...e-01,
-           5.4...e+00, 3.2...e-01, 4.7...e-02, 5.7...e-01,
-           7.5...e-01, 8.9...e-02])
+    array([2.21e+02, 7.02e-01, 1.70e+00, 9.31e-01,
+           5.41e+00, 3.25e-01, 4.71e-02, 5.72e-01,
+           7.54e-01, 8.90e-02])
     >>> p_values
-    array([7.1...e-27, 4.0...e-01, 1.9...e-01, 3.3...e-01,
-           2.2...e-02, 5.7...e-01, 8.2...e-01, 4.5...e-01,
-           3.8...e-01, 7.6...e-01])
+    array([7.14e-27, 4.04e-01, 1.96e-01, 3.37e-01,
+           2.21e-02, 5.70e-01, 8.29e-01, 4.51e-01,
+           3.87e-01, 7.66e-01])
     """
     X, y = check_X_y(X, y, accept_sparse=["csr", "csc", "coo"])
     args = [X[safe_mask(X, y == k)] for k in np.unique(y)]
@@ -204,8 +204,11 @@ def chi2(X, y):
 
     This score can be used to select the `n_features` features with the
     highest values for the test chi-squared statistic from X, which must
-    contain only **non-negative features** such as booleans or frequencies
+    contain only **non-negative integer feature values** such as booleans or frequencies
     (e.g., term counts in document classification), relative to the classes.
+
+    If some of your features are continuous, you need to bin them, for
+    example by using :class:`~sklearn.preprocessing.KBinsDiscretizer`.
 
     Recall that the chi-square test measures dependence between stochastic
     variables, so using this function "weeds out" the features that are the
@@ -252,9 +255,9 @@ def chi2(X, y):
     >>> y = np.array([1, 1, 0, 0, 2, 2])
     >>> chi2_stats, p_values = chi2(X, y)
     >>> chi2_stats
-    array([15.3...,  6.5       ,  8.9...])
+    array([15.3,  6.5       ,  8.9])
     >>> p_values
-    array([0.0004..., 0.0387..., 0.0116... ])
+    array([0.000456, 0.0387, 0.0116 ])
     """
 
     # XXX: we might want to do some of the following in logspace instead for
@@ -358,7 +361,7 @@ def r_regression(X, y, *, center=True, force_finite=True):
     ...     n_samples=50, n_features=3, n_informative=1, noise=1e-4, random_state=42
     ... )
     >>> r_regression(X, y)
-    array([-0.15...,  1.        , -0.22...])
+    array([-0.157,  1.        , -0.229])
     """
     X, y = check_X_y(X, y, accept_sparse=["csr", "csc", "coo"], dtype=np.float64)
     n_samples = X.shape[0]
@@ -368,13 +371,8 @@ def r_regression(X, y, *, center=True, force_finite=True):
     # need not center X
     if center:
         y = y - np.mean(y)
-        # TODO: for Scipy <= 1.10, `isspmatrix(X)` returns `True` for sparse arrays.
-        # Here, we check the output of the `.mean` operation that returns a `np.matrix`
-        # for sparse matrices while a `np.array` for dense and sparse arrays.
-        # We can reconsider using `isspmatrix` when the minimum version is
-        # SciPy >= 1.11
-        X_means = X.mean(axis=0)
-        X_means = X_means.getA1() if isinstance(X_means, np.matrix) else X_means
+        # Sparse matrices return a 2d np.matrix; dense and sparse arrays a 1d ndarray.
+        X_means = np.asarray(X.mean(axis=0)).ravel()
         # Compute the scaled standard deviations via moments
         X_norms = np.sqrt(row_norms(X.T, squared=True) - n_samples * X_means**2)
     else:
@@ -491,9 +489,9 @@ def f_regression(X, y, *, center=True, force_finite=True):
     ... )
     >>> f_statistic, p_values = f_regression(X, y)
     >>> f_statistic
-    array([1.2...+00, 2.6...+13, 2.6...+00])
+    array([1.21, 2.67e13, 2.66])
     >>> p_values
-    array([2.7..., 1.5..., 1.0...])
+    array([0.276, 1.54e-283, 0.11])
     """
     correlation_coefficient = r_regression(
         X, y, center=center, force_finite=force_finite
@@ -557,10 +555,10 @@ class _BaseFilter(SelectorMixin, BaseEstimator):
             Returns the instance itself.
         """
         if y is None:
-            X = self._validate_data(X, accept_sparse=["csr", "csc"])
+            X = validate_data(self, X, accept_sparse=["csr", "csc"])
         else:
-            X, y = self._validate_data(
-                X, y, accept_sparse=["csr", "csc"], multi_output=True
+            X, y = validate_data(
+                self, X, y, accept_sparse=["csr", "csc"], multi_output=True
             )
 
         self._check_params(X, y)
@@ -579,8 +577,11 @@ class _BaseFilter(SelectorMixin, BaseEstimator):
     def _check_params(self, X, y):
         pass
 
-    def _more_tags(self):
-        return {"requires_y": True}
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.target_tags.required = True
+        tags.input_tags.sparse = True
+        return tags
 
 
 ######################################################################
@@ -599,8 +600,6 @@ class SelectPercentile(_BaseFilter):
         Default is f_classif (see below "See Also"). The default function only
         works with classification tasks.
 
-        .. versionadded:: 0.18
-
     percentile : int, default=10
         Percent of features to keep.
 
@@ -614,8 +613,6 @@ class SelectPercentile(_BaseFilter):
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -685,8 +682,10 @@ class SelectPercentile(_BaseFilter):
             mask[kept_ties] = True
         return mask
 
-    def _more_tags(self):
-        return {"requires_y": False}
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.target_tags.required = False
+        return tags
 
 
 class SelectKBest(_BaseFilter):
@@ -702,8 +701,6 @@ class SelectKBest(_BaseFilter):
         Default is f_classif (see below "See Also"). The default function only
         works with classification tasks.
 
-        .. versionadded:: 0.18
-
     k : int or "all", default=10
         Number of top features to select.
         The "all" option bypasses selection, for use in a parameter search.
@@ -718,8 +715,6 @@ class SelectKBest(_BaseFilter):
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -794,8 +789,10 @@ class SelectKBest(_BaseFilter):
             mask[np.argsort(scores, kind="mergesort")[-self.k :]] = 1
             return mask
 
-    def _more_tags(self):
-        return {"requires_y": False}
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.target_tags.required = False
+        return tags
 
 
 class SelectFpr(_BaseFilter):
@@ -827,8 +824,6 @@ class SelectFpr(_BaseFilter):
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -907,8 +902,6 @@ class SelectFdr(_BaseFilter):
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -996,8 +989,6 @@ class SelectFwe(_BaseFilter):
     n_features_in_ : int
         Number of features seen during :term:`fit`.
 
-        .. versionadded:: 0.24
-
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -1081,8 +1072,6 @@ class GenericUnivariateSelect(_BaseFilter):
     n_features_in_ : int
         Number of features seen during :term:`fit`.
 
-        .. versionadded:: 0.24
-
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -1146,8 +1135,10 @@ class GenericUnivariateSelect(_BaseFilter):
 
         return selector
 
-    def _more_tags(self):
-        return {"preserves_dtype": [np.float64, np.float32]}
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.transformer_tags.preserves_dtype = ["float64", "float32"]
+        return tags
 
     def _check_params(self, X, y):
         self._make_selector()._check_params(X, y)

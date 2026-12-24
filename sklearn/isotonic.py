@@ -1,9 +1,7 @@
 """Isotonic regression for obtaining monotonic fit to data."""
 
-# Authors: Fabian Pedregosa <fabian@fseoane.net>
-#          Alexandre Gramfort <alexandre.gramfort@inria.fr>
-#          Nelle Varoquaux <nelle.varoquaux@gmail.com>
-# License: BSD 3 clause
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 import math
 import warnings
@@ -13,14 +11,12 @@ import numpy as np
 from scipy import interpolate, optimize
 from scipy.stats import spearmanr
 
-from ._isotonic import _inplace_contiguous_isotonic_regression, _make_unique
-from .base import BaseEstimator, RegressorMixin, TransformerMixin, _fit_context
-from .utils import check_array, check_consistent_length
-from .utils._param_validation import Interval, StrOptions, validate_params
-from .utils.fixes import parse_version, sp_base_version
-from .utils.validation import _check_sample_weight, check_is_fitted
+from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, _fit_context
+from sklearn.utils import check_array, check_consistent_length, metadata_routing
+from sklearn.utils._param_validation import Interval, StrOptions, validate_params
+from sklearn.utils.validation import _check_sample_weight, check_is_fitted
 
-__all__ = ["check_increasing", "isotonic_regression", "IsotonicRegression"]
+__all__ = ["IsotonicRegression", "check_increasing", "isotonic_regression"]
 
 
 @validate_params(
@@ -67,10 +63,10 @@ def check_increasing(x, y):
     >>> from sklearn.isotonic import check_increasing
     >>> x, y = [1, 2, 3, 4, 5], [2, 4, 6, 8, 10]
     >>> check_increasing(x, y)
-    True
+    np.True_
     >>> y = [10, 8, 6, 4, 2]
     >>> check_increasing(x, y)
-    False
+    np.False_
     """
 
     # Calculate Spearman rho estimate and set return accordingly.
@@ -97,6 +93,43 @@ def check_increasing(x, y):
             )
 
     return increasing_bool
+
+
+def _make_unique(X, y, sample_weights):
+    """Average targets for duplicate X, drop duplicates.
+
+    Aggregates duplicate X values into a single X value where the target y is a
+    (sample_weighted) average of the individual targets.
+
+    Assumes that X is ordered, so that all duplicates follow each other.
+
+    On top of exact duplicates, adjacent values of X that are so close that the slope
+    dy/dx of the linear interpolation between them could overflow are merged, too.
+    """
+    X = np.asarray(X)
+    y = np.asarray(y)
+    w = np.asarray(sample_weights)
+    # Only exact duplicates of X need to be merged, with one exception: for tiny
+    # distances dx between adjacent X values, the slope dy/dx of the linear
+    # interpolation can overflow and predictions become inf. Pooling y values means
+    # taking averages of y (both here and in isotonic_regression). Therefore, a safe
+    # bound on |dy| is dy_max = y.max() - y.min().
+    # Requiring dx > eps = safety_factor * dy_max / finfo.max keeps dy/dx comfortably
+    # below the largest finite float. We divide by finfo.max first, such that eps
+    # itself cannot overflow.
+    # Note that we deliberately do not use a larger, data independent tolerance like
+    # finfo.resolution. The reason is that we only compare adjacent values: a long
+    # run of X values, each closer than the tolerance to its neighbor, would be
+    # chained into one single group. With finfo.resolution = 1e-6 for float32, e.g.
+    # np.linspace(0, 1, 2_000_000, dtype=np.float32) would collapse into a single
+    # value.
+    safety_factor = 100
+    float_max = float(np.finfo(X.dtype).max)
+    eps = safety_factor * (float(y.max()) / float_max - float(y.min()) / float_max)
+    starts = np.flatnonzero(np.concatenate(([True], np.diff(X) > eps)))
+    w_out = np.add.reduceat(w, starts)
+    y_out = np.add.reduceat(y * w, starts) / w_out
+    return X[starts], y_out.astype(X.dtype, copy=False), w_out
 
 
 @validate_params(
@@ -151,24 +184,14 @@ def isotonic_regression(
     --------
     >>> from sklearn.isotonic import isotonic_regression
     >>> isotonic_regression([5, 3, 1, 2, 8, 10, 7, 9, 6, 4])
-    array([2.75   , 2.75   , 2.75   , 2.75   , 7.33...,
-           7.33..., 7.33..., 7.33..., 7.33..., 7.33...])
+    array([2.75   , 2.75   , 2.75   , 2.75   , 7.33,
+           7.33, 7.33, 7.33, 7.33, 7.33])
     """
     y = check_array(y, ensure_2d=False, input_name="y", dtype=[np.float64, np.float32])
-    if sp_base_version >= parse_version("1.12.0"):
-        res = optimize.isotonic_regression(
-            y=y, weights=sample_weight, increasing=increasing
-        )
-        y = np.asarray(res.x, dtype=y.dtype)
-    else:
-        # TODO: remove this branch when Scipy 1.12 is the minimum supported version
-        # Also remove _inplace_contiguous_isotonic_regression.
-        order = np.s_[:] if increasing else np.s_[::-1]
-        y = np.array(y[order], dtype=y.dtype)
-        sample_weight = _check_sample_weight(sample_weight, y, dtype=y.dtype, copy=True)
-        sample_weight = np.ascontiguousarray(sample_weight[order])
-        _inplace_contiguous_isotonic_regression(y, sample_weight)
-        y = y[order]
+    res = optimize.isotonic_regression(
+        y=y, weights=sample_weight, increasing=increasing
+    )
+    y = np.asarray(res.x, dtype=y.dtype)
 
     if y_min is not None or y_max is not None:
         # Older versions of np.clip don't accept None as a bound, so use np.inf
@@ -184,8 +207,6 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
     """Isotonic regression model.
 
     Read more in the :ref:`User Guide <isotonic>`.
-
-    .. versionadded:: 0.13
 
     Parameters
     ----------
@@ -223,13 +244,9 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
         Unique ascending `X` values used to interpolate
         the y = f(X) monotonic function.
 
-        .. versionadded:: 0.24
-
     y_thresholds_ : ndarray of shape (n_thresholds,)
         De-duplicated `y` values suitable to interpolate the y = f(X)
         monotonic function.
-
-        .. versionadded:: 0.24
 
     f_ : function
         The stepwise interpolating function that covers the input domain ``X``.
@@ -271,8 +288,12 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
     >>> X, y = make_regression(n_samples=10, n_features=1, random_state=41)
     >>> iso_reg = IsotonicRegression().fit(X, y)
     >>> iso_reg.predict([.1, .2])
-    array([1.8628..., 3.7256...])
+    array([1.8628, 3.7256])
     """
+
+    # T should have been called X
+    __metadata_request__predict = {"T": metadata_routing.UNUSED}
+    __metadata_request__transform = {"T": metadata_routing.UNUSED}
 
     _parameter_constraints: dict = {
         "y_min": [Interval(Real, None, None, closed="both"), None],
@@ -324,7 +345,7 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
         mask = sample_weight > 0
         X, y, sample_weight = X[mask], y[mask], sample_weight[mask]
 
-        order = np.lexsort((y, X))
+        order = np.argsort(X)
         X, y, sample_weight = [array[order] for array in [X, y, sample_weight]]
         unique_X, unique_y, unique_sample_weight = _make_unique(X, y, sample_weight)
 
@@ -364,9 +385,6 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
         ----------
         X : array-like of shape (n_samples,) or (n_samples, 1)
             Training data.
-
-            .. versionchanged:: 0.24
-               Also accepts 2d array with 1 feature.
 
         y : array-like of shape (n_samples,)
             Training target.
@@ -431,9 +449,6 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
 
         res = self.f_(T)
 
-        # on scipy 0.17, interp1d up-casts to float64, so we cast back
-        res = res.astype(T.dtype)
-
         return res
 
     def transform(self, T):
@@ -443,9 +458,6 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
         ----------
         T : array-like of shape (n_samples,) or (n_samples, 1)
             Data to transform.
-
-            .. versionchanged:: 0.24
-               Also accepts 2d array with 1 feature.
 
         Returns
         -------
@@ -506,5 +518,8 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
         if hasattr(self, "X_thresholds_") and hasattr(self, "y_thresholds_"):
             self._build_f(self.X_thresholds_, self.y_thresholds_)
 
-    def _more_tags(self):
-        return {"X_types": ["1darray"]}
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.input_tags.one_d_array = True
+        tags.input_tags.two_d_array = False
+        return tags

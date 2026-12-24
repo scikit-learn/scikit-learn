@@ -15,26 +15,32 @@
 # optimization.
 
 
-# Author: Jan Hendrik Metzen <jhm@informatik.uni-bremen.de>
-# License: BSD 3 clause
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 # Note: this module is strongly inspired by the kernel module of the george
 #       package.
 
+import inspect
 import math
 import warnings
 from abc import ABCMeta, abstractmethod
 from collections import namedtuple
-from inspect import signature
+from functools import lru_cache
 
 import numpy as np
 from scipy.spatial.distance import cdist, pdist, squareform
 from scipy.special import gamma, kv
 
-from ..base import clone
-from ..exceptions import ConvergenceWarning
-from ..metrics.pairwise import pairwise_kernels
-from ..utils.validation import _num_samples
+from sklearn.base import clone
+from sklearn.exceptions import ConvergenceWarning
+from sklearn.metrics.pairwise import pairwise_kernels
+from sklearn.utils.validation import _num_samples
+
+# Cache constructor signature inspection for kernels as it empirically
+# proves to account for 15% or more of the total grid-search time of GP
+# model on small to medium data.
+signature = lru_cache(maxsize=32)(inspect.signature)
 
 
 def _check_length_scale(X, length_scale):
@@ -55,8 +61,6 @@ class Hyperparameter(
     )
 ):
     """A kernel hyperparameter's specification in form of a namedtuple.
-
-    .. versionadded:: 0.18
 
     Attributes
     ----------
@@ -134,9 +138,7 @@ class Hyperparameter(
 
         if fixed is None:
             fixed = isinstance(bounds, str) and bounds == "fixed"
-        return super(Hyperparameter, cls).__new__(
-            cls, name, value_type, bounds, n_elements, fixed
-        )
+        return super().__new__(cls, name, value_type, bounds, n_elements, fixed)
 
     # This is mainly a testing utility to check that two hyperparameters
     # are equal.
@@ -152,8 +154,6 @@ class Hyperparameter(
 
 class Kernel(metaclass=ABCMeta):
     """Base class for all kernels.
-
-    .. versionadded:: 0.18
 
     Examples
     --------
@@ -196,8 +196,7 @@ class Kernel(metaclass=ABCMeta):
         # introspect the constructor arguments to find the model parameters
         # to represent
         cls = self.__class__
-        init = getattr(cls.__init__, "deprecated_original", cls.__init__)
-        init_sign = signature(init)
+        init_sign = signature(cls.__init__)
         args, varargs = [], []
         for parameter in init_sign.parameters.values():
             if parameter.kind != parameter.VAR_KEYWORD and parameter.name != "self":
@@ -462,10 +461,7 @@ class Kernel(metaclass=ABCMeta):
 
 
 class NormalizedKernelMixin:
-    """Mixin for kernels which are normalized: k(X, X)=1.
-
-    .. versionadded:: 0.18
-    """
+    """Mixin for kernels which are normalized: k(X, X)=1."""
 
     def diag(self, X):
         """Returns the diagonal of the kernel k(X, X).
@@ -488,10 +484,7 @@ class NormalizedKernelMixin:
 
 
 class StationaryKernelMixin:
-    """Mixin for kernels which are stationary: k(X, Y)= f(X-Y).
-
-    .. versionadded:: 0.18
-    """
+    """Mixin for kernels which are stationary: k(X, Y)= f(X-Y)."""
 
     def is_stationary(self):
         """Returns whether the kernel is stationary."""
@@ -501,8 +494,6 @@ class StationaryKernelMixin:
 class GenericKernelMixin:
     """Mixin for kernels which operate on generic objects such as variable-
     length sequences, trees, and graphs.
-
-    .. versionadded:: 0.22
     """
 
     @property
@@ -513,8 +504,6 @@ class GenericKernelMixin:
 
 class CompoundKernel(Kernel):
     """Kernel which is composed of a set of other kernels.
-
-    .. versionadded:: 0.18
 
     Parameters
     ----------
@@ -676,10 +665,7 @@ class CompoundKernel(Kernel):
 
 
 class KernelOperator(Kernel):
-    """Base class for all kernel operators.
-
-    .. versionadded:: 0.18
-    """
+    """Base class for all kernel operators."""
 
     def __init__(self, k1, k2):
         self.k1 = k1
@@ -807,8 +793,6 @@ class Sum(KernelOperator):
 
     Read more in the :ref:`User Guide <gp_kernels>`.
 
-    .. versionadded:: 0.18
-
     Parameters
     ----------
     k1 : Kernel
@@ -902,8 +886,6 @@ class Product(KernelOperator):
     with `RBF() * RBF()`.
 
     Read more in the :ref:`User Guide <gp_kernels>`.
-
-    .. versionadded:: 0.18
 
     Parameters
     ----------
@@ -1004,8 +986,6 @@ class Exponentiation(Kernel):
 
     Read more in the :ref:`User Guide <gp_kernels>`.
 
-    .. versionadded:: 0.18
-
     Parameters
     ----------
     kernel : Kernel
@@ -1026,9 +1006,9 @@ class Exponentiation(Kernel):
     >>> gpr = GaussianProcessRegressor(kernel=kernel, alpha=5,
     ...         random_state=0).fit(X, y)
     >>> gpr.score(X, y)
-    0.419...
+    0.419
     >>> gpr.predict(X[:1,:], return_std=True)
-    (array([635.5...]), array([0.559...]))
+    (array([635.5]), array([0.559]))
     """
 
     def __init__(self, kernel, exponent):
@@ -1202,8 +1182,6 @@ class ConstantKernel(StationaryKernelMixin, GenericKernelMixin, Kernel):
 
     Read more in the :ref:`User Guide <gp_kernels>`.
 
-    .. versionadded:: 0.18
-
     Parameters
     ----------
     constant_value : float, default=1.0
@@ -1225,9 +1203,9 @@ class ConstantKernel(StationaryKernelMixin, GenericKernelMixin, Kernel):
     >>> gpr = GaussianProcessRegressor(kernel=kernel, alpha=5,
     ...         random_state=0).fit(X, y)
     >>> gpr.score(X, y)
-    0.3696...
+    0.3696
     >>> gpr.predict(X[:1,:], return_std=True)
-    (array([606.1...]), array([0.24...]))
+    (array([606.1]), array([0.248]))
     """
 
     def __init__(self, constant_value=1.0, constant_value_bounds=(1e-5, 1e5)):
@@ -1333,8 +1311,6 @@ class WhiteKernel(StationaryKernelMixin, GenericKernelMixin, Kernel):
 
     Read more in the :ref:`User Guide <gp_kernels>`.
 
-    .. versionadded:: 0.18
-
     Parameters
     ----------
     noise_level : float, default=1.0
@@ -1355,9 +1331,9 @@ class WhiteKernel(StationaryKernelMixin, GenericKernelMixin, Kernel):
     >>> gpr = GaussianProcessRegressor(kernel=kernel,
     ...         random_state=0).fit(X, y)
     >>> gpr.score(X, y)
-    0.3680...
+    0.3680
     >>> gpr.predict(X[:2,:], return_std=True)
-    (array([653.0..., 592.1... ]), array([316.6..., 316.6...]))
+    (array([653.0, 592.1 ]), array([316.6, 316.6]))
     """
 
     def __init__(self, noise_level=1.0, noise_level_bounds=(1e-5, 1e5)):
@@ -1465,8 +1441,6 @@ class RBF(StationaryKernelMixin, NormalizedKernelMixin, Kernel):
 
     Read more in the :ref:`User Guide <gp_kernels>`.
 
-    .. versionadded:: 0.18
-
     Parameters
     ----------
     length_scale : float or ndarray of shape (n_features,), default=1.0
@@ -1499,10 +1473,10 @@ class RBF(StationaryKernelMixin, NormalizedKernelMixin, Kernel):
     >>> gpc = GaussianProcessClassifier(kernel=kernel,
     ...         random_state=0).fit(X, y)
     >>> gpc.score(X, y)
-    0.9866...
+    0.9866
     >>> gpc.predict_proba(X[:2,:])
-    array([[0.8354..., 0.03228..., 0.1322...],
-           [0.7906..., 0.0652..., 0.1441...]])
+    array([[0.8354, 0.03228, 0.1322],
+           [0.7906, 0.0652, 0.1441]])
     """
 
     def __init__(self, length_scale=1.0, length_scale_bounds=(1e-5, 1e5)):
@@ -1627,8 +1601,6 @@ class Matern(RBF):
 
     Read more in the :ref:`User Guide <gp_kernels>`.
 
-    .. versionadded:: 0.18
-
     Parameters
     ----------
     length_scale : float or ndarray of shape (n_features,), default=1.0
@@ -1669,10 +1641,10 @@ class Matern(RBF):
     >>> gpc = GaussianProcessClassifier(kernel=kernel,
     ...         random_state=0).fit(X, y)
     >>> gpc.score(X, y)
-    0.9866...
+    0.9866
     >>> gpc.predict_proba(X[:2,:])
-    array([[0.8513..., 0.0368..., 0.1117...],
-            [0.8086..., 0.0693..., 0.1220...]])
+    array([[0.8513, 0.0368, 0.1117],
+            [0.8086, 0.0693, 0.1220]])
     """
 
     def __init__(self, length_scale=1.0, length_scale_bounds=(1e-5, 1e5), nu=1.5):
@@ -1816,8 +1788,6 @@ class RationalQuadratic(StationaryKernelMixin, NormalizedKernelMixin, Kernel):
 
     Read more in the :ref:`User Guide <gp_kernels>`.
 
-    .. versionadded:: 0.18
-
     Parameters
     ----------
     length_scale : float > 0, default=1.0
@@ -1852,10 +1822,10 @@ class RationalQuadratic(StationaryKernelMixin, NormalizedKernelMixin, Kernel):
     >>> gpc = GaussianProcessClassifier(kernel=kernel,
     ...         random_state=0).fit(X, y)
     >>> gpc.score(X, y)
-    0.9733...
+    0.9733
     >>> gpc.predict_proba(X[:2,:])
-    array([[0.8881..., 0.0566..., 0.05518...],
-            [0.8678..., 0.0707... , 0.0614...]])
+    array([[0.8881, 0.0566, 0.05518],
+            [0.8678, 0.0707 , 0.0614]])
     """
 
     def __init__(
@@ -1970,8 +1940,6 @@ class ExpSineSquared(StationaryKernelMixin, NormalizedKernelMixin, Kernel):
 
     Read more in the :ref:`User Guide <gp_kernels>`.
 
-    .. versionadded:: 0.18
-
     Parameters
     ----------
 
@@ -2001,9 +1969,9 @@ class ExpSineSquared(StationaryKernelMixin, NormalizedKernelMixin, Kernel):
     >>> gpr = GaussianProcessRegressor(kernel=kernel, alpha=5,
     ...         random_state=0).fit(X, y)
     >>> gpr.score(X, y)
-    0.0144...
+    0.0144
     >>> gpr.predict(X[:2,:], return_std=True)
-    (array([425.6..., 457.5...]), array([0.3894..., 0.3467...]))
+    (array([425.6, 457.5]), array([0.3894, 0.3467]))
     """
 
     def __init__(
@@ -2119,8 +2087,6 @@ class DotProduct(Kernel):
 
     Read more in the :ref:`User Guide <gp_kernels>`.
 
-    .. versionadded:: 0.18
-
     Parameters
     ----------
     sigma_0 : float >= 0, default=1.0
@@ -2148,9 +2114,9 @@ class DotProduct(Kernel):
     >>> gpr = GaussianProcessRegressor(kernel=kernel,
     ...         random_state=0).fit(X, y)
     >>> gpr.score(X, y)
-    0.3680...
+    0.3680
     >>> gpr.predict(X[:2,:], return_std=True)
-    (array([653.0..., 592.1...]), array([316.6..., 316.6...]))
+    (array([653.0, 592.1]), array([316.6, 316.6]))
     """
 
     def __init__(self, sigma_0=1.0, sigma_0_bounds=(1e-5, 1e5)):
@@ -2259,8 +2225,6 @@ class PairwiseKernel(Kernel):
           kernel parameters are set directly at initialization and are kept
           fixed.
 
-    .. versionadded:: 0.18
-
     Parameters
     ----------
     gamma : float, default=1.0
@@ -2298,10 +2262,10 @@ class PairwiseKernel(Kernel):
     >>> gpc = GaussianProcessClassifier(kernel=kernel,
     ...         random_state=0).fit(X, y)
     >>> gpc.score(X, y)
-    0.9733...
+    0.9733
     >>> gpc.predict_proba(X[:2,:])
-    array([[0.8880..., 0.05663..., 0.05532...],
-           [0.8676..., 0.07073..., 0.06165...]])
+    array([[0.8880, 0.05663, 0.05532],
+           [0.8676, 0.07073, 0.06165]])
     """
 
     def __init__(

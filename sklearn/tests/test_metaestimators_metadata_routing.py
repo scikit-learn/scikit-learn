@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from sklearn import config_context
-from sklearn.base import is_classifier
+from sklearn.base import BaseEstimator, clone, is_classifier
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.covariance import GraphicalLassoCV
@@ -16,10 +16,7 @@ from sklearn.ensemble import (
     BaggingRegressor,
 )
 from sklearn.exceptions import UnsetMetadataPassedError
-from sklearn.experimental import (
-    enable_halving_search_cv,  # noqa
-    enable_iterative_imputer,  # noqa
-)
+from sklearn.experimental import enable_halving_search_cv  # noqa: F401
 from sklearn.feature_selection import (
     RFE,
     RFECV,
@@ -40,13 +37,17 @@ from sklearn.linear_model import (
     RidgeClassifierCV,
     RidgeCV,
 )
+from sklearn.metrics._regression import mean_squared_error
+from sklearn.metrics._scorer import make_scorer
 from sklearn.model_selection import (
     FixedThresholdClassifier,
     GridSearchCV,
+    GroupKFold,
     HalvingGridSearchCV,
     HalvingRandomSearchCV,
     RandomizedSearchCV,
     TunedThresholdClassifierCV,
+    cross_validate,
 )
 from sklearn.multiclass import (
     OneVsOneClassifier,
@@ -59,19 +60,23 @@ from sklearn.multioutput import (
     MultiOutputRegressor,
     RegressorChain,
 )
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import TargetEncoder
 from sklearn.semi_supervised import SelfTrainingClassifier
 from sklearn.tests.metadata_routing_common import (
     ConsumingClassifier,
     ConsumingRegressor,
     ConsumingScorer,
     ConsumingSplitter,
+    ConsumingSplitterInheritingFromGroupKFold,
     NonConsumingClassifier,
     NonConsumingRegressor,
     _Registry,
     assert_request_is_empty,
     check_recorded_metadata,
 )
-from sklearn.utils.metadata_routing import MetadataRouter
+from sklearn.utils._testing import skip_if_use_threading_backend_with_high_parallelism
+from sklearn.utils.metadata_routing import MetadataRouter, get_routing_for_object
 
 rng = np.random.RandomState(42)
 N, M = 100, 4
@@ -83,14 +88,7 @@ y_multi = rng.randint(0, 3, size=(N, 3))
 classes_multi = [np.unique(y_multi[:, i]) for i in range(y_multi.shape[1])]
 metadata = rng.randint(0, 10, size=N)
 sample_weight = rng.rand(N)
-groups = np.array([0, 1] * (len(y) // 2))
-
-
-@pytest.fixture(autouse=True)
-def enable_slep006():
-    """Enable SLEP006 for all tests."""
-    with config_context(enable_metadata_routing=True):
-        yield
+groups = rng.randint(0, 10, size=len(y))
 
 
 METAESTIMATORS: list = [
@@ -119,10 +117,11 @@ METAESTIMATORS: list = [
         "y": y,
         "estimator_routing_methods": ["fit"],
         "preserves_metadata": "subset",
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": ClassifierChain,
-        "estimator_name": "base_estimator",
+        "estimator_name": "estimator",
         "estimator": "classifier",
         "X": X,
         "y": y_multi,
@@ -130,7 +129,7 @@ METAESTIMATORS: list = [
     },
     {
         "metaestimator": RegressorChain,
-        "estimator_name": "base_estimator",
+        "estimator_name": "estimator",
         "estimator": "regressor",
         "X": X,
         "y": y_multi,
@@ -138,12 +137,15 @@ METAESTIMATORS: list = [
     },
     {
         "metaestimator": LogisticRegressionCV,
+        # TODO(1.11): remove scoring because neg_log_loss is default now
+        "init_args": {"scoring": "neg_log_loss"},
         "X": X,
         "y": y,
         "scorer_name": "scoring",
         "scorer_routing_methods": ["fit", "score"],
         "cv_name": "cv",
         "cv_routing_methods": ["fit"],
+        "self_request_sample_weight_methods": ["fit"],
     },
     {
         "metaestimator": GridSearchCV,
@@ -218,6 +220,10 @@ METAESTIMATORS: list = [
         "y": y_binary,
         "estimator_routing_methods": ["fit"],
         "preserves_metadata": "subset",
+        "scorer_name": "scoring",
+        "scorer_routing_methods": ["fit"],
+        "cv_name": "cv",
+        "cv_routing_methods": ["fit"],
     },
     {
         "metaestimator": OneVsRestClassifier,
@@ -227,6 +233,7 @@ METAESTIMATORS: list = [
         "y": y,
         "estimator_routing_methods": ["fit", "partial_fit"],
         "method_args": {"partial_fit": {"classes": classes}},
+        "self_request_sample_weight_methods": ["score"],
     },
     {
         "metaestimator": OneVsOneClassifier,
@@ -237,6 +244,7 @@ METAESTIMATORS: list = [
         "estimator_routing_methods": ["fit", "partial_fit"],
         "preserves_metadata": "subset",
         "method_args": {"partial_fit": {"classes": classes}},
+        "self_request_sample_weight_methods": ["score"],
     },
     {
         "metaestimator": OutputCodeClassifier,
@@ -246,6 +254,7 @@ METAESTIMATORS: list = [
         "X": X,
         "y": y,
         "estimator_routing_methods": ["fit"],
+        "self_request_sample_weight_methods": ["score"],
     },
     {
         "metaestimator": SelectFromModel,
@@ -269,6 +278,7 @@ METAESTIMATORS: list = [
         "y": y,
         "cv_name": "cv",
         "cv_routing_methods": ["fit"],
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": LassoCV,
@@ -276,6 +286,7 @@ METAESTIMATORS: list = [
         "y": y,
         "cv_name": "cv",
         "cv_routing_methods": ["fit"],
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": MultiTaskElasticNetCV,
@@ -283,6 +294,7 @@ METAESTIMATORS: list = [
         "y": y_multi,
         "cv_name": "cv",
         "cv_routing_methods": ["fit"],
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": MultiTaskLassoCV,
@@ -290,6 +302,7 @@ METAESTIMATORS: list = [
         "y": y_multi,
         "cv_name": "cv",
         "cv_routing_methods": ["fit"],
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": LarsCV,
@@ -309,7 +322,7 @@ METAESTIMATORS: list = [
         "metaestimator": RANSACRegressor,
         "estimator_name": "estimator",
         "estimator": "regressor",
-        "init_args": {"min_samples": 0.5},
+        "init_args": {"min_samples": 0.5, "max_trials": 10},
         "X": X,
         "y": y,
         "preserves_metadata": "subset",
@@ -332,7 +345,19 @@ METAESTIMATORS: list = [
         "X": X,
         "y": y,
         "preserves_metadata": False,
-        "estimator_routing_methods": ["fit"],
+        "estimator_routing_methods": [
+            ("fit", ["metadata"]),
+            "predict",
+            "predict_proba",
+            "predict_log_proba",
+            "decision_function",
+        ],
+        "method_mapping": {
+            "predict": ["predict", "predict_proba"],
+            "predict_proba": ["predict", "predict_proba"],
+            "predict_log_proba": ["predict", "predict_proba", "predict_log_proba"],
+        },
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": BaggingRegressor,
@@ -341,7 +366,8 @@ METAESTIMATORS: list = [
         "X": X,
         "y": y,
         "preserves_metadata": False,
-        "estimator_routing_methods": ["fit"],
+        "estimator_routing_methods": [("fit", ["metadata"]), "predict"],
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": RidgeCV,
@@ -349,6 +375,7 @@ METAESTIMATORS: list = [
         "y": y,
         "scorer_name": "scoring",
         "scorer_routing_methods": ["fit"],
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": RidgeClassifierCV,
@@ -356,6 +383,7 @@ METAESTIMATORS: list = [
         "y": y,
         "scorer_name": "scoring",
         "scorer_routing_methods": ["fit"],
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": RidgeCV,
@@ -365,6 +393,7 @@ METAESTIMATORS: list = [
         "scorer_routing_methods": ["fit"],
         "cv_name": "cv",
         "cv_routing_methods": ["fit"],
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": RidgeClassifierCV,
@@ -374,6 +403,7 @@ METAESTIMATORS: list = [
         "scorer_routing_methods": ["fit"],
         "cv_name": "cv",
         "cv_routing_methods": ["fit"],
+        "self_request_sample_weight_methods": ["fit", "score"],
     },
     {
         "metaestimator": GraphicalLassoCV,
@@ -381,6 +411,74 @@ METAESTIMATORS: list = [
         "y": y,
         "cv_name": "cv",
         "cv_routing_methods": ["fit"],
+    },
+    {
+        "metaestimator": TransformedTargetRegressor,
+        "estimator": "regressor",
+        "estimator_name": "regressor",
+        "X": X,
+        "y": y,
+        "estimator_routing_methods": ["fit", "predict"],
+    },
+    {
+        "metaestimator": SelfTrainingClassifier,
+        "estimator_name": "estimator",
+        "estimator": "classifier",
+        "X": X,
+        "y": y,
+        "preserves_metadata": True,
+        "estimator_routing_methods": [
+            "fit",
+            "predict",
+            "predict_proba",
+            "predict_log_proba",
+            "decision_function",
+            "score",
+        ],
+        "method_mapping": {"fit": ["fit", "score"]},
+    },
+    {
+        "metaestimator": SequentialFeatureSelector,
+        "estimator_name": "estimator",
+        "estimator": "classifier",
+        "X": X,
+        "y": y,
+        "preserves_metadata": "subset",
+        "estimator_routing_methods": ["fit"],
+        "scorer_name": "scoring",
+        "scorer_routing_methods": ["fit"],
+        "cv_name": "cv",
+        "cv_routing_methods": ["fit"],
+    },
+    {
+        "metaestimator": RFE,
+        "estimator": "classifier",
+        "estimator_name": "estimator",
+        "X": X,
+        "y": y,
+        "estimator_routing_methods": ["fit", "predict", "score"],
+        "filter_registry": {"predict": slice(-1, None), "score": slice(-1, None)},
+    },
+    {
+        "metaestimator": RFECV,
+        "estimator": "classifier",
+        "estimator_name": "estimator",
+        "estimator_routing_methods": ["fit"],
+        "filter_registry": {"predict": slice(-1, None), "score": slice(-1, None)},
+        "cv_name": "cv",
+        "cv_routing_methods": ["fit"],
+        "scorer_name": "scoring",
+        "scorer_routing_methods": ["fit", "score"],
+        "X": X,
+        "y": y,
+        "preserves_metadata": "subset",
+    },
+    {
+        "metaestimator": TargetEncoder,
+        "X": X,
+        "y": y,
+        "cv_name": "cv",
+        "cv_routing_methods": ["fit_transform"],
     },
 ]
 """List containing all metaestimators to be tested and their settings
@@ -394,7 +492,13 @@ The keys are as follows:
 - X: X-data to fit and predict
 - y: y-data to fit
 - estimator_routing_methods: list of all methods to check for routing metadata
-  to the sub-estimator
+  to the sub-estimator. Each value is either a str or a tuple:
+    - str: the name of the method, all metadata in this method must be routed to the
+      sub-estimator
+    - tuple: the name of the method, the second element is a list of metadata keys
+      to be passed to the sub-estimator. This is useful if certain metadata such as
+      `sample_weight` are never routed and only consumed, such as in `BaggingClassifier`
+      and `BaggingRegressor`.
 - preserves_metadata:
     - True (default): the metaestimator passes the metadata to the
       sub-estimator without modification. We check that the values recorded by
@@ -415,19 +519,26 @@ The keys are as follows:
 - method_mapping: a dict of the form `{caller: [callee1, ...]}` which signals
   which `.set_{method}_request` methods should be called to set request values.
   If not present, a one-to-one mapping is assumed.
+- filter_registry: if _Registry to run `check_recorded_metadata` on needs to be filtered
+  for certain methods (for instance `RFE` `fits` several clones of the sub-estimator,
+  but discards them for `predict` and `score`).
+- self_request_sample_weight_methods: methods on which the meta-estimator itself
+  consumes `sample_weight` (via `add_self_request`) and therefore can auto-request it.
 """
 
 # IDs used by pytest to get meaningful verbose messages when running the tests
 METAESTIMATOR_IDS = [str(row["metaestimator"].__name__) for row in METAESTIMATORS]
+SELF_REQUEST_SAMPLE_WEIGHT_METAESTIMATORS = [
+    row for row in METAESTIMATORS if "self_request_sample_weight_methods" in row
+]
+SELF_REQUEST_SAMPLE_WEIGHT_IDS = [
+    str(row["metaestimator"].__name__)
+    for row in SELF_REQUEST_SAMPLE_WEIGHT_METAESTIMATORS
+]
 
 UNSUPPORTED_ESTIMATORS = [
     AdaBoostClassifier(),
     AdaBoostRegressor(),
-    RFE(ConsumingClassifier()),
-    RFECV(ConsumingClassifier()),
-    SelfTrainingClassifier(ConsumingClassifier()),
-    SequentialFeatureSelector(ConsumingClassifier()),
-    TransformedTargetRegressor(),
 ]
 
 
@@ -460,8 +571,10 @@ def get_init_args(metaestimator_info, sub_estimator_consumes):
     (cv, cv_registry) : (CV splitter, registry)
         The CV splitter and the corresponding registry.
     """
-    kwargs = metaestimator_info.get("init_args", {})
-    estimator, estimator_registry = None, None
+    # Avoid mutating the original init_args dict to keep the test execution
+    # thread-safe.
+    kwargs = metaestimator_info.get("init_args", {}).copy()
+    estimator, estimator_registry, filter_registry = None, None, None
     scorer, scorer_registry = None, None
     cv, cv_registry = None, None
     if "estimator" in metaestimator_info:
@@ -491,24 +604,62 @@ def get_init_args(metaestimator_info, sub_estimator_consumes):
     if "cv_name" in metaestimator_info:
         cv_name = metaestimator_info["cv_name"]
         cv_registry = _Registry()
-        cv = ConsumingSplitter(registry=cv_registry)
+        if metaestimator_info["metaestimator"] is TargetEncoder:
+            cv = ConsumingSplitterInheritingFromGroupKFold(registry=cv_registry)
+        else:
+            cv = ConsumingSplitter(registry=cv_registry)
         kwargs[cv_name] = cv
+    if "filter_registry" in metaestimator_info:
+        filter_registry = metaestimator_info["filter_registry"]
+        for method_name, index in filter_registry.items():
+            if not isinstance(index, slice):
+                raise TypeError(  # pragma: no cover
+                    f"`filter_registry` values must be slices, got {index!r} for "
+                    f"method {method_name!r}. Use e.g. `slice(-1, None)` to select "
+                    "the last fitted sub-estimator."
+                )
 
     return (
         kwargs,
-        (estimator, estimator_registry),
+        (estimator, estimator_registry, filter_registry),
         (scorer, scorer_registry),
         (cv, cv_registry),
     )
 
 
-def set_requests(estimator, *, method_mapping, methods, metadata_name, value=True):
+def filter_metadata_in_routing_methods(estimator_routing_methods):
+    """Process estimator_routing_methods and return a dict.
+
+    Parameters
+    ----------
+    estimator_routing_methods : list of str or tuple
+        The estimator_routing_methods info from METAESTIMATORS.
+
+    Returns
+    -------
+    routing_methods : dict
+        The dictionary is of the form {"method": ["metadata", ...]}.
+        It specifies the list of metadata keys for each routing method.
+        By default the list includes `sample_weight` and `metadata`.
+    """
+    res = dict()
+    for method_spec in estimator_routing_methods:
+        if isinstance(method_spec, str):
+            method = method_spec
+            metadata = ["sample_weight", "metadata"]
+        else:
+            method, metadata = method_spec
+        res[method] = metadata
+    return res
+
+
+def set_requests(obj, *, method_mapping, methods, metadata_name, value=True):
     """Call `set_{method}_request` on a list of methods from the sub-estimator.
 
     Parameters
     ----------
-    estimator : BaseEstimator
-        The estimator for which `set_{method}_request` methods are called.
+    obj : BaseEstimator
+        The object for which `set_{method}_request` methods are called.
 
     method_mapping : dict
         The method mapping in the form of `{caller: [callee, ...]}`.
@@ -528,13 +679,39 @@ def set_requests(estimator, *, method_mapping, methods, metadata_name, value=Tru
     """
     for caller in methods:
         for callee in method_mapping.get(caller, [caller]):
-            set_request_for_method = getattr(estimator, f"set_{callee}_request")
+            set_request_for_method = getattr(obj, f"set_{callee}_request")
             set_request_for_method(**{metadata_name: value})
-            if is_classifier(estimator) and callee == "partial_fit":
+            if (
+                isinstance(obj, BaseEstimator)
+                and is_classifier(obj)
+                and callee == "partial_fit"
+            ):
                 set_request_for_method(classes=True)
 
 
+def _get_callee_from_caller(instance, estimator_name, caller):
+    """Helper function to extract `callee` via the router of a routing instance.
+
+    Parameters
+    ----------
+    instance : object
+        Meta-estimator instance.
+
+    caller : str
+        Method from the parent class object, where the metadata is routed from.
+    """
+
+    mapping = instance.get_metadata_routing()._route_mappings[estimator_name].mapping
+    for pair in mapping:
+        if pair.caller == caller:
+            return pair.callee
+    raise KeyError(  # pragma: no cover
+        f"Caller {caller} not in method mapping for {type(instance).__name__}."
+    )
+
+
 @pytest.mark.parametrize("estimator", UNSUPPORTED_ESTIMATORS)
+@config_context(enable_metadata_routing=True)
 def test_unsupported_estimators_get_metadata_routing(estimator):
     """Test that get_metadata_routing is not implemented on meta-estimators for
     which we haven't implemented routing yet."""
@@ -543,10 +720,12 @@ def test_unsupported_estimators_get_metadata_routing(estimator):
 
 
 @pytest.mark.parametrize("estimator", UNSUPPORTED_ESTIMATORS)
+@config_context(enable_metadata_routing=True)
 def test_unsupported_estimators_fit_with_metadata(estimator):
     """Test that fit raises NotImplementedError when metadata routing is
     enabled and a metadata is passed on meta-estimators for which we haven't
     implemented routing yet."""
+    estimator = clone(estimator)
     with pytest.raises(NotImplementedError):
         try:
             estimator.fit([[1]], [1], sample_weight=[1])
@@ -556,6 +735,7 @@ def test_unsupported_estimators_fit_with_metadata(estimator):
             raise NotImplementedError
 
 
+@config_context(enable_metadata_routing=True)
 def test_registry_copy():
     # test that _Registry is not copied into a new instance.
     a = _Registry()
@@ -566,14 +746,14 @@ def test_registry_copy():
 
 
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_default_request(metaestimator):
-    # Check that by default request is empty and the right type
-    cls = metaestimator["metaestimator"]
+    # Check that request is empty and the right type
+    metaestimator_class = metaestimator["metaestimator"]
     kwargs, *_ = get_init_args(metaestimator, sub_estimator_consumes=True)
-    instance = cls(**kwargs)
+    instance = metaestimator_class(**kwargs)
     if "cv_name" in metaestimator:
-        # Our GroupCV splitters request groups by default, which we should
-        # ignore in this test.
+        # Our GroupCV splitters request groups which we should ignore in this test
         exclude = {"splitter": ["split"]}
     else:
         exclude = None
@@ -582,6 +762,7 @@ def test_default_request(metaestimator):
 
 
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_error_on_missing_requests_for_sub_estimator(metaestimator):
     # Test that a UnsetMetadataPassedError is raised when the sub-estimator's
     # requests are not set
@@ -590,21 +771,23 @@ def test_error_on_missing_requests_for_sub_estimator(metaestimator):
         # sub-estimator, e.g. MyMetaEstimator(estimator=MySubEstimator())
         return
 
-    cls = metaestimator["metaestimator"]
+    metaestimator_class = metaestimator["metaestimator"]
     X = metaestimator["X"]
     y = metaestimator["y"]
-    routing_methods = metaestimator["estimator_routing_methods"]
+    routing_methods = filter_metadata_in_routing_methods(
+        metaestimator["estimator_routing_methods"]
+    )
 
-    for method_name in routing_methods:
-        for key in ["sample_weight", "metadata"]:
-            kwargs, (estimator, _), (scorer, _), *_ = get_init_args(
+    for method_name, metadata_keys in routing_methods.items():
+        for key in metadata_keys:
+            kwargs, (estimator, _, _), (scorer, _), *_ = get_init_args(
                 metaestimator, sub_estimator_consumes=True
             )
             if scorer:
                 scorer.set_score_request(**{key: True})
             val = {"sample_weight": sample_weight, "metadata": metadata}[key]
             method_kwargs = {key: val}
-            instance = cls(**kwargs)
+            instance = metaestimator_class(**kwargs)
             msg = (
                 f"[{key}] are passed but are not explicitly set as requested or not"
                 f" requested for {estimator.__class__.__name__}.{method_name}"
@@ -633,13 +816,15 @@ def test_error_on_missing_requests_for_sub_estimator(metaestimator):
                     value=None,
                 )
                 try:
-                    # `fit` and `partial_fit` accept y, others don't.
+                    # `fit`, `partial_fit`, 'score' accept y, others don't.
                     method(X, y, **method_kwargs)
                 except TypeError:
                     method(X, **method_kwargs)
 
 
+@skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_setting_request_on_sub_estimator_removes_error(metaestimator):
     # When the metadata is explicitly requested on the sub-estimator, there
     # should be no errors.
@@ -648,20 +833,22 @@ def test_setting_request_on_sub_estimator_removes_error(metaestimator):
         # sub-estimator, e.g. MyMetaEstimator(estimator=MySubEstimator())
         return
 
-    cls = metaestimator["metaestimator"]
+    metaestimator_class = metaestimator["metaestimator"]
     X = metaestimator["X"]
     y = metaestimator["y"]
-    routing_methods = metaestimator["estimator_routing_methods"]
+    routing_methods = filter_metadata_in_routing_methods(
+        metaestimator["estimator_routing_methods"]
+    )
     method_mapping = metaestimator.get("method_mapping", {})
     preserves_metadata = metaestimator.get("preserves_metadata", True)
 
-    for method_name in routing_methods:
-        for key in ["sample_weight", "metadata"]:
+    for method_name, metadata_keys in routing_methods.items():
+        for key in metadata_keys:
             val = {"sample_weight": sample_weight, "metadata": metadata}[key]
             method_kwargs = {key: val}
 
-            kwargs, (estimator, registry), (scorer, _), (cv, _) = get_init_args(
-                metaestimator, sub_estimator_consumes=True
+            kwargs, (estimator, registry, filter_registry), (scorer, _), (cv, _) = (
+                get_init_args(metaestimator, sub_estimator_consumes=True)
             )
             if scorer:
                 set_requests(
@@ -678,20 +865,14 @@ def test_setting_request_on_sub_estimator_removes_error(metaestimator):
                 metadata_name=key,
             )
 
-            instance = cls(**kwargs)
+            instance = metaestimator_class(**kwargs)
             method = getattr(instance, method_name)
             extra_method_args = metaestimator.get("method_args", {}).get(
                 method_name, {}
             )
             if "fit" not in method_name:
                 # fit before calling method
-                set_requests(
-                    estimator,
-                    method_mapping=metaestimator.get("method_mapping", {}),
-                    methods=["fit"],
-                    metadata_name=key,
-                )
-                instance.fit(X, y, **method_kwargs, **extra_method_args)
+                instance.fit(X, y)
             try:
                 # `fit` and `partial_fit` accept y, others don't.
                 method(X, y, **method_kwargs, **extra_method_args)
@@ -701,20 +882,53 @@ def test_setting_request_on_sub_estimator_removes_error(metaestimator):
             # sanity check that registry is not empty, or else the test passes
             # trivially
             assert registry
-            if preserves_metadata is True:
-                for estimator in registry:
-                    check_recorded_metadata(estimator, method_name, **method_kwargs)
-            elif preserves_metadata == "subset":
-                for estimator in registry:
-                    check_recorded_metadata(
-                        estimator,
-                        method_name,
-                        split_params=method_kwargs.keys(),
-                        **method_kwargs,
-                    )
+            split_params = (
+                method_kwargs.keys() if preserves_metadata == "subset" else ()
+            )
+            if filter_registry:
+                registry = registry[filter_registry.get(method_name, slice(None))]
+            for estimator in registry:
+                check_recorded_metadata(
+                    estimator,
+                    method=_get_callee_from_caller(
+                        instance, metaestimator["estimator_name"], method_name
+                    ),
+                    parent=method_name,
+                    split_params=split_params,
+                    preserves_metadata=preserves_metadata,
+                    **method_kwargs,
+                )
+
+
+@pytest.mark.parametrize(
+    "auto_request, expected",
+    [(False, None), (True, True)],
+)
+@pytest.mark.parametrize(
+    "metaestimator",
+    SELF_REQUEST_SAMPLE_WEIGHT_METAESTIMATORS,
+    ids=SELF_REQUEST_SAMPLE_WEIGHT_IDS,
+)
+@config_context(enable_metadata_routing=True)
+def test_metaestimator_adds_auto_request_to_self_request(
+    auto_request, expected, metaestimator
+):
+    # Check that consuming routers auto-request `sample_weight` on their self-request,
+    # when auto requests are enabled.
+    metaestimator_class = metaestimator["metaestimator"]
+    methods = metaestimator["self_request_sample_weight_methods"]
+    kwargs, *_ = get_init_args(metaestimator, sub_estimator_consumes=True)
+    instance = metaestimator_class(**kwargs)
+
+    with config_context(enable_metadata_auto_requests=auto_request):
+        routing = get_routing_for_object(instance)
+        for method_name in methods:
+            method_request = getattr(routing._self_request, method_name)
+            assert method_request.requests.get("sample_weight") is expected
 
 
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@config_context(enable_metadata_routing=True)
 def test_non_consuming_estimator_works(metaestimator):
     # Test that when a non-consuming estimator is given, the meta-estimator
     # works w/o setting any requests.
@@ -729,16 +943,17 @@ def test_non_consuming_estimator_works(metaestimator):
         if is_classifier(estimator) and method_name == "partial_fit":
             estimator.set_partial_fit_request(classes=True)
 
-    cls = metaestimator["metaestimator"]
+    metaestimator_class = metaestimator["metaestimator"]
     X = metaestimator["X"]
     y = metaestimator["y"]
-    routing_methods = metaestimator["estimator_routing_methods"]
-
+    routing_methods = filter_metadata_in_routing_methods(
+        metaestimator["estimator_routing_methods"]
+    )
     for method_name in routing_methods:
-        kwargs, (estimator, _), (_, _), (_, _) = get_init_args(
+        kwargs, (estimator, _, _), (_, _), (_, _) = get_init_args(
             metaestimator, sub_estimator_consumes=False
         )
-        instance = cls(**kwargs)
+        instance = metaestimator_class(**kwargs)
         set_request(estimator, method_name)
         method = getattr(instance, method_name)
         extra_method_args = metaestimator.get("method_args", {}).get(method_name, {})
@@ -752,7 +967,9 @@ def test_non_consuming_estimator_works(metaestimator):
             method(X, **extra_method_args)
 
 
+@skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@config_context(enable_metadata_routing=True)
 def test_metadata_is_routed_correctly_to_scorer(metaestimator):
     """Test that any requested metadata is correctly routed to the underlying
     scorers in CV estimators.
@@ -761,19 +978,27 @@ def test_metadata_is_routed_correctly_to_scorer(metaestimator):
         # This test only makes sense for CV estimators
         return
 
-    cls = metaestimator["metaestimator"]
+    X = metaestimator["X"]
+    y = metaestimator["y"]
+    metaestimator_class = metaestimator["metaestimator"]
     routing_methods = metaestimator["scorer_routing_methods"]
+    method_mapping = metaestimator.get("method_mapping", {})
 
     for method_name in routing_methods:
-        kwargs, (estimator, _), (scorer, registry), (cv, _) = get_init_args(
+        kwargs, (estimator, _, _), (scorer, registry), (cv, _) = get_init_args(
             metaestimator, sub_estimator_consumes=True
         )
-        if estimator:
-            estimator.set_fit_request(sample_weight=True, metadata=True)
         scorer.set_score_request(sample_weight=True)
         if cv:
             cv.set_split_request(groups=True, metadata=True)
-        instance = cls(**kwargs)
+        if estimator is not None:
+            set_requests(
+                estimator,
+                method_mapping=method_mapping,
+                methods=[method_name],
+                metadata_name="sample_weight",
+            )
+        instance = metaestimator_class(**kwargs)
         method = getattr(instance, method_name)
         method_kwargs = {"sample_weight": sample_weight}
         if "fit" not in method_name:
@@ -784,13 +1009,15 @@ def test_metadata_is_routed_correctly_to_scorer(metaestimator):
         for _scorer in registry:
             check_recorded_metadata(
                 obj=_scorer,
-                method="score",
+                method="consuming_metric",
+                parent=method_name,
                 split_params=("sample_weight",),
                 **method_kwargs,
             )
 
 
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@config_context(enable_metadata_routing=True)
 def test_metadata_is_routed_correctly_to_splitter(metaestimator):
     """Test that any requested metadata is correctly routed to the underlying
     splitters in CV estimators.
@@ -799,13 +1026,13 @@ def test_metadata_is_routed_correctly_to_splitter(metaestimator):
         # This test is only for metaestimators accepting a CV splitter
         return
 
-    cls = metaestimator["metaestimator"]
+    metaestimator_class = metaestimator["metaestimator"]
     routing_methods = metaestimator["cv_routing_methods"]
     X_ = metaestimator["X"]
     y_ = metaestimator["y"]
 
     for method_name in routing_methods:
-        kwargs, (estimator, _), (scorer, _), (cv, registry) = get_init_args(
+        kwargs, (estimator, _, _), (scorer, _), (cv, registry) = get_init_args(
             metaestimator, sub_estimator_consumes=True
         )
         if estimator:
@@ -813,10 +1040,96 @@ def test_metadata_is_routed_correctly_to_splitter(metaestimator):
         if scorer:
             scorer.set_score_request(sample_weight=False, metadata=False)
         cv.set_split_request(groups=True, metadata=True)
-        instance = cls(**kwargs)
+        instance = metaestimator_class(**kwargs)
         method_kwargs = {"groups": groups, "metadata": metadata}
         method = getattr(instance, method_name)
         method(X_, y_, **method_kwargs)
         assert registry
         for _splitter in registry:
-            check_recorded_metadata(obj=_splitter, method="split", **method_kwargs)
+            check_recorded_metadata(
+                obj=_splitter, method="split", parent=method_name, **method_kwargs
+            )
+
+
+@skip_if_use_threading_backend_with_high_parallelism
+@pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@config_context(enable_metadata_routing=True)
+def test_metadata_routed_to_sub_estimator_in_pipeline(metaestimator):
+    """Check that sample_weight is routed to a sub-estimator when the
+    meta-estimator is an intermediate (transformer) step of a ``Pipeline``.
+
+    A ``Pipeline`` routes metadata to the ``fit_transform`` method of its
+    intermediate steps. Resolving the routed parameters for the composite
+    ``fit_transform`` method must reach the sub-estimator the same way a direct
+    ``fit`` call does.
+
+    Non-regression test for
+    https://github.com/scikit-learn/scikit-learn/issues/30527
+    """
+    if "estimator" not in metaestimator:
+        # This test only applies to meta-estimators wrapping a sub-estimator.
+        return
+
+    metaestimator_class = metaestimator["metaestimator"]
+    X = metaestimator["X"]
+    y = metaestimator["y"]
+
+    kwargs, (estimator, registry, _), (scorer, _), (cv, _) = get_init_args(
+        metaestimator, sub_estimator_consumes=True
+    )
+    estimator.set_fit_request(sample_weight=True)
+    instance = metaestimator_class(**kwargs)
+
+    if not hasattr(instance, "transform"):
+        # Only transformers can be used as intermediate steps of a Pipeline.
+        return
+
+    # The final estimator is non-consuming so that ``sample_weight`` is only
+    # routed to (and required by) the intermediate meta-estimator's
+    # sub-estimator.
+    pipe = Pipeline(
+        [("transformer", instance), ("final_estimator", NonConsumingClassifier())]
+    )
+    pipe.fit(X, y, sample_weight=sample_weight)
+
+    assert registry
+    preserves_metadata = metaestimator.get("preserves_metadata", True)
+    split_params = ("sample_weight",) if preserves_metadata == "subset" else ()
+    for sub_estimator in registry:
+        check_recorded_metadata(
+            obj=sub_estimator,
+            method="fit",
+            parent="fit",
+            split_params=split_params,
+            preserves_metadata=preserves_metadata,
+            sample_weight=sample_weight,
+        )
+
+
+@pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
+@config_context(enable_metadata_routing=True)
+def test_metadata_routed_to_group_splitter(metaestimator):
+    """Test that groups are routed correctly if group splitter of CV estimator is used
+    within cross_validate. Regression test for issue described in PR #29634 to test that
+    `ValueError: The 'groups' parameter should not be None.` is not raised."""
+
+    if "cv_routing_methods" not in metaestimator:
+        # This test is only for metaestimators accepting a CV splitter
+        return
+
+    metaestimator_class = metaestimator["metaestimator"]
+    X_ = metaestimator["X"]
+    y_ = metaestimator["y"]
+
+    kwargs, *_ = get_init_args(metaestimator, sub_estimator_consumes=True)
+    # remove `ConsumingSplitter` from kwargs, so 'cv' param isn't passed twice:
+    kwargs.pop("cv", None)
+    instance = metaestimator_class(cv=GroupKFold(n_splits=2), **kwargs)
+    cross_validate(
+        instance,
+        X_,
+        y_,
+        params={"groups": groups},
+        cv=GroupKFold(n_splits=2),
+        scoring=make_scorer(mean_squared_error, response_method="predict"),
+    )

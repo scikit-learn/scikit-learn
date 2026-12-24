@@ -1,7 +1,10 @@
 import copyreg
 import io
+import math
 import pickle
 import re
+import sys
+import sysconfig
 import warnings
 from unittest.mock import Mock
 
@@ -11,7 +14,8 @@ import pytest
 from joblib.numpy_pickle import NumpyPickler
 from numpy.testing import assert_allclose, assert_array_equal
 
-import sklearn
+import sklearn.ensemble._hist_gradient_boosting.gradient_boosting as hgb_module
+from sklearn import config_context
 from sklearn._loss.loss import (
     AbsoluteError,
     HalfBinomialLoss,
@@ -35,10 +39,11 @@ from sklearn.metrics import get_scorer, mean_gamma_deviance, mean_poisson_devian
 from sklearn.model_selection import cross_val_score, train_test_split
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import KBinsDiscretizer, MinMaxScaler, OneHotEncoder
-from sklearn.utils import shuffle
+from sklearn.utils import check_random_state, shuffle
 from sklearn.utils._openmp_helpers import _openmp_effective_n_threads
 from sklearn.utils._testing import _convert_container
 from sklearn.utils.fixes import _IS_32BIT
+from sklearn.utils.metadata_routing import get_routing_for_object
 
 n_threads = _openmp_effective_n_threads()
 
@@ -59,10 +64,10 @@ def _make_dumb_dataset(n_samples):
 
 @pytest.mark.parametrize(
     "GradientBoosting, X, y",
-    [
+    (
         (HistGradientBoostingClassifier, X_classification, y_classification),
         (HistGradientBoostingRegressor, X_regression, y_regression),
-    ],
+    ),
 )
 @pytest.mark.parametrize(
     "params, err_msg",
@@ -160,7 +165,7 @@ def test_early_stopping_classification(
     X, y = data
 
     gb = HistGradientBoostingClassifier(
-        verbose=1,  # just for coverage
+        verbose=2,  # just for coverage
         min_samples_leaf=5,  # easier to overfit fast
         scoring=scoring,
         tol=tol,
@@ -522,7 +527,7 @@ def test_small_trainset():
 
 
 def test_missing_values_minmax_imputation():
-    # Compare the buit-in missing value handling of Histogram GBC with an
+    # Compare the built-in missing value handling of Histogram GBC with an
     # a-priori missing value imputation strategy that should yield the same
     # results in terms of decision function.
     #
@@ -568,7 +573,9 @@ def test_missing_values_minmax_imputation():
         # Pre-bin the data to ensure a deterministic handling by the 2
         # strategies and also make it easier to insert np.nan in a structured
         # way:
-        X = KBinsDiscretizer(n_bins=42, encode="ordinal").fit_transform(X)
+        X = KBinsDiscretizer(
+            n_bins=42, encode="ordinal", quantile_method="averaged_inverted_cdf"
+        ).fit_transform(X)
 
         # First feature has missing values completely at random:
         rnd_mask = rng.rand(X.shape[0]) > 0.9
@@ -704,6 +711,7 @@ def test_zero_sample_weights_classification():
 
     X = [[1, 0], [1, 0], [1, 0], [0, 1], [1, 1]]
     y = [0, 0, 1, 0, 2]
+
     # ignore the first 2 training samples by setting their weight to 0
     sample_weight = [0, 0, 1, 1, 1]
     gb = HistGradientBoostingClassifier(loss="log_loss", min_samples_leaf=1)
@@ -714,16 +722,19 @@ def test_zero_sample_weights_classification():
 @pytest.mark.parametrize(
     "problem", ("regression", "binary_classification", "multiclass_classification")
 )
-@pytest.mark.parametrize("duplication", ("half", "all"))
-def test_sample_weight_effect(problem, duplication):
+def test_sample_weight_effect(problem, global_random_seed):
     # High level test to make sure that duplicating a sample is equivalent to
     # giving it weight of 2.
 
-    # fails for n_samples > 255 because binning does not take sample weights
-    # into account. Keeping n_samples <= 255 makes
-    # sure only unique values are used so SW have no effect on binning.
-    n_samples = 255
+    # This test assumes that subsampling in `_BinMapper` is disabled
+    # (when `n_samples < 2e5`) and therefore the binning results should be
+    # deterministic.
+    # Otherwise, this test would require being rewritten as a statistical test.
+    # We also set `n_samples` large enough to ensure that columns have more than
+    # 255 distinct values and that we test the impact of weight-aware binning.
+    n_samples = 300
     n_features = 2
+    rng = np.random.RandomState(global_random_seed)
     if problem == "regression":
         X, y = make_regression(
             n_samples=n_samples,
@@ -751,21 +762,17 @@ def test_sample_weight_effect(problem, duplication):
     # duplicated samples.
     est = Klass(min_samples_leaf=1)
 
-    # Create dataset with duplicate and corresponding sample weights
-    if duplication == "half":
-        lim = n_samples // 2
-    else:
-        lim = n_samples
-    X_dup = np.r_[X, X[:lim]]
-    y_dup = np.r_[y, y[:lim]]
-    sample_weight = np.ones(shape=(n_samples))
-    sample_weight[:lim] = 2
+    # Create dataset with repetitions and corresponding sample weights
+    sample_weight = rng.randint(0, 3, size=X.shape[0])
+    X_repeated = np.repeat(X, sample_weight, axis=0)
+    assert X_repeated.shape[0] < 2e5
+    y_repeated = np.repeat(y, sample_weight, axis=0)
 
-    est_sw = clone(est).fit(X, y, sample_weight=sample_weight)
-    est_dup = clone(est).fit(X_dup, y_dup)
+    est_weighted = clone(est).fit(X, y, sample_weight=sample_weight)
+    est_repeated = clone(est).fit(X_repeated, y_repeated)
 
     # checking raw_predict is stricter than just predict for classification
-    assert np.allclose(est_sw._raw_predict(X_dup), est_dup._raw_predict(X_dup))
+    assert_allclose(est_weighted._raw_predict(X), est_repeated._raw_predict(X))
 
 
 @pytest.mark.parametrize("Loss", (HalfSquaredError, AbsoluteError))
@@ -868,11 +875,7 @@ def test_early_stopping_with_sample_weights(monkeypatch):
         assert scoring == "neg_median_absolute_error"
         return mock_scorer
 
-    monkeypatch.setattr(
-        sklearn.ensemble._hist_gradient_boosting.gradient_boosting,
-        "check_scoring",
-        mock_check_scoring,
-    )
+    monkeypatch.setattr(hgb_module, "check_scoring", mock_check_scoring)
 
     X, y = make_regression(random_state=0)
     sample_weight = np.ones_like(y)
@@ -943,7 +946,7 @@ def test_single_node_trees(Est):
 
 @pytest.mark.parametrize(
     "Est, loss, X, y",
-    [
+    (
         (
             HistGradientBoostingClassifier,
             HalfBinomialLoss(sample_weight=None),
@@ -956,7 +959,7 @@ def test_single_node_trees(Est):
             X_regression,
             y_regression,
         ),
-    ],
+    ),
 )
 def test_custom_loss(Est, loss, X, y):
     est = Est(loss=loss, max_iter=20)
@@ -965,7 +968,7 @@ def test_custom_loss(Est, loss, X, y):
 
 @pytest.mark.parametrize(
     "HistGradientBoosting, X, y",
-    [
+    (
         (HistGradientBoostingClassifier, X_classification, y_classification),
         (HistGradientBoostingRegressor, X_regression, y_regression),
         (
@@ -973,7 +976,7 @@ def test_custom_loss(Est, loss, X, y):
             X_multi_classification,
             y_multi_classification,
         ),
-    ],
+    ),
 )
 def test_staged_predict(HistGradientBoosting, X, y):
     # Test whether staged predictor eventually gives
@@ -1016,10 +1019,7 @@ def test_staged_predict(HistGradientBoosting, X, y):
     "Est", (HistGradientBoostingRegressor, HistGradientBoostingClassifier)
 )
 @pytest.mark.parametrize("bool_categorical_parameter", [True, False])
-@pytest.mark.parametrize("missing_value", [np.nan, -1])
-def test_unknown_categories_nan(
-    insert_missing, Est, bool_categorical_parameter, missing_value
-):
+def test_unknown_categories_nan(insert_missing, Est, bool_categorical_parameter):
     # Make sure no error is raised at predict if a category wasn't seen during
     # fit. We also make sure they're treated as nans.
 
@@ -1039,7 +1039,7 @@ def test_unknown_categories_nan(
     if insert_missing:
         mask = rng.binomial(1, 0.01, size=X.shape).astype(bool)
         assert mask.sum() > 0
-        X[mask] = missing_value
+        X[mask] = np.nan
 
     est = Est(max_iter=20, categorical_features=categorical_features).fit(X, y)
     assert_array_equal(est.is_categorical_, [False, True])
@@ -1048,7 +1048,7 @@ def test_unknown_categories_nan(
     # unknown categories will be treated as nans
     X_test = np.zeros((10, X.shape[1]), dtype=float)
     X_test[:5, 1] = 30
-    X_test[5:, 1] = missing_value
+    X_test[5:, 1] = np.nan
     assert len(np.unique(est.predict(X_test))) == 1
 
 
@@ -1201,7 +1201,7 @@ def test_categorical_spec_errors_with_feature_names(Est):
 
     est = Est(categorical_features=["f0", "f1", "f3"])
     expected_msg = re.escape(
-        "categorical_features has a item value 'f3' which is not a valid "
+        "categorical_features has an item value 'f3' which is not a valid "
         "feature name of the training data."
     )
     with pytest.raises(ValueError, match=expected_msg):
@@ -1303,7 +1303,7 @@ def test_check_interaction_cst(interaction_cst, n_features, result):
 def test_interaction_cst_numerically():
     """Check that interaction constraints have no forbidden interactions."""
     rng = np.random.RandomState(42)
-    n_samples = 1000
+    n_samples = 2000
     X = rng.uniform(size=(n_samples, 2))
     # Construct y with a strong interaction term
     # y = x0 + x1 + 5 * x0 * x1
@@ -1351,6 +1351,12 @@ def test_interaction_cst_numerically():
     )
 
 
+@pytest.mark.xfail(
+    sysconfig.get_config_var("Py_GIL_DISABLED") == 1
+    and sys.version_info[:2] == (3, 13),
+    reason="Fails intermittently in the CI for Python 3.13 free-threaded,"
+    " see https://github.com/scikit-learn/scikit-learn/issues/32631",
+)
 def test_no_user_warning_with_scoring():
     """Check that no UserWarning is raised when scoring is set.
 
@@ -1423,10 +1429,12 @@ def test_class_weights():
     )
 
 
-def test_unknown_category_that_are_negative():
-    """Check that unknown categories that are negative does not error.
+def test_unknown_category_at_predict_time_is_treated_as_missing():
+    """Check that categories unseen at fit time do not error, and are treated
+    like a missing category regardless of their sign.
 
-    Non-regression test for #24274.
+    We used to have a special treatment for negative value:
+    see https://github.com/scikit-learn/scikit-learn/pull/34663/
     """
     rng = np.random.RandomState(42)
     n_samples = 1000
@@ -1440,18 +1448,128 @@ def test_unknown_category_that_are_negative():
         max_iter=10,
     ).fit(X, y)
 
-    # Check that negative values from the second column are treated like a
-    # missing category
+    # Categories unseen at fit time (whether negative or positive) are
+    # treated like a missing category.
     X_test_neg = np.asarray([[1, -2], [3, -4]])
+    X_test_pos = np.asarray([[1, 99], [3, 77]])
     X_test_nan = np.asarray([[1, np.nan], [3, np.nan]])
 
     assert_allclose(hist.predict(X_test_neg), hist.predict(X_test_nan))
+    assert_allclose(hist.predict(X_test_pos), hist.predict(X_test_nan))
+
+
+@pytest.mark.parametrize(
+    ("GradientBoosting", "make_X_y"),
+    (
+        (HistGradientBoostingClassifier, make_classification),
+        (HistGradientBoostingRegressor, make_regression),
+    ),
+)
+@pytest.mark.parametrize("sample_weight", [False, True])
+def test_X_val_in_fit(GradientBoosting, make_X_y, sample_weight, global_random_seed):
+    """Test that passing X_val, y_val in fit is same as validation fraction."""
+    rng = np.random.RandomState(42)
+    n_samples = 100
+    X, y = make_X_y(n_samples=n_samples, random_state=rng)
+    if sample_weight:
+        sample_weight = np.abs(rng.normal(size=n_samples))
+        data = (X, y, sample_weight)
+    else:
+        sample_weight = None
+        data = (X, y)
+    rng_seed = global_random_seed
+
+    # Fit with validation fraction and early stopping.
+    m1 = GradientBoosting(
+        early_stopping=True,
+        validation_fraction=0.5,
+        random_state=rng_seed,
+    )
+    m1.fit(X, y, sample_weight)
+
+    # Do train-test split ourselves.
+    rng = check_random_state(rng_seed)
+    # We do the same as in the fit method.
+    stratify = y if isinstance(m1, HistGradientBoostingClassifier) else None
+    random_seed = rng.randint(np.iinfo(np.uint32).max, dtype="u8")
+    X_train, X_val, y_train, y_val, *sw = train_test_split(
+        *data,
+        test_size=0.5,
+        stratify=stratify,
+        random_state=random_seed,
+    )
+    if sample_weight is not None:
+        sample_weight_train = sw[0]
+        sample_weight_val = sw[1]
+    else:
+        sample_weight_train = None
+        sample_weight_val = None
+    m2 = GradientBoosting(
+        early_stopping=True,
+        random_state=rng_seed,
+    )
+    m2.fit(
+        X_train,
+        y_train,
+        sample_weight=sample_weight_train,
+        X_val=X_val,
+        y_val=y_val,
+        sample_weight_val=sample_weight_val,
+    )
+
+    assert_allclose(m2.n_iter_, m1.n_iter_)
+    assert_allclose(m2.predict(X), m1.predict(X))
+
+
+def test_X_val_raises_missing_y_val():
+    """Test that an error is raised if X_val given but y_val None."""
+    X, y = make_classification(n_samples=4)
+    X, X_val = X[:2], X[2:]
+    y, y_val = y[:2], y[2:]
+    with pytest.raises(
+        ValueError,
+        match="X_val is provided, but y_val was not provided",
+    ):
+        HistGradientBoostingClassifier().fit(X, y, X_val=X_val)
+    with pytest.raises(
+        ValueError,
+        match="y_val is provided, but X_val was not provided",
+    ):
+        HistGradientBoostingClassifier().fit(X, y, y_val=y_val)
+
+
+def test_X_val_raises_with_early_stopping_false():
+    """Test that an error is raised if X_val given but early_stopping is False."""
+    X, y = make_regression(n_samples=4)
+    X, X_val = X[:2], X[2:]
+    y, y_val = y[:2], y[2:]
+    with pytest.raises(
+        ValueError,
+        match="X_val and y_val are passed to fit while at the same time",
+    ):
+        HistGradientBoostingRegressor(early_stopping=False).fit(
+            X, y, X_val=X_val, y_val=y_val
+        )
+
+
+@pytest.mark.parametrize(
+    "HistGradientBoosting",
+    (HistGradientBoostingClassifier, HistGradientBoostingRegressor),
+)
+def test_X_val_auto_request_hgb(HistGradientBoosting):
+    """Test that HGB* correctly sets auto-requests on the validation set."""
+    with config_context(enable_metadata_auto_requests=True):
+        hist = HistGradientBoosting()
+        assert all(
+            get_routing_for_object(hist).fit.requests[k] is True
+            for k in ("X_val", "y_val", "sample_weight_val")
+        )
 
 
 @pytest.mark.parametrize("dataframe_lib", ["pandas", "polars"])
 @pytest.mark.parametrize(
     "HistGradientBoosting",
-    [HistGradientBoostingClassifier, HistGradientBoostingRegressor],
+    (HistGradientBoostingClassifier, HistGradientBoostingRegressor),
 )
 def test_dataframe_categorical_results_same_as_ndarray(
     dataframe_lib, HistGradientBoosting
@@ -1506,7 +1624,7 @@ def test_dataframe_categorical_results_same_as_ndarray(
 @pytest.mark.parametrize("dataframe_lib", ["pandas", "polars"])
 @pytest.mark.parametrize(
     "HistGradientBoosting",
-    [HistGradientBoostingClassifier, HistGradientBoostingRegressor],
+    (HistGradientBoostingClassifier, HistGradientBoostingRegressor),
 )
 def test_dataframe_categorical_errors(dataframe_lib, HistGradientBoosting):
     """Check error cases for pandas categorical feature."""
@@ -1567,26 +1685,6 @@ def test_categorical_different_order_same_model(dataframe_lib):
     assert len(hist_a_b._predictors) == len(hist_b_a._predictors)
     for predictor_1, predictor_2 in zip(hist_a_b._predictors, hist_b_a._predictors):
         assert len(predictor_1[0].nodes) == len(predictor_2[0].nodes)
-
-
-# TODO(1.6): Remove warning and change default in 1.6
-def test_categorical_features_warn():
-    """Raise warning when there are categorical features in the input DataFrame.
-
-    This is not tested for polars because polars categories must always be
-    strings and strings can only be handled as categories. Therefore the
-    situation in which a categorical column is currently being treated as
-    numbers and in the future will be treated as categories cannot occur with
-    polars.
-    """
-    pd = pytest.importorskip("pandas")
-    X = pd.DataFrame({"a": pd.Series([1, 2, 3], dtype="category"), "b": [4, 5, 6]})
-    y = [0, 1, 0]
-    hist = HistGradientBoostingClassifier(random_state=0)
-
-    msg = "The categorical_features parameter will change to 'from_dtype' in v1.6"
-    with pytest.warns(FutureWarning, match=msg):
-        hist.fit(X, y)
 
 
 def get_different_bitness_node_ndarray(node_ndarray):
@@ -1682,3 +1780,147 @@ def test_pandas_nullable_dtype():
 
     clf = HistGradientBoostingClassifier()
     clf.fit(X, y)
+
+
+def _get_heuristic_n_threads(max_n_threads, n_samples, n_features):
+    return hgb_module.BaseHistGradientBoosting._get_heuristic_optimal_n_threads(
+        max_n_threads, n_samples, n_features
+    )
+
+
+@pytest.mark.parametrize(
+    "max_n_threads, n_samples, n_features",
+    [
+        (1, 1, 1),
+        (1, 10**7, 1000),
+        (64, 1, 1),
+        (8, 10, 2),
+        (8, 10**7, 2),
+        (32, 10**5, 500),
+    ],
+)
+def test_get_heuristic_optimal_n_threads_bounds(max_n_threads, n_samples, n_features):
+    # The heuristic should never recommend using fewer than 1 thread, nor more
+    # than the threads actually available.
+    n_threads = _get_heuristic_n_threads(max_n_threads, n_samples, n_features)
+    assert isinstance(n_threads, int)
+    assert 1 <= n_threads <= max_n_threads
+
+
+def test_get_heuristic_optimal_n_threads_max_n_threads_one():
+    # However large the workload, there is nothing to parallelize over when
+    # only one thread is available.
+    for n_samples, n_features in [(1, 1), (10**7, 1), (1, 1000), (10**7, 1000)]:
+        assert _get_heuristic_n_threads(1, n_samples, n_features) == 1
+
+
+@pytest.mark.parametrize(
+    "max_n_threads, n_samples, n_features", [(64, 1, 1), (32, 100, 5), (16, 1000, 1)]
+)
+def test_get_heuristic_optimal_n_threads_tiny_workload(
+    max_n_threads, n_samples, n_features
+):
+    # On such small workloads, thread management overhead would dominate,
+    # whatever the thread budget and the OpenMP wait policy.
+    assert _get_heuristic_n_threads(max_n_threads, n_samples, n_features) == 1
+
+
+@pytest.mark.parametrize(
+    "n_samples, n_features",
+    [(10**4, 9), (10**5, 17), (10**5, 100), (10**6, 9), (10**6, 100)],
+)
+def test_get_heuristic_optimal_n_threads_monotonic_in_max_n_threads(
+    n_samples, n_features
+):
+    # Making more threads available should never make the heuristic
+    # recommend fewer threads.
+    n_threads_by_max_n_threads = [
+        _get_heuristic_n_threads(max_n_threads, n_samples, n_features)
+        for max_n_threads in range(1, 129)
+    ]
+    assert n_threads_by_max_n_threads == sorted(n_threads_by_max_n_threads)
+
+
+@pytest.mark.parametrize("max_n_threads", [3, 10, 17, 32, 64])
+@pytest.mark.parametrize("active", [True, False])
+def test_feature_thread_count_preserves_static_chunk_size(
+    max_n_threads, active, monkeypatch
+):
+    # Features are split into equal chunks, one per thread. The heuristic picks
+    # the fewest threads that keep the largest chunk as small as with the allowed
+    # number of threads. This is not monotonic in n_features: 10 features need 10
+    # threads (1 per thread), while 11 features need only 6 (2 per thread).
+    # n_samples is chosen so that only the feature term matters: with active
+    # wait, few enough samples that the samples term stays below it; with
+    # passive wait, enough samples to allow the most threads.
+    monkeypatch.setattr(hgb_module, "_openmp_uses_active_wait", lambda: active)
+    n_samples = 5_000 if active else 50_000_000
+    allowed = min(max_n_threads, 4 if active else 16)
+
+    for n_features in range(5, 41):
+        n_threads = _get_heuristic_n_threads(max_n_threads, n_samples, n_features)
+        max_chunk = math.ceil(n_features / allowed)
+        assert math.ceil(n_features / n_threads) == max_chunk
+        if n_threads > 1:
+            assert math.ceil(n_features / (n_threads - 1)) > max_chunk
+
+    if max_n_threads == 10 and not active:
+        assert _get_heuristic_n_threads(max_n_threads, n_samples, 10) == 10
+        assert _get_heuristic_n_threads(max_n_threads, n_samples, 11) == 6
+
+
+@pytest.mark.parametrize("active", [True, False])
+@pytest.mark.parametrize("n_features", [2, 10, 100])
+def test_get_heuristic_optimal_n_threads_monotonic_in_n_samples(
+    active, n_features, monkeypatch
+):
+    # More samples to parallelize over should never make the heuristic
+    # recommend fewer threads, and the largest problems use several threads.
+    monkeypatch.setattr(hgb_module, "_openmp_uses_active_wait", lambda: active)
+    n_threads_by_n_samples = [
+        _get_heuristic_n_threads(128, n_samples=2**k, n_features=n_features)
+        for k in range(32)
+    ]
+    assert n_threads_by_n_samples == sorted(n_threads_by_n_samples)
+    assert n_threads_by_n_samples[-1] > 1
+
+
+@pytest.mark.parametrize("n_samples", [10**5, 10**6, 10**7, 10**8])
+@pytest.mark.parametrize("n_features", [10, 100])
+def test_get_heuristic_optimal_n_threads_fewer_with_passive_wait(
+    n_samples, n_features, monkeypatch
+):
+    # Waking up sleeping threads costs more than signaling spinning ones.
+    n_threads = {}
+    for active in (True, False):
+        monkeypatch.setattr(hgb_module, "_openmp_uses_active_wait", lambda: active)
+        n_threads[active] = _get_heuristic_n_threads(128, n_samples, n_features)
+    assert n_threads[False] <= n_threads[True]
+
+
+@pytest.mark.parametrize(
+    "Estimator, y_func",
+    [
+        (HistGradientBoostingRegressor, lambda X: np.sin(X[:, 0])),
+        (HistGradientBoostingClassifier, lambda X: np.arange(len(X)) % 2),
+    ],
+)
+def test_early_stopping_auto_with_explicit_validation_data(Estimator, y_func):
+    # Non-regression test for
+    # https://github.com/scikit-learn/scikit-learn/issues/35032
+    # early_stopping="auto" should enable early stopping when X_val and y_val
+    # are passed to fit, even when n_samples <= 10_000.
+    X = np.arange(40.0).reshape(-1, 1)
+    y = y_func(X)
+    X_train, y_train, X_val, y_val = X[:30], y[:30], X[30:], y[30:]
+
+    params = dict(early_stopping="auto", max_iter=3, min_samples_leaf=5, random_state=0)
+
+    # Without explicit validation data, "auto" stays off on small datasets.
+    est = Estimator(**params).fit(X_train, y_train)
+    assert not est.do_early_stopping_
+
+    # With explicit validation data, "auto" turns early stopping on.
+    est = Estimator(**params).fit(X_train, y_train, X_val=X_val, y_val=y_val)
+    assert est.do_early_stopping_
+    assert est.validation_score_.shape == (est.n_iter_ + 1,)

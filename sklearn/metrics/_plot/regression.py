@@ -1,9 +1,13 @@
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
+
 import numbers
 
 import numpy as np
 
-from ...utils import _safe_indexing, check_random_state
-from ...utils._optional_dependencies import check_matplotlib_support
+from sklearn.utils import check_random_state, safe_indexing
+from sklearn.utils._optional_dependencies import check_matplotlib_support
+from sklearn.utils._plotting import _validate_style_kwargs
 
 
 class PredictionErrorDisplay:
@@ -138,6 +142,9 @@ class PredictionErrorDisplay:
 
         default_scatter_kwargs = {"color": "tab:blue", "alpha": 0.8}
         default_line_kwargs = {"color": "black", "alpha": 0.7, "linestyle": "--"}
+
+        scatter_kwargs = _validate_style_kwargs(default_scatter_kwargs, scatter_kwargs)
+        line_kwargs = _validate_style_kwargs(default_line_kwargs, line_kwargs)
 
         scatter_kwargs = {**default_scatter_kwargs, **scatter_kwargs}
         line_kwargs = {**default_line_kwargs, **line_kwargs}
@@ -390,8 +397,8 @@ class PredictionErrorDisplay:
 
         if subsample is not None and subsample < n_samples:
             indices = random_state.choice(np.arange(n_samples), size=subsample)
-            y_true = _safe_indexing(y_true, indices, axis=0)
-            y_pred = _safe_indexing(y_pred, indices, axis=0)
+            y_true = safe_indexing(y_true, indices, axis=0)
+            y_pred = safe_indexing(y_pred, indices, axis=0)
 
         viz = cls(
             y_true=y_true,

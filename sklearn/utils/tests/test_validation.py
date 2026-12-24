@@ -7,14 +7,13 @@ from itertools import product
 from operator import itemgetter
 from tempfile import NamedTemporaryFile
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pytest
 import scipy.sparse as sp
-from pytest import importorskip
 
 import sklearn
 from sklearn._config import config_context
-from sklearn._min_dependencies import dependent_packages
 from sklearn.base import BaseEstimator
 from sklearn.datasets import make_blobs
 from sklearn.ensemble import RandomForestRegressor
@@ -27,26 +26,31 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.random_projection import _sparse_random_matrix
 from sklearn.svm import SVR
 from sklearn.utils import (
-    _safe_indexing,
     as_float_array,
     check_array,
     check_symmetric,
     check_X_y,
     deprecated,
+    indexable,
+    safe_indexing,
+)
+from sklearn.utils._array_api import (
+    _is_numpy_namespace,
+    move_to,
+    yield_namespace_device_dtype_combinations,
 )
 from sklearn.utils._mocking import (
     MockDataFrame,
     _MockEstimatorOnOffPrediction,
 )
 from sklearn.utils._testing import (
-    SkipTest,
     TempMemmap,
+    _array_api_for_tests,
     _convert_container,
     assert_allclose,
     assert_allclose_dense_sparse,
     assert_array_equal,
-    assert_no_warnings,
-    ignore_warnings,
+    create_memmap_backed_data,
     skip_if_array_api_compat_not_configured,
 )
 from sklearn.utils.estimator_checks import _NotAnArray
@@ -56,22 +60,24 @@ from sklearn.utils.fixes import (
     CSR_CONTAINERS,
     DIA_CONTAINERS,
     DOK_CONTAINERS,
+    _sparse_random_array,
     parse_version,
 )
 from sklearn.utils.validation import (
     FLOAT_DTYPES,
     _allclose_dense_sparse,
+    _check_categorical_features,
     _check_feature_names_in,
     _check_method_params,
+    _check_pos_label_consistency,
     _check_psd_eigenvalues,
     _check_response_method,
     _check_sample_weight,
     _check_y,
     _deprecate_positional_args,
+    _estimator_has,
     _get_feature_names,
     _is_fitted,
-    _is_pandas_df,
-    _is_polars_df,
     _num_features,
     _num_samples,
     _to_object_array,
@@ -84,6 +90,7 @@ from sklearn.utils.validation import (
     check_scalar,
     column_or_1d,
     has_fit_parameter,
+    validate_data,
 )
 
 
@@ -134,11 +141,12 @@ def test_as_float_array():
     assert as_float_array(X, copy=False) is X
     # Test that if X is fortran ordered it stays
     X = np.asfortranarray(X)
-    assert np.isfortran(as_float_array(X, copy=True))
+    assert as_float_array(X, copy=True).flags.f_contiguous
 
     # Test the copy parameter with some matrices
     matrices = [
         sp.csc_matrix(np.arange(5)).toarray(),
+        sp.csc_array([np.arange(5)]).toarray(),
         _sparse_random_matrix(10, 10, density=0.10).toarray(),
     ]
     for M in matrices:
@@ -147,11 +155,15 @@ def test_as_float_array():
         assert not np.isnan(M).any()
 
 
-@pytest.mark.parametrize("X", [(np.random.random((10, 2))), (sp.rand(10, 2).tocsr())])
+@pytest.mark.filterwarnings("ignore::scipy.sparse.SparseEfficiencyWarning")
+@pytest.mark.parametrize(
+    "X", [np.random.random((10, 2)), _sparse_random_array((10, 2), format="csr", rng=0)]
+)
 def test_as_float_array_nan(X):
+    X = X.copy()
     X[5, 0] = np.nan
     X[6, 1] = np.nan
-    X_converted = as_float_array(X, force_all_finite="allow-nan")
+    X_converted = as_float_array(X, ensure_all_finite="allow-nan")
     assert_allclose_dense_sparse(X_converted, X)
 
 
@@ -161,6 +173,7 @@ def test_np_matrix():
 
     assert not isinstance(as_float_array(X), np.matrix)
     assert not isinstance(as_float_array(sp.csc_matrix(X)), np.matrix)
+    assert not isinstance(as_float_array(sp.csc_array(X)), np.matrix)
 
 
 def test_memmap():
@@ -193,24 +206,26 @@ def test_ordering():
             if copy:
                 assert A is not B
 
-    X = sp.csr_matrix(X)
+    X = sp.csr_array(X)
     X.data = X.data[::-1]
     assert not X.data.flags["C_CONTIGUOUS"]
 
 
 @pytest.mark.parametrize(
-    "value, force_all_finite", [(np.inf, False), (np.nan, "allow-nan"), (np.nan, False)]
+    "value, ensure_all_finite",
+    [(np.inf, False), (np.nan, "allow-nan"), (np.nan, False)],
 )
-@pytest.mark.parametrize("retype", [np.asarray, sp.csr_matrix])
-def test_check_array_force_all_finite_valid(value, force_all_finite, retype):
-    X = retype(np.arange(4).reshape(2, 2).astype(float))
+@pytest.mark.parametrize("retype", [np.asarray, sp.csr_array, sp.csr_matrix])
+def test_check_array_ensure_all_finite_valid(value, ensure_all_finite, retype):
+    X = np.array(np.arange(4).reshape(2, 2).astype(float))
     X[0, 0] = value
-    X_checked = check_array(X, force_all_finite=force_all_finite, accept_sparse=True)
+    X = retype(X)
+    X_checked = check_array(X, ensure_all_finite=ensure_all_finite, accept_sparse=True)
     assert_allclose_dense_sparse(X, X_checked)
 
 
 @pytest.mark.parametrize(
-    "value, input_name, force_all_finite, match_msg",
+    "value, input_name, ensure_all_finite, match_msg",
     [
         (np.inf, "", True, "Input contains infinity"),
         (np.inf, "X", True, "Input X contains infinity"),
@@ -223,31 +238,33 @@ def test_check_array_force_all_finite_valid(value, force_all_finite, retype):
             np.nan,
             "",
             "allow-inf",
-            'force_all_finite should be a bool or "allow-nan"',
+            "ensure_all_finite should be a bool or 'allow-nan'",
         ),
         (np.nan, "", 1, "Input contains NaN"),
     ],
 )
-@pytest.mark.parametrize("retype", [np.asarray, sp.csr_matrix])
-def test_check_array_force_all_finiteinvalid(
-    value, input_name, force_all_finite, match_msg, retype
+@pytest.mark.parametrize("retype", [np.asarray, sp.csr_array, sp.csr_matrix])
+def test_check_array_ensure_all_finite_invalid(
+    value, input_name, ensure_all_finite, match_msg, retype
 ):
-    X = retype(np.arange(4).reshape(2, 2).astype(np.float64))
+    X = np.array(np.arange(4).reshape(2, 2).astype(np.float64))
     X[0, 0] = value
+    X = retype(X)
     with pytest.raises(ValueError, match=match_msg):
         check_array(
             X,
             input_name=input_name,
-            force_all_finite=force_all_finite,
+            ensure_all_finite=ensure_all_finite,
             accept_sparse=True,
         )
 
 
 @pytest.mark.parametrize("input_name", ["X", "y", "sample_weight"])
-@pytest.mark.parametrize("retype", [np.asarray, sp.csr_matrix])
+@pytest.mark.parametrize("retype", [np.asarray, sp.csr_array, sp.csr_matrix])
 def test_check_array_links_to_imputer_doc_only_for_X(input_name, retype):
-    data = retype(np.arange(4).reshape(2, 2).astype(np.float64))
+    data = np.array(np.arange(4).reshape(2, 2).astype(np.float64))
     data[0, 0] = np.nan
+    data = retype(data)
     estimator = SVR()
     extended_msg = (
         f"\n{estimator.__class__.__name__} does not accept missing values"
@@ -278,24 +295,24 @@ def test_check_array_links_to_imputer_doc_only_for_X(input_name, retype):
         assert extended_msg not in ctx.value.args[0]
 
     if input_name == "X":
-        # Veriy that _validate_data is automatically called with the right argument
+        # Verify that _validate_data is automatically called with the right argument
         # to generate the same exception:
         with pytest.raises(ValueError, match=f"Input {input_name} contains NaN") as ctx:
             SVR().fit(data, np.ones(data.shape[0]))
         assert extended_msg in ctx.value.args[0]
 
 
-def test_check_array_force_all_finite_object():
+def test_check_array_ensure_all_finite_object():
     X = np.array([["a", "b", np.nan]], dtype=object).T
 
-    X_checked = check_array(X, dtype=None, force_all_finite="allow-nan")
+    X_checked = check_array(X, dtype=None, ensure_all_finite="allow-nan")
     assert X is X_checked
 
-    X_checked = check_array(X, dtype=None, force_all_finite=False)
+    X_checked = check_array(X, dtype=None, ensure_all_finite=False)
     assert X is X_checked
 
     with pytest.raises(ValueError, match="Input contains NaN"):
-        check_array(X, dtype=None, force_all_finite=True)
+        check_array(X, dtype=None, ensure_all_finite=True)
 
 
 @pytest.mark.parametrize(
@@ -316,14 +333,14 @@ def test_check_array_force_all_finite_object():
         (np.array([[1, np.nan]], dtype=object), "cannot convert float NaN to integer"),
     ],
 )
-@pytest.mark.parametrize("force_all_finite", [True, False])
-def test_check_array_force_all_finite_object_unsafe_casting(
-    X, err_msg, force_all_finite
+@pytest.mark.parametrize("ensure_all_finite", [True, False])
+def test_check_array_ensure_all_finite_object_unsafe_casting(
+    X, err_msg, ensure_all_finite
 ):
     # casting a float array containing NaN or inf to int dtype should
-    # raise an error irrespective of the force_all_finite parameter.
+    # raise an error irrespective of the ensure_all_finite parameter.
     with pytest.raises(ValueError, match=err_msg):
-        check_array(X, dtype=int, force_all_finite=force_all_finite)
+        check_array(X, dtype=int, ensure_all_finite=ensure_all_finite)
 
 
 def test_check_array_series_err_msg():
@@ -341,12 +358,12 @@ def test_check_array_series_err_msg():
         check_array(ser, ensure_2d=True)
 
 
-@ignore_warnings
+@pytest.mark.filterwarnings("ignore:Can't check dok sparse matrix for nan or inf")
 def test_check_array():
     # accept_sparse == False
     # raise error on sparse inputs
     X = [[1, 2], [3, 4]]
-    X_csr = sp.csr_matrix(X)
+    X_csr = sp.csr_array(X)
     with pytest.raises(TypeError):
         check_array(X_csr)
 
@@ -462,6 +479,17 @@ def test_check_array():
     result = check_array(X_no_array)
     assert isinstance(result, np.ndarray)
 
+    # check negative values when ensure_non_negative=True
+    X_neg = check_array([[1, 2], [-3, 4]])
+    err_msg = "Negative values in data passed to X in RandomForestRegressor"
+    with pytest.raises(ValueError, match=err_msg):
+        check_array(
+            X_neg,
+            ensure_non_negative=True,
+            input_name="X",
+            estimator=RandomForestRegressor(),
+        )
+
 
 @pytest.mark.parametrize(
     "X",
@@ -481,6 +509,40 @@ def test_check_array_numeric_error(X):
         check_array(X, dtype="numeric")
 
 
+def test_check_array_pandas_string_dtype_numeric_error():
+    """check_array raises an error for pandas StringDtype with dtype='numeric'.
+
+    Non-regression test for pandas 3 where string columns use StringDtype
+    instead of object dtype. check_array should reject string data when
+    dtype='numeric' is requested.
+    """
+    pd = pytest.importorskip("pandas")
+
+    # DataFrame with all string columns
+    df_str = pd.DataFrame({"a": ["x", "y", "z"], "b": ["1", "2", "3"]})
+    with pytest.raises(ValueError):
+        check_array(df_str, dtype="numeric")
+
+    # DataFrame with mixed string/numeric columns
+    df_mixed = pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": ["x", "y", "z"]})
+    with pytest.raises(ValueError):
+        check_array(df_mixed, dtype="numeric")
+
+    # Series with string dtype
+    s_str = pd.Series(["a", "b", "c"])
+    with pytest.raises(ValueError):
+        check_array(s_str, dtype="numeric", ensure_2d=False)
+
+    # String data with dtype=None should still work
+    result = check_array(df_str, dtype=None)
+    assert result.dtype == np.object_
+    assert_array_equal(result, df_str.values)
+
+    result = check_array(s_str, dtype=None, ensure_2d=False)
+    assert result.dtype == np.object_
+    assert_array_equal(result, s_str.values)
+
+
 @pytest.mark.parametrize(
     "pd_dtype", ["Int8", "Int16", "UInt8", "UInt16", "Float32", "Float64"]
 )
@@ -496,10 +558,6 @@ def test_check_array_pandas_na_support(pd_dtype, dtype, expected_dtype):
     # Test pandas numerical extension arrays with pd.NA
     pd = pytest.importorskip("pandas")
 
-    if pd_dtype in {"Float32", "Float64"}:
-        # Extension dtypes with Floats was added in 1.2
-        pd = pytest.importorskip("pandas", minversion="1.2")
-
     X_np = np.array(
         [[1, 2, 3, np.nan, np.nan], [np.nan, np.nan, 8, 4, 6], [1, 2, 3, 4, 5]]
     ).T
@@ -508,17 +566,17 @@ def test_check_array_pandas_na_support(pd_dtype, dtype, expected_dtype):
     X = pd.DataFrame(X_np, dtype=pd_dtype, columns=["a", "b", "c"])
     # column c has no nans
     X["c"] = X["c"].astype("float")
-    X_checked = check_array(X, force_all_finite="allow-nan", dtype=dtype)
+    X_checked = check_array(X, ensure_all_finite="allow-nan", dtype=dtype)
     assert_allclose(X_checked, X_np)
     assert X_checked.dtype == expected_dtype
 
-    X_checked = check_array(X, force_all_finite=False, dtype=dtype)
+    X_checked = check_array(X, ensure_all_finite=False, dtype=dtype)
     assert_allclose(X_checked, X_np)
     assert X_checked.dtype == expected_dtype
 
     msg = "Input contains NaN"
     with pytest.raises(ValueError, match=msg):
-        check_array(X, force_all_finite=True)
+        check_array(X, ensure_all_finite=True)
 
 
 def test_check_array_panadas_na_support_series():
@@ -529,14 +587,14 @@ def test_check_array_panadas_na_support_series():
 
     msg = "Input contains NaN"
     with pytest.raises(ValueError, match=msg):
-        check_array(X_int64, force_all_finite=True, ensure_2d=False)
+        check_array(X_int64, ensure_all_finite=True, ensure_2d=False)
 
-    X_out = check_array(X_int64, force_all_finite=False, ensure_2d=False)
+    X_out = check_array(X_int64, ensure_all_finite=False, ensure_2d=False)
     assert_allclose(X_out, [1, 2, np.nan])
     assert X_out.dtype == np.float64
 
     X_out = check_array(
-        X_int64, force_all_finite=False, ensure_2d=False, dtype=np.float32
+        X_int64, ensure_all_finite=False, ensure_2d=False, dtype=np.float32
     )
     assert_allclose(X_out, [1, 2, np.nan])
     assert X_out.dtype == np.float32
@@ -599,49 +657,48 @@ def test_check_array_dtype_warning():
     X_int_list = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
     X_float32 = np.asarray(X_int_list, dtype=np.float32)
     X_int64 = np.asarray(X_int_list, dtype=np.int64)
-    X_csr_float32 = sp.csr_matrix(X_float32)
-    X_csc_float32 = sp.csc_matrix(X_float32)
-    X_csc_int32 = sp.csc_matrix(X_int64, dtype=np.int32)
+    X_csr_float32 = sp.csr_array(X_float32)
+    X_csc_float32 = sp.csc_array(X_float32)
+    X_csc_int32 = sp.csc_array(X_int64, dtype=np.int32)
     integer_data = [X_int64, X_csc_int32]
     float32_data = [X_float32, X_csr_float32, X_csc_float32]
-    for X in integer_data:
-        X_checked = assert_no_warnings(
-            check_array, X, dtype=np.float64, accept_sparse=True
-        )
-        assert X_checked.dtype == np.float64
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
 
-    for X in float32_data:
-        X_checked = assert_no_warnings(
-            check_array, X, dtype=[np.float64, np.float32], accept_sparse=True
-        )
-        assert X_checked.dtype == np.float32
-        assert X_checked is X
+        for X in integer_data:
+            X_checked = check_array(X, dtype=np.float64, accept_sparse=True)
+            assert X_checked.dtype == np.float64
 
-        X_checked = assert_no_warnings(
-            check_array,
-            X,
+        for X in float32_data:
+            X_checked = check_array(
+                X, dtype=[np.float64, np.float32], accept_sparse=True
+            )
+            assert X_checked.dtype == np.float32
+            assert X_checked is X
+
+            X_checked = check_array(
+                X,
+                dtype=[np.float64, np.float32],
+                accept_sparse=["csr", "dok"],
+                copy=True,
+            )
+            assert X_checked.dtype == np.float32
+            assert X_checked is not X
+
+        X_checked = check_array(
+            X_csc_float32,
             dtype=[np.float64, np.float32],
             accept_sparse=["csr", "dok"],
-            copy=True,
+            copy=False,
         )
         assert X_checked.dtype == np.float32
-        assert X_checked is not X
-
-    X_checked = assert_no_warnings(
-        check_array,
-        X_csc_float32,
-        dtype=[np.float64, np.float32],
-        accept_sparse=["csr", "dok"],
-        copy=False,
-    )
-    assert X_checked.dtype == np.float32
-    assert X_checked is not X_csc_float32
-    assert X_checked.format == "csr"
+        assert X_checked is not X_csc_float32
+        assert X_checked.format == "csr"
 
 
 def test_check_array_accept_sparse_type_exception():
     X = [[1, 2], [3, 4]]
-    X_csr = sp.csr_matrix(X)
+    X_csr = sp.csr_array(X)
     invalid_type = SVR()
 
     msg = (
@@ -672,7 +729,7 @@ def test_check_array_accept_sparse_type_exception():
 
 def test_check_array_accept_sparse_no_exception():
     X = [[1, 2], [3, 4]]
-    X_csr = sp.csr_matrix(X)
+    X_csr = sp.csr_array(X)
 
     check_array(X_csr, accept_sparse=True)
     check_array(X_csr, accept_sparse="csr")
@@ -682,7 +739,7 @@ def test_check_array_accept_sparse_no_exception():
 
 @pytest.fixture(params=["csr", "csc", "coo", "bsr"])
 def X_64bit(request):
-    X = sp.rand(20, 10, format=request.param)
+    X = _sparse_random_array((20, 10), format=request.param, rng=0)
 
     if request.param == "coo":
         if hasattr(X, "coords"):
@@ -720,7 +777,7 @@ def test_check_array_accept_large_sparse_raise_exception(X_64bit):
 
 def test_check_array_min_samples_and_features_messages():
     # empty list is considered 2D by default:
-    msg = r"0 feature\(s\) \(shape=\(1, 0\)\) while a minimum of 1 is" " required."
+    msg = r"0 feature\(s\) \(shape=\(1, 0\)\) while a minimum of 1 is required."
     with pytest.raises(ValueError, match=msg):
         check_array([[]])
 
@@ -731,14 +788,19 @@ def test_check_array_min_samples_and_features_messages():
         check_array([], ensure_2d=False)
 
     # Invalid edge case when checking the default minimum sample of a scalar
-    msg = r"Singleton array array\(42\) cannot be considered a valid" " collection."
+    msg = re.escape(
+        (
+            "Input should have at least 1 dimension i.e. satisfy "
+            "`len(x.shape) > 0`, got scalar `array(42)` instead."
+        )
+    )
     with pytest.raises(TypeError, match=msg):
         check_array(42, ensure_2d=False)
 
     # Simulate a model that would need at least 2 samples to be well defined
     X = np.ones((1, 10))
     y = np.ones(1)
-    msg = r"1 sample\(s\) \(shape=\(1, 10\)\) while a minimum of 2 is" " required."
+    msg = r"1 sample\(s\) \(shape=\(1, 10\)\) while a minimum of 2 is required."
     with pytest.raises(ValueError, match=msg):
         check_X_y(X, y, ensure_min_samples=2)
 
@@ -751,7 +813,7 @@ def test_check_array_min_samples_and_features_messages():
     # with k=3)
     X = np.ones((10, 2))
     y = np.ones(2)
-    msg = r"2 feature\(s\) \(shape=\(10, 2\)\) while a minimum of 3 is" " required."
+    msg = r"2 feature\(s\) \(shape=\(10, 2\)\) while a minimum of 3 is required."
     with pytest.raises(ValueError, match=msg):
         check_X_y(X, y, ensure_min_features=3)
 
@@ -764,7 +826,7 @@ def test_check_array_min_samples_and_features_messages():
     # 2D dataset.
     X = np.empty(0).reshape(10, 0)
     y = np.ones(10)
-    msg = r"0 feature\(s\) \(shape=\(10, 0\)\) while a minimum of 1 is" " required."
+    msg = r"0 feature\(s\) \(shape=\(10, 0\)\) while a minimum of 1 is required."
     with pytest.raises(ValueError, match=msg):
         check_X_y(X, y)
 
@@ -807,7 +869,7 @@ def test_check_array_complex_data_error():
         check_array(X)
 
     # sparse matrix
-    X = sp.coo_matrix([[0, 1 + 2j], [0, 0]])
+    X = sp.coo_array([[0, 1 + 2j], [0, 0]])
     with pytest.raises(ValueError, match="Complex data not supported"):
         check_array(X)
 
@@ -829,9 +891,9 @@ def test_has_fit_parameter():
         def fit(self, X, y, sample_weight=None):
             pass
 
-    assert has_fit_parameter(
-        TestClassWithDeprecatedFitMethod, "sample_weight"
-    ), "has_fit_parameter fails for class with deprecated fit method."
+    assert has_fit_parameter(TestClassWithDeprecatedFitMethod, "sample_weight"), (
+        "has_fit_parameter fails for class with deprecated fit method."
+    )
 
 
 def test_check_symmetric():
@@ -841,12 +903,12 @@ def test_check_symmetric():
 
     test_arrays = {
         "dense": arr_asym,
-        "dok": sp.dok_matrix(arr_asym),
-        "csr": sp.csr_matrix(arr_asym),
-        "csc": sp.csc_matrix(arr_asym),
-        "coo": sp.coo_matrix(arr_asym),
-        "lil": sp.lil_matrix(arr_asym),
-        "bsr": sp.bsr_matrix(arr_asym),
+        "dok": sp.dok_array(arr_asym),
+        "csr": sp.csr_array(arr_asym),
+        "csc": sp.csc_array(arr_asym),
+        "coo": sp.coo_array(arr_asym),
+        "lil": sp.lil_array(arr_asym),
+        "bsr": sp.bsr_array(arr_asym),
     }
 
     # check error for bad inputs
@@ -881,6 +943,21 @@ def test_check_is_fitted_with_is_fitted():
     with pytest.raises(NotFittedError):
         check_is_fitted(Estimator())
     check_is_fitted(Estimator().fit())
+
+
+def test_check_is_fitted_stateless():
+    """Check that check_is_fitted passes for stateless estimators."""
+
+    class StatelessEstimator(BaseEstimator):
+        def fit(self, **kwargs):
+            return self  # pragma: no cover
+
+        def __sklearn_tags__(self):
+            tags = super().__sklearn_tags__()
+            tags.requires_fit = False
+            return tags
+
+    check_is_fitted(StatelessEstimator())
 
 
 def test_check_is_fitted():
@@ -920,7 +997,7 @@ def test_check_is_fitted():
 
 
 def test_check_is_fitted_attributes():
-    class MyEstimator:
+    class MyEstimator(BaseEstimator):
         def fit(self, X, y):
             return self
 
@@ -975,36 +1052,58 @@ def test_check_is_fitted_with_attributes(wrap):
 
 
 def test_check_consistent_length():
+    """Test that `check_consistent_length` raises on inconsistent lengths and wrong
+    input types trigger TypeErrors."""
     check_consistent_length([1], [2], [3], [4], [5])
     check_consistent_length([[1, 2], [[1, 2]]], [1, 2], ["a", "b"])
-    check_consistent_length([1], (2,), np.array([3]), sp.csr_matrix((1, 2)))
+    check_consistent_length([1], (2,), np.array([3]), sp.csr_array((1, 2)))
     with pytest.raises(ValueError, match="inconsistent numbers of samples"):
         check_consistent_length([1, 2], [1])
     with pytest.raises(TypeError, match=r"got <\w+ 'int'>"):
         check_consistent_length([1, 2], 1)
     with pytest.raises(TypeError, match=r"got <\w+ 'object'>"):
         check_consistent_length([1, 2], object())
-
     with pytest.raises(TypeError):
         check_consistent_length([1, 2], np.array(1))
-
     # Despite ensembles having __len__ they must raise TypeError
     with pytest.raises(TypeError, match="Expected sequence or array-like"):
         check_consistent_length([1, 2], RandomForestRegressor())
     # XXX: We should have a test with a string, but what is correct behaviour?
 
 
-def test_check_dataframe_fit_attribute():
-    # check pandas dataframe with 'fit' column does not raise error
-    # https://github.com/scikit-learn/scikit-learn/issues/8415
-    try:
-        import pandas as pd
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_check_consistent_length_array_api(array_namespace, device_name, dtype_name):
+    """Test that check_consistent_length works with different array types."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
 
-        X = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
-        X_df = pd.DataFrame(X, columns=["a", "b", "fit"])
-        check_consistent_length(X_df)
-    except ImportError:
-        raise SkipTest("Pandas not found")
+    with config_context(array_api_dispatch=True):
+        check_consistent_length(
+            xp.asarray([1, 2, 3], device=device),
+            xp.asarray([[1, 1], [2, 2], [3, 3]], device=device),
+            [1, 2, 3],
+            ["a", "b", "c"],
+            np.asarray(("a", "b", "c"), dtype=object),
+            sp.csr_array([[0, 1], [1, 0], [0, 0]]),
+        )
+
+        with pytest.raises(ValueError, match="inconsistent numbers of samples"):
+            check_consistent_length(
+                xp.asarray([1, 2], device=device),
+                xp.asarray([1], device=device),
+            )
+
+
+def test_check_dataframe_fit_attribute():
+    # check pandas.DataFrame with 'fit' column does not raise error
+    # https://github.com/scikit-learn/scikit-learn/issues/8415
+    # This essentially tests _num_samples.
+    pd = pytest.importorskip("pandas")
+    X = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+    X_df = pd.DataFrame(X, columns=["a", "b", "fit"])
+    check_consistent_length(X_df)
 
 
 def test_suppress_validation():
@@ -1020,7 +1119,7 @@ def test_suppress_validation():
 
 def test_check_array_series():
     # regression test that check_array works on pandas Series
-    pd = importorskip("pandas")
+    pd = pytest.importorskip("pandas")
     res = check_array(pd.Series([1, 2, 3]), ensure_2d=False)
     assert_array_equal(res, np.array([1, 2, 3]))
 
@@ -1035,17 +1134,13 @@ def test_check_array_series():
 )
 @pytest.mark.parametrize("bool_dtype", ("bool", "boolean"))
 def test_check_dataframe_mixed_float_dtypes(dtype, bool_dtype):
-    # pandas dataframe will coerce a boolean into a object, this is a mismatch
+    # pandas.DataFrame will coerce a boolean into a object, this is a mismatch
     # with np.result_type which will return a float
     # check_array needs to explicitly check for bool dtype in a dataframe for
     # this situation
     # https://github.com/scikit-learn/scikit-learn/issues/15787
 
-    if bool_dtype == "boolean":
-        # boolean extension arrays was introduced in 1.0
-        pd = importorskip("pandas", minversion="1.0")
-    else:
-        pd = importorskip("pandas")
+    pd = pytest.importorskip("pandas")
 
     df = pd.DataFrame(
         {
@@ -1065,8 +1160,8 @@ def test_check_dataframe_mixed_float_dtypes(dtype, bool_dtype):
 
 
 def test_check_dataframe_with_only_bool():
-    """Check that dataframe with bool return a boolean arrays."""
-    pd = importorskip("pandas")
+    """Check that pandas.DataFrame with bool return a boolean arrays."""
+    pd = pytest.importorskip("pandas")
     df = pd.DataFrame({"bool": [True, False, True]})
 
     array = check_array(df, dtype=None)
@@ -1084,8 +1179,8 @@ def test_check_dataframe_with_only_bool():
 
 
 def test_check_dataframe_with_only_boolean():
-    """Check that dataframe with boolean return a float array with dtype=None"""
-    pd = importorskip("pandas", minversion="1.0")
+    """Check that pandas.DataFrame with boolean return a float array with dtype=None"""
+    pd = pytest.importorskip("pandas")
     df = pd.DataFrame({"bool": pd.Series([True, False, True], dtype="boolean")})
 
     array = check_array(df, dtype=None)
@@ -1102,9 +1197,10 @@ class WrongDummyMemory:
     pass
 
 
-def test_check_memory():
-    memory = check_memory("cache_directory")
-    assert memory.location == "cache_directory"
+def test_check_memory(tmp_path):
+    cache_directory = str(tmp_path / "cache_directory")
+    memory = check_memory(cache_directory)
+    assert memory.location == cache_directory
 
     memory = check_memory(None)
     assert memory.location is None
@@ -1138,6 +1234,93 @@ def test_check_array_memmap(copy):
 
 
 @pytest.mark.parametrize(
+    "estimator_name, estimator_value, delegates, expected_result, expected_exception",
+    [
+        (
+            "estimator_",
+            type("SubEstimator", (), {"attribute_present": True}),
+            None,  # default delegates - ["estimator_", "estimator"]
+            True,  # expected_result is True b/c delegate and attribute are present
+            None,  # expected_exception not relevant for this case
+        ),
+        (
+            "estimator",
+            type("SubEstimator", (), {"attribute_present": True}),
+            None,  # default delegates - ["estimator_", "estimator"]
+            True,  # expected_result is True b/c delegate and attribute are present
+            None,  # expected_exception not relevant for this case
+        ),
+        (
+            "estimators_",
+            [
+                type("SubEstimator", (), {"attribute_present": True})
+            ],  # list of sub-estimators
+            ["estimators_"],
+            True,  # expected_result is True b/c delegate and attribute are present
+            None,  # expected_exception not relevant for this case
+        ),
+        (
+            "custom_estimator",  # custom estimator attribute name
+            type("SubEstimator", (), {"attribute_present": True}),
+            ["custom_estimator"],  # custom delegates
+            True,  # expected_result is True b/c delegate and attribute are present
+            None,  # expected_exception not relevant for this case
+        ),
+        (
+            "no_estimator",  # no estimator attribute name
+            type("SubEstimator", (), {"attribute_present": True}),
+            None,  # default delegates - ["estimator_", "estimator"]
+            None,  # expected_result is not relevant for this case
+            ValueError,  # should raise ValueError b/c no estimator found from delegates
+        ),
+        (
+            "estimator",
+            type("SubEstimator", (), {"attribute_absent": True}),  # attribute_absent
+            None,  # default delegates - ["estimator_", "estimator"]
+            None,  # expected_result is not relevant for this case
+            AttributeError,  # should raise AttributeError b/c attribute is absent
+        ),
+    ],
+    ids=[
+        "fitted_estimator_with_default_delegates",
+        "estimator_with_default_delegates",
+        "list_of_estimators_with_estimators_",
+        "custom_estimator_with_custom_delegates",
+        "no_estimator_with_default_delegates",
+        "estimator_with_default_delegates_but_absent_attribute",
+    ],
+)
+def test_estimator_has(
+    estimator_name, estimator_value, delegates, expected_result, expected_exception
+):
+    """
+    Tests the _estimator_has function by verifying:
+    - Functionality with default and custom delegates.
+    - Raises ValueError if delegates are missing.
+    - Raises AttributeError if the specified attribute is missing.
+    """
+
+    # always checks for attribute - "attribute_present"
+    # ["estimator_", "estimator"] is default value for delegates
+    if delegates is None:
+        check = _estimator_has("attribute_present")
+    else:
+        check = _estimator_has("attribute_present", delegates=delegates)
+
+    class MockEstimator:
+        pass
+
+    a = MockEstimator()
+    setattr(a, estimator_name, estimator_value)
+
+    if expected_exception:
+        with pytest.raises(expected_exception):
+            check(a)
+    else:
+        assert check(a) == expected_result
+
+
+@pytest.mark.parametrize(
     "retype",
     [
         np.asarray,
@@ -1148,6 +1331,13 @@ def test_check_array_memmap(copy):
         sp.bsr_matrix,
         sp.dok_matrix,
         sp.dia_matrix,
+        sp.csr_array,
+        sp.csc_array,
+        sp.coo_array,
+        sp.lil_array,
+        sp.bsr_array,
+        sp.dok_array,
+        sp.dia_array,
     ],
 )
 def test_check_non_negative(retype):
@@ -1175,7 +1365,9 @@ def test_check_X_y_informative_error():
         check_X_y(X, y, estimator=RandomForestRegressor())
 
 
-def test_retrieve_samples_from_non_standard_shape():
+def test_num_samples_on_non_standard_shape():
+    """Test _num_samples on different non standard input X."""
+
     class TestNonNumericShape:
         def __init__(self):
             self.shape = ("not numeric",)
@@ -1193,6 +1385,37 @@ def test_retrieve_samples_from_non_standard_shape():
 
     with pytest.raises(TypeError, match="Expected sequence or array-like"):
         _num_samples(TestNoLenWeirdShape())
+
+    class TestNoLenNoShapeButArrayProtocol:
+        def __init__(self, x):
+            self.x = x
+
+        def __array__(self, dtype=None, copy=None):
+            return np.asarray(self.x, dtype=dtype)  # copy needs numpy >= 2.0
+
+    X = TestNoLenNoShapeButArrayProtocol(np.arange(3))
+    assert _num_samples(X) == 3
+    X = TestNoLenNoShapeButArrayProtocol(np.arange(6).reshape(3, 2))
+    assert _num_samples(X) == 3
+
+
+@pytest.mark.parametrize(
+    "constructor_name", ["list", "tuple", "array", "series", "polars_series"]
+)
+def test_num_samples_on_1d(constructor_name):
+    """Test _num_samples on different 1d input X."""
+    X = _convert_container(list(range(3)), constructor_name)
+    assert _num_samples(X) == 3
+
+
+@pytest.mark.parametrize(
+    "constructor_name",
+    ["list", "tuple", "array", "sparse", "pandas", "pyarrow", "polars"],
+)
+def test_num_samples_on_dataframe_likes(constructor_name):
+    """Test _num_samples on different dataframe-like input X."""
+    X = _convert_container([[1, 11], [2, 22], [3, 33]], constructor_name)
+    assert _num_samples(X) == 3
 
 
 @pytest.mark.parametrize("x", [2, 3, 2.5, 5])
@@ -1340,7 +1563,7 @@ def test_check_scalar_invalid(
             include_boundaries=include_boundaries,
         )
     assert str(raised_error.value) == str(err_msg)
-    assert type(raised_error.value) == type(err_msg)
+    assert isinstance(raised_error.value, type(err_msg))
 
 
 _psd_cases_valid = {
@@ -1446,6 +1669,48 @@ def test_check_psd_eigenvalues_invalid(lambdas, err_type, err_msg):
         _check_psd_eigenvalues(lambdas)
 
 
+def _check_sample_weight_common(xp):
+    # Common checks between numpy/array api tests
+    # for check_sample_weight
+    # check None input
+    sample_weight = _check_sample_weight(None, X=xp.ones((5, 2)))
+    assert_allclose(move_to(sample_weight, xp=np, device="cpu"), np.ones(5))
+
+    # check numbers input
+    sample_weight = _check_sample_weight(2.0, X=xp.ones((5, 2)))
+    assert_allclose(move_to(sample_weight, xp=np, device="cpu"), 2 * np.ones(5))
+
+    # check wrong number of dimensions
+    with pytest.raises(ValueError, match=r"Sample weights must be 1D array or scalar"):
+        _check_sample_weight(xp.ones((2, 4)), X=xp.ones((2, 2)))
+
+    # check incorrect n_samples
+    msg = re.escape(f"sample_weight.shape == {xp.ones(4).shape}, expected (2,)!")
+    with pytest.raises(ValueError, match=msg):
+        _check_sample_weight(xp.ones(4), X=xp.ones((2, 2)))
+
+    # float32 dtype is preserved
+    X = xp.ones((5, 2))
+    sample_weight = xp.ones(5, dtype=xp.float32)
+    sample_weight = _check_sample_weight(sample_weight, X)
+    assert sample_weight.dtype == xp.float32
+
+    # check negative weight when ensure_non_negative=True
+    X = xp.ones((5, 2))
+    sample_weight = xp.ones(_num_samples(X))
+    sample_weight[-1] = -10
+    err_msg = "Negative values in data passed to `sample_weight`"
+    with pytest.raises(ValueError, match=err_msg):
+        _check_sample_weight(sample_weight, X, ensure_non_negative=True)
+
+    # check error raised when allow_all_zero_weights=False
+    X = xp.ones((5, 2))
+    sample_weight = xp.zeros(_num_samples(X))
+    err_msg = "Sample weights must contain at least one non-zero number."
+    with pytest.raises(ValueError, match=err_msg):
+        _check_sample_weight(sample_weight, X, allow_all_zero_weights=False)
+
+
 def test_check_sample_weight():
     # check array order
     sample_weight = np.ones(10)[::2]
@@ -1453,58 +1718,94 @@ def test_check_sample_weight():
     sample_weight = _check_sample_weight(sample_weight, X=np.ones((5, 1)))
     assert sample_weight.flags["C_CONTIGUOUS"]
 
-    # check None input
-    sample_weight = _check_sample_weight(None, X=np.ones((5, 2)))
-    assert_allclose(sample_weight, np.ones(5))
-
-    # check numbers input
-    sample_weight = _check_sample_weight(2.0, X=np.ones((5, 2)))
-    assert_allclose(sample_weight, 2 * np.ones(5))
-
-    # check wrong number of dimensions
-    with pytest.raises(ValueError, match="Sample weights must be 1D array or scalar"):
-        _check_sample_weight(np.ones((2, 4)), X=np.ones((2, 2)))
-
-    # check incorrect n_samples
-    msg = r"sample_weight.shape == \(4,\), expected \(2,\)!"
-    with pytest.raises(ValueError, match=msg):
-        _check_sample_weight(np.ones(4), X=np.ones((2, 2)))
-
-    # float32 dtype is preserved
-    X = np.ones((5, 2))
-    sample_weight = np.ones(5, dtype=np.float32)
-    sample_weight = _check_sample_weight(sample_weight, X)
-    assert sample_weight.dtype == np.float32
+    _check_sample_weight_common(np)
 
     # int dtype will be converted to float64 instead
     X = np.ones((5, 2), dtype=int)
     sample_weight = _check_sample_weight(None, X, dtype=X.dtype)
     assert sample_weight.dtype == np.float64
 
-    # check negative weight when only_non_negative=True
-    X = np.ones((5, 2))
-    sample_weight = np.ones(_num_samples(X))
-    sample_weight[-1] = -10
-    err_msg = "Negative values in data passed to `sample_weight`"
-    with pytest.raises(ValueError, match=err_msg):
-        _check_sample_weight(sample_weight, X, only_non_negative=True)
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_check_sample_weight_array_api(array_namespace, device_name, dtype_name):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    with config_context(array_api_dispatch=True):
+        # check array order
+        sample_weight = xp.ones(10)[::2]
+        if _is_numpy_namespace(xp):
+            assert not sample_weight.flags["C_CONTIGUOUS"]
+        sample_weight = _check_sample_weight(sample_weight, X=xp.ones((5, 1)))
+        if _is_numpy_namespace(xp):
+            assert sample_weight.flags["C_CONTIGUOUS"]
+
+        _check_sample_weight_common(xp)
 
 
-@pytest.mark.parametrize("toarray", [np.array, sp.csr_matrix, sp.csc_matrix])
+@pytest.mark.parametrize("y_true", [[0], [0, 1], [-1, 1], [1, 1, 1], [-1, -1, -1]])
+def test_check_pos_label_consistency(y_true):
+    assert _check_pos_label_consistency(None, y_true) == 1
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("y_true", [[0], [0, 1], [-1, 1], [1, 1, 1], [-1, -1, -1]])
+def test_check_pos_label_consistency_array_api(
+    array_namespace, device_name, dtype_name, y_true
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    with config_context(array_api_dispatch=True):
+        arr = xp.asarray(y_true, device=device)
+        assert _check_pos_label_consistency(None, arr) == 1
+
+
+@pytest.mark.parametrize("y_true", [[2, 3, 4], [-10], [0, -1]])
+def test_check_pos_label_consistency_invalid(y_true):
+    with pytest.raises(ValueError, match="y_true takes value in"):
+        _check_pos_label_consistency(None, y_true)
+    # Make sure we only raise if pos_label is None
+    assert _check_pos_label_consistency("a", y_true) == "a"
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("y_true", [[2, 3, 4], [-10], [0, -1]])
+def test_check_pos_label_consistency_invalid_array_api(
+    array_namespace, device_name, dtype_name, y_true
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    with config_context(array_api_dispatch=True):
+        arr = xp.asarray(y_true, device=device)
+        with pytest.raises(ValueError, match="y_true takes value in"):
+            _check_pos_label_consistency(None, arr)
+        # Make sure we only raise if pos_label is None
+        assert _check_pos_label_consistency("a", arr) == "a"
+
+
+CS_SPARSE = [sp.csr_array, sp.csr_matrix, sp.csc_array, sp.csc_matrix]
+
+
+@pytest.mark.parametrize("toarray", [np.array] + CS_SPARSE)
 def test_allclose_dense_sparse_equals(toarray):
     base = np.arange(9).reshape(3, 3)
     x, y = toarray(base), toarray(base)
     assert _allclose_dense_sparse(x, y)
 
 
-@pytest.mark.parametrize("toarray", [np.array, sp.csr_matrix, sp.csc_matrix])
+@pytest.mark.parametrize("toarray", [np.array] + CS_SPARSE)
 def test_allclose_dense_sparse_not_equals(toarray):
     base = np.arange(9).reshape(3, 3)
     x, y = toarray(base), toarray(base + 1)
     assert not _allclose_dense_sparse(x, y)
 
 
-@pytest.mark.parametrize("toarray", [sp.csr_matrix, sp.csc_matrix])
+@pytest.mark.parametrize("toarray", CS_SPARSE)
 def test_allclose_dense_sparse_raise(toarray):
     x = np.arange(9).reshape(3, 3)
     y = toarray(x + 1)
@@ -1582,8 +1883,10 @@ def test_check_method_params(indices):
     _params = {
         "list": [1, 2, 3, 4],
         "array": np.array([1, 2, 3, 4]),
-        "sparse-col": sp.csc_matrix([1, 2, 3, 4]).T,
-        "sparse-row": sp.csc_matrix([1, 2, 3, 4]),
+        "sparse-col2": sp.csc_matrix([[1, 2, 3, 4]]).T,
+        "sparse-row2": sp.csc_matrix([[1, 2, 3, 4]]),
+        "sparse-col": sp.csc_array([[1, 2, 3, 4]]).T,
+        "sparse-row": sp.csc_array([[1, 2, 3, 4]]),
         "scalar-int": 1,
         "scalar-str": "xxx",
         "None": None,
@@ -1591,24 +1894,29 @@ def test_check_method_params(indices):
     result = _check_method_params(X, params=_params, indices=indices)
     indices_ = indices if indices is not None else list(range(X.shape[0]))
 
-    for key in ["sparse-row", "scalar-int", "scalar-str", "None"]:
+    for key in ["sparse-row", "sparse-row2", "scalar-int", "scalar-str", "None"]:
         assert result[key] is _params[key]
 
-    assert result["list"] == _safe_indexing(_params["list"], indices_)
-    assert_array_equal(result["array"], _safe_indexing(_params["array"], indices_))
+    assert result["list"] == safe_indexing(_params["list"], indices_)
+    assert_array_equal(result["array"], safe_indexing(_params["array"], indices_))
     assert_allclose_dense_sparse(
-        result["sparse-col"], _safe_indexing(_params["sparse-col"], indices_)
+        result["sparse-col"], safe_indexing(_params["sparse-col"], indices_)
+    )
+    assert_allclose_dense_sparse(
+        result["sparse-col2"], safe_indexing(_params["sparse-col2"], indices_)
     )
 
 
+@pytest.mark.parametrize("convert_to_narwhals", [False, True])
 @pytest.mark.parametrize("sp_format", [True, "csr", "csc", "coo", "bsr"])
-def test_check_sparse_pandas_sp_format(sp_format):
-    # check_array converts pandas dataframe with only sparse arrays into
-    # sparse matrix
+def test_check_sparse_pandas_sp_format(convert_to_narwhals, sp_format):
+    # check_array converts pandas.DataFrame with only sparse arrays into sparse matrix
     pd = pytest.importorskip("pandas")
     sp_mat = _sparse_random_matrix(10, 3)
 
     sdf = pd.DataFrame.sparse.from_spmatrix(sp_mat)
+    if convert_to_narwhals:
+        sdf = nw.from_native(sdf)
     result = check_array(sdf, accept_sparse=sp_format)
 
     if sp_format is True:
@@ -1618,6 +1926,32 @@ def test_check_sparse_pandas_sp_format(sp_format):
     assert sp.issparse(result)
     assert result.format == sp_format
     assert_allclose_dense_sparse(sp_mat, result)
+
+
+def test_check_array_pd_sparse_dataframe_warning():
+    """Test that check_array warns on pandas dataframe with sparse columns."""
+    pd = pytest.importorskip("pandas")
+
+    # Warning is raised only when some of the columns are sparse, not all of them.
+    # Construct a pandas.DataFrame with first column dense, all others sparse.
+    df = pd.DataFrame({"col_0": np.linspace(0, 1, 10)})
+    for i in range(1, 4):
+        arr = np.zeros(10)
+        arr[:4] = np.arange(4)
+        arr = pd.arrays.SparseArray(arr, fill_value=0)
+        df[f"col_{i}"] = arr
+
+    msg = "pandas.DataFrame with sparse columns found."
+    with pytest.warns(UserWarning, match=msg):
+        check_array(df, accept_sparse=True)
+
+    # No warning when the whole dataframe is sparse
+    df = df.drop(columns="col_0")
+    assert hasattr(df, "sparse")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        check_array(df, accept_sparse=True)
 
 
 @pytest.mark.parametrize(
@@ -1634,11 +1968,9 @@ def test_check_sparse_pandas_sp_format(sp_format):
         ("uint8", "int8"),
     ],
 )
-def test_check_pandas_sparse_invalid(ntype1, ntype2):
-    """check that we raise an error with dataframe having
-    sparse extension arrays with unsupported mixed dtype
-    and pandas version below 1.1. pandas versions 1.1 and
-    above fixed this issue so no error will be raised."""
+def test_check_pandas_sparse_mixed_dtypes(ntype1, ntype2):
+    """Check that pandas.DataFrame having sparse extension arrays with mixed dtypes
+    works."""
     pd = pytest.importorskip("pandas")
     df = pd.DataFrame(
         {
@@ -1646,15 +1978,7 @@ def test_check_pandas_sparse_invalid(ntype1, ntype2):
             "col2": pd.arrays.SparseArray([1, 0, 1], dtype=ntype2, fill_value=0),
         }
     )
-
-    if parse_version(pd.__version__) < parse_version("1.1"):
-        err_msg = "Pandas DataFrame with mixed sparse extension arrays"
-        with pytest.raises(ValueError, match=err_msg):
-            check_array(df, accept_sparse=["csr", "csc"])
-    else:
-        # pandas fixed this issue at 1.1 so from here on,
-        # no error will be raised.
-        check_array(df, accept_sparse=["csr", "csc"])
+    check_array(df, accept_sparse=["csr", "csc"])
 
 
 @pytest.mark.parametrize(
@@ -1693,7 +2017,7 @@ def test_check_pandas_sparse_valid(ntype1, ntype2, expected_subtype):
 
 @pytest.mark.parametrize(
     "constructor_name",
-    ["list", "tuple", "array", "dataframe", "sparse_csr", "sparse_csc"],
+    ["list", "tuple", "array", "pandas", "sparse_csr", "sparse_csc"],
 )
 def test_num_features(constructor_name):
     """Check _num_features for array-likes."""
@@ -1719,19 +2043,19 @@ def test_num_features_errors_1d_containers(X, constructor_name):
     if constructor_name == "array":
         expected_type_name = "numpy.ndarray"
     elif constructor_name == "series":
-        expected_type_name = "pandas.core.series.Series"
+        expected_type_name = "pandas.*Series"
     else:
         expected_type_name = constructor_name
     message = (
         f"Unable to find the number of features from X of type {expected_type_name}"
     )
     if hasattr(X, "shape"):
-        message += " with shape (3,)"
+        message += re.escape(" with shape (3,)")
     elif isinstance(X[0], str):
         message += " where the samples are of type str"
     elif isinstance(X[0], dict):
         message += " where the samples are of type dict"
-    with pytest.raises(TypeError, match=re.escape(message)):
+    with pytest.raises(TypeError, match=message):
         _num_features(X)
 
 
@@ -1748,11 +2072,13 @@ def test_num_features_errors_scalars(X):
     ids=["list-int", "range", "default", "MultiIndex"],
 )
 def test_get_feature_names_pandas_with_ints_no_warning(names):
-    """Get feature names with pandas dataframes without warning.
+    """Get feature names with pandas.DataFrames without warning.
 
     Column names with consistent dtypes will not warn, such as int or MultiIndex.
     """
     pd = pytest.importorskip("pandas")
+    if isinstance(names, list) and isinstance(names[0], list):
+        names = pd.MultiIndex.from_arrays(names)
     X = pd.DataFrame([[1, 2], [4, 5], [5, 6]], columns=names)
 
     with warnings.catch_warnings():
@@ -1761,87 +2087,15 @@ def test_get_feature_names_pandas_with_ints_no_warning(names):
     assert names is None
 
 
-def test_get_feature_names_pandas():
-    """Get feature names with pandas dataframes."""
-    pd = pytest.importorskip("pandas")
-    columns = [f"col_{i}" for i in range(3)]
-    X = pd.DataFrame([[1, 2, 3], [4, 5, 6]], columns=columns)
-    feature_names = _get_feature_names(X)
-
-    assert_array_equal(feature_names, columns)
-
-
-@pytest.mark.parametrize(
-    "constructor_name, minversion",
-    [("pyarrow", "12.0.0"), ("dataframe", "1.5.0"), ("polars", "0.18.2")],
-)
-def test_get_feature_names_dataframe_protocol(constructor_name, minversion):
-    """Uses the dataframe exchange protocol to get feature names."""
+@pytest.mark.parametrize("constructor_name", ["pyarrow", "pandas", "polars"])
+def test_get_feature_names_4_dataframes(constructor_name):
+    """Test _get_features_names on dataframes."""
     data = [[1, 4, 2], [3, 3, 6]]
     columns = ["col_0", "col_1", "col_2"]
-    df = _convert_container(
-        data, constructor_name, columns_name=columns, minversion=minversion
-    )
+    df = _convert_container(data, constructor_name, column_names=columns)
     feature_names = _get_feature_names(df)
 
     assert_array_equal(feature_names, columns)
-
-
-@pytest.mark.parametrize("constructor_name", ["pyarrow", "dataframe", "polars"])
-def test_is_pandas_df_other_libraries(constructor_name):
-    df = _convert_container([[1, 4, 2], [3, 3, 6]], constructor_name)
-    if constructor_name in ("pyarrow", "polars"):
-        assert not _is_pandas_df(df)
-    else:
-        assert _is_pandas_df(df)
-
-
-def test_is_pandas_df():
-    """Check behavior of is_pandas_df when pandas is installed."""
-    pd = pytest.importorskip("pandas")
-    df = pd.DataFrame([[1, 2, 3]])
-    assert _is_pandas_df(df)
-    assert not _is_pandas_df(np.asarray([1, 2, 3]))
-    assert not _is_pandas_df(1)
-
-
-def test_is_pandas_df_pandas_not_installed(hide_available_pandas):
-    """Check _is_pandas_df when pandas is not installed."""
-
-    assert not _is_pandas_df(np.asarray([1, 2, 3]))
-    assert not _is_pandas_df(1)
-
-
-@pytest.mark.parametrize(
-    "constructor_name, minversion",
-    [
-        ("pyarrow", dependent_packages["pyarrow"][0]),
-        ("dataframe", dependent_packages["pandas"][0]),
-        ("polars", dependent_packages["polars"][0]),
-    ],
-)
-def test_is_polars_df_other_libraries(constructor_name, minversion):
-    df = _convert_container(
-        [[1, 4, 2], [3, 3, 6]],
-        constructor_name,
-        minversion=minversion,
-    )
-    if constructor_name in ("pyarrow", "dataframe"):
-        assert not _is_polars_df(df)
-    else:
-        assert _is_polars_df(df)
-
-
-def test_is_polars_df_for_duck_typed_polars_dataframe():
-    """Check _is_polars_df for object that looks like a polars dataframe"""
-
-    class NotAPolarsDataFrame:
-        def __init__(self):
-            self.columns = [1, 2, 3]
-            self.schema = "my_schema"
-
-    not_a_polars_df = NotAPolarsDataFrame()
-    assert not _is_polars_df(not_a_polars_df)
 
 
 def test_get_feature_names_numpy():
@@ -1855,9 +2109,9 @@ def test_get_feature_names_numpy():
     "names, dtypes",
     [
         (["a", 1], "['int', 'str']"),
-        (["pizza", ["a", "b"]], "['list', 'str']"),
+        (["pizza", ("a", "b")], "['str', 'tuple']"),
     ],
-    ids=["int-str", "list-str"],
+    ids=["str-int", "str-tuple"],
 )
 def test_get_feature_names_invalid_dtypes(names, dtypes):
     """Get feature names errors when the feature names have mixed dtypes"""
@@ -1878,7 +2132,7 @@ def test_get_feature_names_invalid_dtypes(names, dtypes):
 
 class PassthroughTransformer(BaseEstimator):
     def fit(self, X, y=None):
-        self._validate_data(X, reset=True)
+        validate_data(self, X, reset=True)
         return self
 
     def transform(self, X):
@@ -1888,36 +2142,34 @@ class PassthroughTransformer(BaseEstimator):
         return _check_feature_names_in(self, input_features)
 
 
-def test_check_feature_names_in():
+@pytest.mark.parametrize(
+    ["constructor_name", "feature_names", "msg"],
+    [
+        ("array", ["x0", "x1", "x2"], "input_features should have length equal to"),
+        ("pandas", ["a", "b", "c"], "input_features is not equal to"),
+        ("polars", ["a", "b", "c"], "input_features is not equal to"),
+    ],
+)
+def test_check_feature_names_in(constructor_name, feature_names, msg):
     """Check behavior of check_feature_names_in for arrays."""
     X = np.array([[0.0, 1.0, 2.0]])
+    X = _convert_container(X, constructor_name, column_names=["a", "b", "c"])
     est = PassthroughTransformer().fit(X)
 
     names = est.get_feature_names_out()
-    assert_array_equal(names, ["x0", "x1", "x2"])
+    assert_array_equal(names, feature_names)
 
-    incorrect_len_names = ["x10", "x1"]
-    with pytest.raises(ValueError, match="input_features should have length equal to"):
+    incorrect_len_names = feature_names[:2]
+    with pytest.raises(ValueError, match=msg):
         est.get_feature_names_out(incorrect_len_names)
 
     # remove n_feature_in_
     del est.n_features_in_
-    with pytest.raises(ValueError, match="Unable to generate feature names"):
-        est.get_feature_names_out()
-
-
-def test_check_feature_names_in_pandas():
-    """Check behavior of check_feature_names_in for pandas dataframes."""
-    pd = pytest.importorskip("pandas")
-    names = ["a", "b", "c"]
-    df = pd.DataFrame([[0.0, 1.0, 2.0]], columns=names)
-    est = PassthroughTransformer().fit(df)
-
-    names = est.get_feature_names_out()
-    assert_array_equal(names, ["a", "b", "c"])
-
-    with pytest.raises(ValueError, match="input_features is not equal to"):
-        est.get_feature_names_out(["x1", "x2", "x3"])
+    if constructor_name == "array":
+        with pytest.raises(ValueError, match="Unable to generate feature names"):
+            est.get_feature_names_out()
+    else:
+        assert_array_equal(est.get_feature_names_out(), feature_names)
 
 
 def test_check_response_method_unknown_method():
@@ -1973,7 +2225,7 @@ def test_check_response_method_list_str():
 
 def test_boolean_series_remains_boolean():
     """Regression test for gh-25145"""
-    pd = importorskip("pandas")
+    pd = pytest.importorskip("pandas")
     res = check_array(pd.Series([True, False]), ensure_2d=False)
     expected = np.array([True, False])
 
@@ -1987,24 +2239,23 @@ def test_pandas_array_returns_ndarray(input_values):
 
     Non-regression test for gh-25637.
     """
-    pd = importorskip("pandas")
+    pd = pytest.importorskip("pandas")
     input_series = pd.array(input_values, dtype="Int32")
     result = check_array(
         input_series,
         dtype=None,
         ensure_2d=False,
         allow_nd=False,
-        force_all_finite=False,
+        ensure_all_finite=False,
     )
     assert np.issubdtype(result.dtype.kind, np.floating)
     assert_allclose(result, input_values)
 
 
 @skip_if_array_api_compat_not_configured
-@pytest.mark.parametrize("array_namespace", ["array_api_strict", "cupy.array_api"])
-def test_check_array_array_api_has_non_finite(array_namespace):
+def test_check_array_array_api_has_non_finite():
     """Checks that Array API arrays checks non-finite correctly."""
-    xp = pytest.importorskip(array_namespace)
+    xp = pytest.importorskip("array_api_strict")
 
     X_nan = xp.asarray([[xp.nan, 1, 0], [0, xp.nan, 3]], dtype=xp.float32)
     with config_context(array_api_dispatch=True):
@@ -2017,6 +2268,7 @@ def test_check_array_array_api_has_non_finite(array_namespace):
             check_array(X_inf)
 
 
+@pytest.mark.parametrize("convert_to_narwhals", [False, True])
 @pytest.mark.parametrize(
     "extension_dtype, regular_dtype",
     [
@@ -2028,7 +2280,7 @@ def test_check_array_array_api_has_non_finite(array_namespace):
 )
 @pytest.mark.parametrize("include_object", [True, False])
 def test_check_array_multiple_extensions(
-    extension_dtype, regular_dtype, include_object
+    convert_to_narwhals, extension_dtype, regular_dtype, include_object
 ):
     """Check pandas extension arrays give the same result as non-extension arrays."""
     pd = pytest.importorskip("pandas")
@@ -2042,18 +2294,12 @@ def test_check_array_multiple_extensions(
         X_regular["b"] = pd.Series(["a", "b", "c", "d"], dtype="object")
 
     X_extension = X_regular.assign(a=X_regular["a"].astype(extension_dtype))
+    if convert_to_narwhals:
+        X_extension = nw.from_native(X_extension)
 
     X_regular_checked = check_array(X_regular, dtype=None)
     X_extension_checked = check_array(X_extension, dtype=None)
     assert_array_equal(X_regular_checked, X_extension_checked)
-
-
-def test_num_samples_dataframe_protocol():
-    """Use the DataFrame interchange protocol to get n_samples from polars."""
-    pl = pytest.importorskip("polars")
-
-    df = pl.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
-    assert _num_samples(df) == 3
 
 
 @pytest.mark.parametrize(
@@ -2115,12 +2361,312 @@ def test_column_or_1d():
                 column_or_1d(y)
 
 
-def test__is_polars_df():
-    """Check that _is_polars_df return False for non-dataframe objects."""
+def test_check_array_writeable_np():
+    """Check the behavior of check_array when a writeable array is requested
+    without copy if possible, on numpy arrays.
+    """
+    X = np.random.uniform(size=(10, 10))
 
-    class LooksLikePolars:
-        def __init__(self):
-            self.columns = ["a", "b"]
-            self.schema = ["a", "b"]
+    out = check_array(X, copy=False, force_writeable=True)
+    # X is already writeable, no copy is needed
+    assert np.may_share_memory(out, X)
+    assert out.flags.writeable
 
-    assert not _is_polars_df(LooksLikePolars())
+    X.flags.writeable = False
+
+    out = check_array(X, copy=False, force_writeable=True)
+    # X is not writeable, a copy is made
+    assert not np.may_share_memory(out, X)
+    assert out.flags.writeable
+
+
+def test_check_array_writeable_mmap():
+    """Check the behavior of check_array when a writeable array is requested
+    without copy if possible, on a memory-map.
+
+    A common situation is when a meta-estimators run in parallel using multiprocessing
+    with joblib, which creates read-only memory-maps of large arrays.
+    """
+    X = np.random.uniform(size=(10, 10))
+
+    mmap = create_memmap_backed_data(X, mmap_mode="w+")
+    out = check_array(mmap, copy=False, force_writeable=True)
+    # mmap is already writeable, no copy is needed
+    assert np.may_share_memory(out, mmap)
+    assert out.flags.writeable
+
+    mmap = create_memmap_backed_data(X, mmap_mode="r")
+    out = check_array(mmap, copy=False, force_writeable=True)
+    # mmap is read-only, a copy is made
+    assert not np.may_share_memory(out, mmap)
+    assert out.flags.writeable
+
+
+def test_check_array_writeable_df():
+    """Check the behavior of check_array when a writeable array is requested
+    without copy if possible, on a dataframe.
+    """
+    pd = pytest.importorskip("pandas")
+
+    X = np.random.uniform(size=(10, 10))
+    df = pd.DataFrame(X, copy=False)
+
+    out = check_array(df, copy=False, force_writeable=True)
+    assert out.flags.writeable
+    copy_on_write = (
+        parse_version(pd.__version__).major >= 3
+        or pd.options.mode.copy_on_write is True
+    )
+    if not copy_on_write:
+        # without Copy-on-Write, df is backed by a writeable array, no copy is needed
+        assert np.may_share_memory(out, df)
+    else:
+        # with Copy-on-Write (default in pandas >= 3 or
+        # pd.options.mode.copy_on_write == True), np.asarray(df) is read-only to
+        # protect other DataFrames that may share its memory, a copy is made
+        assert not np.may_share_memory(out, df)
+
+    X.flags.writeable = False
+    df = pd.DataFrame(X, copy=False)
+
+    out = check_array(df, copy=False, force_writeable=True)
+    # df is backed by a read-only array, a copy is made
+    assert not np.may_share_memory(out, df)
+    assert out.flags.writeable
+
+
+def test_check_array_writeable_df_copy_on_write():
+    """Check that writing to the output of check_array does not modify another
+    DataFrame sharing memory with the input under pandas Copy-on-Write.
+    """
+    pd = pytest.importorskip("pandas", minversion="3")
+
+    df = pd.DataFrame({"a": [1.0, 2.0], "b": [3.0, 4.0]})
+    view = df[:]
+    assert not np.asarray(view).flags.writeable
+
+    out = check_array(view, copy=False, force_writeable=True)
+    out[0, 0] = 100.0
+    assert df["a"].iloc[0] == 1.0
+
+
+@skip_if_array_api_compat_not_configured
+def test_check_array_on_sparse_inputs_with_array_api_enabled():
+    X_sp = sp.csr_array([[0, 1, 0], [1, 0, 1]])
+    with config_context(array_api_dispatch=True):
+        assert sp.issparse(check_array(X_sp, accept_sparse=True))
+
+        with pytest.raises(TypeError):
+            check_array(X_sp)
+
+
+@pytest.mark.parametrize(
+    ["X", "estimator", "expected_error_message"],
+    [
+        (
+            np.array([[[1, 2], [3, 4]], [[1, 2], [3, 4]]]),
+            RandomForestRegressor(),
+            "Found array with dim 3, while dim <= 2 is required by "
+            "RandomForestRegressor.",
+        ),
+        (
+            np.array([[[1, 2], [3, 4]], [[1, 2], [3, 4]]]),
+            None,
+            "Found array with dim 3, while dim <= 2 is required.",
+        ),
+    ],
+)
+def test_check_array_allow_nd_errors(X, estimator, expected_error_message):
+    with pytest.raises(ValueError, match=expected_error_message):
+        check_array(X, estimator=estimator)
+
+
+@pytest.mark.parametrize(
+    ["categorical_features", "expected_msg"],
+    [
+        (
+            [b"hello", b"world"],
+            re.escape(
+                "categorical_features must be an array-like of bool, int or str, "
+                "got: bytes40."
+            ),
+        ),
+        (
+            np.array([b"hello", 1.3], dtype=object),
+            re.escape(
+                "categorical_features must be an array-like of bool, int or str, "
+                "got: bytes, float."
+            ),
+        ),
+        (
+            [0, -1],
+            re.escape(
+                "categorical_features set as integer indices must be in "
+                "[0, n_features - 1]"
+            ),
+        ),
+        (
+            [True, True, False, False, True],
+            re.escape(
+                "categorical_features set as a boolean mask must have shape "
+                "(n_features,)"
+            ),
+        ),
+    ],
+)
+def test_check_categorical_features_raises(categorical_features, expected_msg):
+    """Test that check_categorical_features raises expected errors."""
+    rng = np.random.RandomState(0)
+    n_samples, n_features = 10, 10
+    X = rng.randint(0, 3, size=(n_samples, n_features))
+
+    with pytest.raises(ValueError, match=expected_msg):
+        _check_categorical_features(X, categorical_features)
+
+
+@pytest.mark.parametrize(
+    ["categorical_features", "on_array"],
+    [
+        ([False, True, True, False], True),
+        ([1, 2], True),
+        (["b", "c"], False),
+        ("from_dtype", False),
+    ],
+)
+@pytest.mark.parametrize("constructor_name", ["array", "pandas", "polars"])
+def test_check_categorical_features(categorical_features, on_array, constructor_name):
+    """Test that check_categorical_features returns as expected on simple data."""
+    rng = np.random.RandomState(0)
+    n_samples, n_features = 30, 4
+    X = rng.randint(0, 3, size=(n_samples, n_features))
+    if constructor_name == "array" and not on_array:
+        return
+    elif constructor_name == "polars":
+        X = X.astype(str)
+    X = _convert_container(
+        X,
+        constructor_name,
+        column_names=["a", "b", "c", "d"],
+        categorical_feature_names=["b", "c"],
+    )
+
+    result = _check_categorical_features(X, categorical_features)
+    assert_allclose(result, [False, True, True, False])
+
+
+def test_num_samples_pa_chunked_array():
+    # https://github.com/scikit-learn/scikit-learn/issues/33993
+    pytest.importorskip("pyarrow")
+    from pyarrow import chunked_array
+
+    result = _num_samples(chunked_array([[0.1, 0.2, 0.3]]))
+    assert result == 3
+
+
+@pytest.mark.parametrize(
+    "constructor_name",
+    [
+        "list",
+        "tuple",
+        "array",
+        "series",
+        "polars_series",
+        "pyarrow_array",
+        "sparse_csr",
+        "sparse_csc_array",
+        "pandas",
+        "polars",
+        "pyarrow",
+        "index",
+    ],
+)
+def test_indexable_return_type(constructor_name):
+    """Test that indexable returns objects of expected type."""
+    X = _convert_container(list(range(3)), constructor_name)
+    if constructor_name == "sparse_csc_array":
+        expected_type = sp.csr_array
+    else:
+        expected_type = type(X)
+    X = indexable(X)[0]
+    assert isinstance(X, expected_type)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("label_dtype", ["uint8", "uint16", "uint32", "uint64"])
+@pytest.mark.parametrize("values", [[0], [1], [0, 1], [1, 1, 1]])
+def test_check_pos_label_consistency_unsigned_array_api(
+    array_namespace, device_name, dtype_name, label_dtype, values
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    with config_context(array_api_dispatch=True):
+        y_true = xp.asarray(values, dtype=getattr(xp, label_dtype), device=device)
+        assert _check_pos_label_consistency(1, y_true) == 1
+        assert _check_pos_label_consistency(0, y_true) == 0
+        assert _check_pos_label_consistency(None, y_true) == 1
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("label_dtype", ["int8", "int16", "int32", "int64"])
+@pytest.mark.parametrize("values", [[0], [1], [-1], [0, 1], [-1, 1], [1, 1, 1]])
+def test_check_pos_label_consistency_signed_array_api(
+    array_namespace, device_name, dtype_name, label_dtype, values
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    with config_context(array_api_dispatch=True):
+        y_true = xp.asarray(values, dtype=getattr(xp, label_dtype), device=device)
+        assert _check_pos_label_consistency(1, y_true) == 1
+        assert _check_pos_label_consistency(0, y_true) == 0
+        assert _check_pos_label_consistency(None, y_true) == 1
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("unsigned", [True, False])
+@pytest.mark.parametrize(
+    "label_dtype",
+    ["int8", "int16", "int32", "int64"],
+)
+@pytest.mark.parametrize("values", [[0, 1, 2], [1, 2]])
+def test_check_pos_label_consistency_integer_raises(
+    array_namespace, device_name, dtype_name, unsigned, label_dtype, values
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    if unsigned:
+        label_dtype = "u" + label_dtype
+
+    with config_context(array_api_dispatch=True):
+        y_true = xp.asarray(values, dtype=getattr(xp, label_dtype), device=device)
+        with pytest.raises(ValueError, match="y_true takes value in"):
+            _check_pos_label_consistency(None, y_true)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_check_pos_label_consistency_bool_array_api(
+    array_namespace, device_name, dtype_name
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    with config_context(array_api_dispatch=True):
+        y_true = xp.asarray([False, True], device=device)
+        assert _check_pos_label_consistency(True, y_true) is True
+        assert _check_pos_label_consistency(False, y_true) is False
+        assert _check_pos_label_consistency(None, y_true) is True
+
+        y_true = xp.ones(3, dtype=xp.bool, device=device)
+        assert _check_pos_label_consistency(True, y_true) is True
+        assert _check_pos_label_consistency(False, y_true) is False
+        assert _check_pos_label_consistency(None, y_true) is True

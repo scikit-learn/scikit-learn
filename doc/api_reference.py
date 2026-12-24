@@ -41,8 +41,8 @@ API_REFERENCE maps each module name to a dictionary that consists of the followi
 components:
 
 short_summary (required)
-    The text to be printed on the index page; it has nothing to do the API reference
-    page of each module.
+    The text to be printed on the index page; it has nothing to do with
+    the API reference page of each module.
 description (required, `None` if not needed)
     The additional description for the module to be placed under the module
     docstring, before the sections start.
@@ -123,6 +123,7 @@ API_REFERENCE = {
                     "is_classifier",
                     "is_clusterer",
                     "is_regressor",
+                    "is_outlier_detector",
                 ],
             }
         ],
@@ -138,6 +139,25 @@ API_REFERENCE = {
             {
                 "title": "Visualization",
                 "autosummary": ["CalibrationDisplay"],
+            },
+        ],
+    },
+    "sklearn.callback": {
+        "short_summary": "Callbacks.",
+        "description": None,
+        "sections": [
+            {
+                "title": None,
+                "autosummary": [
+                    "AutoPropagatedCallbackMixin",
+                    "CallbackContext",
+                    "CallbackSupportMixin",
+                    "FitCallback",
+                    "ProgressBar",
+                    "ScoringMonitor",
+                    "ScoringMonitorLog",
+                    "with_callbacks",
+                ],
             },
         ],
     },
@@ -240,6 +260,7 @@ API_REFERENCE = {
                     "fetch_20newsgroups_vectorized",
                     "fetch_california_housing",
                     "fetch_covtype",
+                    "fetch_file",
                     "fetch_kddcup99",
                     "fetch_lfw_pairs",
                     "fetch_lfw_people",
@@ -385,6 +406,7 @@ API_REFERENCE = {
                     "InconsistentVersionWarning",
                     "NotFittedError",
                     "UndefinedMetricWarning",
+                    "EstimatorCheckFailedWarning",
                 ],
             },
         ],
@@ -395,7 +417,7 @@ API_REFERENCE = {
         "sections": [
             {
                 "title": None,
-                "autosummary": ["enable_halving_search_cv", "enable_iterative_imputer"],
+                "autosummary": ["enable_halving_search_cv"],
             },
         ],
     },
@@ -456,6 +478,16 @@ API_REFERENCE = {
                     "mutual_info_regression",
                     "r_regression",
                 ],
+            },
+        ],
+    },
+    "sklearn.frozen": {
+        "short_summary": "Frozen estimators.",
+        "description": None,
+        "sections": [
+            {
+                "title": None,
+                "autosummary": ["FrozenEstimator"],
             },
         ],
     },
@@ -536,7 +568,7 @@ API_REFERENCE = {
         ],
     },
     "sklearn.kernel_approximation": {
-        "short_summary": "Isotonic regression.",
+        "short_summary": "Kernel approximation.",
         "description": _get_guide("kernel_approximation"),
         "sections": [
             {
@@ -574,7 +606,6 @@ API_REFERENCE = {
                 "autosummary": [
                     "LogisticRegression",
                     "LogisticRegressionCV",
-                    "PassiveAggressiveClassifier",
                     "Perceptron",
                     "RidgeClassifier",
                     "RidgeClassifierCV",
@@ -590,7 +621,7 @@ API_REFERENCE = {
                 "title": "Regressors with variable selection",
                 "description": (
                     "The following estimators have built-in variable selection fitting "
-                    "procedures, but any estimator using a L1 or elastic-net penalty "
+                    "procedures, but any estimator using an L1 or elastic-net penalty "
                     "also performs variable selection: typically "
                     ":class:`~linear_model.SGDRegressor` or "
                     ":class:`~sklearn.linear_model.SGDClassifier` with an appropriate "
@@ -659,7 +690,6 @@ API_REFERENCE = {
             {
                 "title": "Miscellaneous",
                 "autosummary": [
-                    "PassiveAggressiveRegressor",
                     "enet_path",
                     "lars_path",
                     "lars_path_gram",
@@ -678,6 +708,7 @@ API_REFERENCE = {
             {
                 "title": None,
                 "autosummary": [
+                    "ClassicalMDS",
                     "Isomap",
                     "LocallyLinearEmbedding",
                     "MDS",
@@ -718,6 +749,8 @@ API_REFERENCE = {
                     "classification_report",
                     "cohen_kappa_score",
                     "confusion_matrix",
+                    "confusion_matrix_at_thresholds",
+                    "d2_brier_score",
                     "d2_log_loss_score",
                     "dcg_score",
                     "det_curve",
@@ -728,6 +761,7 @@ API_REFERENCE = {
                     "jaccard_score",
                     "log_loss",
                     "matthews_corrcoef",
+                    "metric_at_thresholds",
                     "multilabel_confusion_matrix",
                     "ndcg_score",
                     "precision_recall_curve",
@@ -1146,7 +1180,6 @@ API_REFERENCE = {
                 "title": None,
                 "autosummary": [
                     "Bunch",
-                    "_safe_indexing",
                     "as_float_array",
                     "assert_all_finite",
                     "deprecated",
@@ -1156,9 +1189,17 @@ API_REFERENCE = {
                     "indexable",
                     "murmurhash3_32",
                     "resample",
+                    "safe_indexing",
                     "safe_mask",
                     "safe_sqr",
                     "shuffle",
+                    "Tags",
+                    "InputTags",
+                    "TargetTags",
+                    "ClassifierTags",
+                    "RegressorTags",
+                    "TransformerTags",
+                    "get_tags",
                 ],
             },
             {
@@ -1175,6 +1216,7 @@ API_REFERENCE = {
                     "validation.check_symmetric",
                     "validation.column_or_1d",
                     "validation.has_fit_parameter",
+                    "validation.validate_data",
                 ],
             },
             {
@@ -1277,6 +1319,7 @@ API_REFERENCE = {
                 "autosummary": [
                     "estimator_checks.check_estimator",
                     "estimator_checks.parametrize_with_checks",
+                    "estimator_checks.estimator_checks_generator",
                 ],
             },
             {
@@ -1285,8 +1328,6 @@ API_REFERENCE = {
                 "autosummary": [
                     "parallel.Parallel",
                     "parallel.delayed",
-                    "parallel_backend",
-                    "register_parallel_backend",
                 ],
             },
         ],
@@ -1329,4 +1370,4 @@ DEPRECATED_API_REFERENCE = {
 }
 """
 
-DEPRECATED_API_REFERENCE = {}  # type: ignore
+DEPRECATED_API_REFERENCE = {}  # pyrefly: ignore[var-annotated]

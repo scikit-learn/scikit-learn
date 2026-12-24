@@ -10,9 +10,8 @@ We use a GridSearchCV to set the dimensionality of the PCA
 
 """
 
-# Code source: Gaël Varoquaux
-# Modified for documentation by Jaques Grobler
-# License: BSD 3 clause
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -39,7 +38,7 @@ X_digits, y_digits = datasets.load_digits(return_X_y=True)
 # Parameters of pipelines can be set using '__' separated parameter names:
 param_grid = {
     "pca__n_components": [5, 15, 30, 45, 60],
-    "logistic__C": np.logspace(-4, 4, 4),
+    "logistic__alpha": np.logspace(-4, 4, 4),
 }
 search = GridSearchCV(pipe, param_grid, n_jobs=2)
 search.fit(X_digits, y_digits)

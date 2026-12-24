@@ -1,3 +1,5 @@
+import inspect
+from collections import defaultdict
 from functools import partial
 
 import numpy as np
@@ -13,8 +15,9 @@ from sklearn.base import (
 )
 from sklearn.metrics._scorer import _Scorer, mean_squared_error
 from sklearn.model_selection import BaseCrossValidator
-from sklearn.model_selection._split import GroupsConsumerMixin
+from sklearn.model_selection._split import GroupKFold, GroupsConsumerMixin
 from sklearn.utils._metadata_requests import (
+    METHODS,
     SIMPLE_METHODS,
 )
 from sklearn.utils.metadata_routing import (
@@ -25,26 +28,52 @@ from sklearn.utils.metadata_routing import (
 from sklearn.utils.multiclass import _check_partial_fit_first_call
 
 
-def record_metadata(obj, method, record_default=True, **kwargs):
-    """Utility function to store passed metadata to a method.
+def record_metadata(obj, record_default=True, **kwargs):
+    """Utility function to store passed metadata to a method of obj.
 
     If record_default is False, kwargs whose values are "default" are skipped.
     This is so that checks on keyword arguments whose default was not changed
     are skipped.
 
     """
+    validation_functions = [
+        "cross_validate",
+        "cross_val_score",
+        "cross_val_predict",
+        "learning_curve",
+        "permutation_test_score",
+        "validation_curve",
+    ]
+    stack = inspect.stack()
+    # for callee, extract the innermost `function` (which is in METHODS) from the
+    # stack; for caller, extract the *outermost* matching function so the expected
+    # `parent` is the top-level public entry point (e.g. `cross_validate`) rather
+    # than an internal helper whose name may change. Fall back to positional frames:
+    callee = caller = None
+    for i, frame in enumerate(stack):
+        if frame.function in METHODS + ["consuming_metric"]:
+            callee = frame.function
+            break
+    for frame in stack[i + 1 :]:
+        if frame.function in METHODS + validation_functions:
+            caller = frame.function
+    callee = callee or stack[1].function
+    caller = caller or stack[2].function
+
     if not hasattr(obj, "_records"):
-        obj._records = {}
+        obj._records = defaultdict(lambda: defaultdict(list))
     if not record_default:
         kwargs = {
             key: val
             for key, val in kwargs.items()
             if not isinstance(val, str) or (val != "default")
         }
-    obj._records[method] = kwargs
+    obj._records[callee][caller].append(kwargs)
 
 
-def check_recorded_metadata(obj, method, split_params=tuple(), **kwargs):
+def check_recorded_metadata(
+    obj, method, parent, split_params=tuple(), preserves_metadata=True, **kwargs
+):
     """Check whether the expected metadata is passed to the object's method.
 
     Parameters
@@ -52,28 +81,44 @@ def check_recorded_metadata(obj, method, split_params=tuple(), **kwargs):
     obj : estimator object
         sub-estimator to check routed params for
     method : str
-        sub-estimator's method where metadata is routed to
+        sub-estimator's method where metadata is routed to, or otherwise in
+        the context of metadata routing referred to as 'callee'
+    parent : str
+        the parent method which should have called `method`, or otherwise in
+        the context of metadata routing referred to as 'caller'
     split_params : tuple, default=empty
         specifies any parameters which are to be checked as being a subset
         of the original values
     **kwargs : dict
         passed metadata
     """
-    records = getattr(obj, "_records", dict()).get(method, dict())
-    assert set(kwargs.keys()) == set(
-        records.keys()
-    ), f"Expected {kwargs.keys()} vs {records.keys()}"
-    for key, value in kwargs.items():
-        recorded_value = records[key]
-        # The following condition is used to check for any specified parameters
-        # being a subset of the original values
-        if key in split_params and recorded_value is not None:
-            assert np.isin(recorded_value, value).all()
-        else:
-            if isinstance(recorded_value, np.ndarray):
-                assert_array_equal(recorded_value, value)
+    records = getattr(obj, "_records", dict()).get(method, dict()).get(parent, list())
+    assert records, (
+        f"No overlapping records. Checked routing for obj `{obj.__class__.__name__}` "
+        f"with callee: `{method}`, caller: `{parent}`; records exist for callee-caller "
+        f"pairs: {[(k1, k2) for k1, d in obj._records.items() for k2 in d]}."
+    )
+    for record in records:
+        # first check that the names of the metadata passed are the same as
+        # expected. The names are stored as keys in `record`.
+        assert set(kwargs.keys()) == set(record.keys()), (
+            f"Expected {kwargs.keys()}, got {record.keys()}"
+        )
+        if not preserves_metadata:
+            continue
+        for key, value in kwargs.items():
+            recorded_value = record[key]
+            # The following condition is used to check for any specified parameters
+            # being a subset of the original values
+            if key in split_params and recorded_value is not None:
+                assert np.isin(recorded_value, value).all()
             else:
-                assert recorded_value is value, f"Expected {recorded_value} vs {value}"
+                if isinstance(recorded_value, np.ndarray):
+                    assert_array_equal(recorded_value, value)
+                else:
+                    assert recorded_value is value, (
+                        f"Expected {recorded_value} vs {value}. Method: {method}"
+                    )
 
 
 record_metadata_not_default = partial(record_metadata, record_default=False)
@@ -130,6 +175,12 @@ class _Registry(list):
     def __copy__(self):
         return self
 
+    def __repr__(self):
+        return (
+            f"_Registry(n={len(self)}, "
+            f"estimators={[x.__class__.__name__ for x in self]})."
+        )
+
 
 class ConsumingRegressor(RegressorMixin, BaseEstimator):
     """A regressor consuming metadata.
@@ -151,7 +202,7 @@ class ConsumingRegressor(RegressorMixin, BaseEstimator):
             self.registry.append(self)
 
         record_metadata_not_default(
-            self, "partial_fit", sample_weight=sample_weight, metadata=metadata
+            self, sample_weight=sample_weight, metadata=metadata
         )
         return self
 
@@ -160,19 +211,19 @@ class ConsumingRegressor(RegressorMixin, BaseEstimator):
             self.registry.append(self)
 
         record_metadata_not_default(
-            self, "fit", sample_weight=sample_weight, metadata=metadata
+            self, sample_weight=sample_weight, metadata=metadata
         )
         return self
 
     def predict(self, X, y=None, sample_weight="default", metadata="default"):
         record_metadata_not_default(
-            self, "predict", sample_weight=sample_weight, metadata=metadata
+            self, sample_weight=sample_weight, metadata=metadata
         )
         return np.zeros(shape=(len(X),))
 
     def score(self, X, y, sample_weight="default", metadata="default"):
         record_metadata_not_default(
-            self, "score", sample_weight=sample_weight, metadata=metadata
+            self, sample_weight=sample_weight, metadata=metadata
         )
         return 1
 
@@ -185,6 +236,7 @@ class NonConsumingClassifier(ClassifierMixin, BaseEstimator):
 
     def fit(self, X, y):
         self.classes_ = np.unique(y)
+        self.coef_ = np.ones_like(X)
         return self
 
     def partial_fit(self, X, y, classes=None):
@@ -198,6 +250,17 @@ class NonConsumingClassifier(ClassifierMixin, BaseEstimator):
         y_pred[: len(X) // 2] = 0
         y_pred[len(X) // 2 :] = 1
         return y_pred
+
+    def predict_proba(self, X):
+        # dummy probabilities to support predict_proba
+        y_proba = np.empty(shape=(len(X), len(self.classes_)), dtype=np.float32)
+        # each row sums up to 1.0:
+        y_proba[:] = np.random.dirichlet(alpha=np.ones(len(self.classes_)), size=len(X))
+        return y_proba
+
+    def predict_log_proba(self, X):
+        # dummy probabilities to support predict_log_proba
+        return self.predict_proba(X)
 
 
 class NonConsumingRegressor(RegressorMixin, BaseEstimator):
@@ -240,7 +303,7 @@ class ConsumingClassifier(ClassifierMixin, BaseEstimator):
             self.registry.append(self)
 
         record_metadata_not_default(
-            self, "partial_fit", sample_weight=sample_weight, metadata=metadata
+            self, sample_weight=sample_weight, metadata=metadata
         )
         _check_partial_fit_first_call(self, classes)
         return self
@@ -250,54 +313,91 @@ class ConsumingClassifier(ClassifierMixin, BaseEstimator):
             self.registry.append(self)
 
         record_metadata_not_default(
-            self, "fit", sample_weight=sample_weight, metadata=metadata
+            self, sample_weight=sample_weight, metadata=metadata
         )
 
         self.classes_ = np.unique(y)
+        self.coef_ = np.ones_like(X)
         return self
 
     def predict(self, X, sample_weight="default", metadata="default"):
         record_metadata_not_default(
-            self, "predict", sample_weight=sample_weight, metadata=metadata
+            self, sample_weight=sample_weight, metadata=metadata
         )
-        y_score = np.empty(shape=(len(X),), dtype="int8")
-        y_score[len(X) // 2 :] = 0
-        y_score[: len(X) // 2] = 1
-        return y_score
+        y_pred = np.empty(shape=(len(X),), dtype="int8")
+        y_pred[len(X) // 2 :] = 0
+        y_pred[: len(X) // 2] = 1
+        return y_pred
 
     def predict_proba(self, X, sample_weight="default", metadata="default"):
         record_metadata_not_default(
-            self, "predict_proba", sample_weight=sample_weight, metadata=metadata
+            self, sample_weight=sample_weight, metadata=metadata
         )
-        y_proba = np.empty(shape=(len(X), 2))
-        y_proba[: len(X) // 2, :] = np.asarray([1.0, 0.0])
-        y_proba[len(X) // 2 :, :] = np.asarray([0.0, 1.0])
+        y_proba = np.empty(shape=(len(X), len(self.classes_)), dtype=np.float32)
+        # each row sums up to 1.0:
+        y_proba[:] = np.random.dirichlet(alpha=np.ones(len(self.classes_)), size=len(X))
         return y_proba
 
     def predict_log_proba(self, X, sample_weight="default", metadata="default"):
-        pass  # pragma: no cover
-
-        # uncomment when needed
-        # record_metadata_not_default(
-        #     self, "predict_log_proba", sample_weight=sample_weight, metadata=metadata
-        # )
-        # return np.zeros(shape=(len(X), 2))
+        record_metadata_not_default(
+            self, sample_weight=sample_weight, metadata=metadata
+        )
+        return self.predict_proba(X)
 
     def decision_function(self, X, sample_weight="default", metadata="default"):
         record_metadata_not_default(
-            self, "predict_proba", sample_weight=sample_weight, metadata=metadata
+            self, sample_weight=sample_weight, metadata=metadata
         )
         y_score = np.empty(shape=(len(X),))
         y_score[len(X) // 2 :] = 0
         y_score[: len(X) // 2] = 1
         return y_score
 
-    # uncomment when needed
-    # def score(self, X, y, sample_weight="default", metadata="default"):
-    # record_metadata_not_default(
-    #    self, "score", sample_weight=sample_weight, metadata=metadata
-    # )
-    # return 1
+    def score(self, X, y, sample_weight="default", metadata="default"):
+        record_metadata_not_default(
+            self, sample_weight=sample_weight, metadata=metadata
+        )
+        return 1
+
+
+class ConsumingClassifierWithoutPredictProba(ConsumingClassifier):
+    """ConsumingClassifier without a predict_proba method, but with predict_log_proba.
+
+    Used to mimic dynamic method selection such as in the `_parallel_predict_proba()`
+    function called by `BaggingClassifier`.
+    """
+
+    @property
+    def predict_proba(self):
+        raise AttributeError("This estimator does not support predict_proba")
+
+
+class ConsumingClassifierWithoutPredictLogProba(ConsumingClassifier):
+    """ConsumingClassifier without a predict_log_proba method, but with predict_proba.
+
+    Used to mimic dynamic method selection such as in
+    `BaggingClassifier.predict_log_proba()`.
+    """
+
+    @property
+    def predict_log_proba(self):
+        raise AttributeError("This estimator does not support predict_log_proba")
+
+
+class ConsumingClassifierWithOnlyPredict(ConsumingClassifier):
+    """ConsumingClassifier with only a predict method.
+
+    Used to mimic dynamic method selection such as in
+    `BaggingClassifier.predict_log_proba()`.
+    """
+
+    @property
+    def predict_proba(self):
+        raise AttributeError("This estimator does not support predict_proba")
+
+    @property
+    def predict_log_proba(self):
+        raise AttributeError("This estimator does not support predict_log_proba")
 
 
 class ConsumingTransformer(TransformerMixin, BaseEstimator):
@@ -315,38 +415,39 @@ class ConsumingTransformer(TransformerMixin, BaseEstimator):
     def __init__(self, registry=None):
         self.registry = registry
 
-    def fit(self, X, y=None, sample_weight=None, metadata=None):
+    def fit(self, X, y=None, sample_weight="default", metadata="default"):
         if self.registry is not None:
             self.registry.append(self)
 
         record_metadata_not_default(
-            self, "fit", sample_weight=sample_weight, metadata=metadata
+            self, sample_weight=sample_weight, metadata=metadata
         )
+        self.fitted_ = True
         return self
 
-    def transform(self, X, sample_weight=None, metadata=None):
-        record_metadata(
-            self, "transform", sample_weight=sample_weight, metadata=metadata
+    def transform(self, X, sample_weight="default", metadata="default"):
+        record_metadata_not_default(
+            self, sample_weight=sample_weight, metadata=metadata
         )
-        return X
+        return X + 1
 
-    def fit_transform(self, X, y, sample_weight=None, metadata=None):
+    def fit_transform(self, X, y, sample_weight="default", metadata="default"):
         # implementing ``fit_transform`` is necessary since
         # ``TransformerMixin.fit_transform`` doesn't route any metadata to
         # ``transform``, while here we want ``transform`` to receive
         # ``sample_weight`` and ``metadata``.
-        record_metadata(
-            self, "fit_transform", sample_weight=sample_weight, metadata=metadata
+        record_metadata_not_default(
+            self, sample_weight=sample_weight, metadata=metadata
         )
         return self.fit(X, y, sample_weight=sample_weight, metadata=metadata).transform(
             X, sample_weight=sample_weight, metadata=metadata
         )
 
     def inverse_transform(self, X, sample_weight=None, metadata=None):
-        record_metadata(
-            self, "inverse_transform", sample_weight=sample_weight, metadata=metadata
+        record_metadata_not_default(
+            self, sample_weight=sample_weight, metadata=metadata
         )
-        return X
+        return X - 1
 
 
 class ConsumingNoFitTransformTransformer(BaseEstimator):
@@ -361,32 +462,34 @@ class ConsumingNoFitTransformTransformer(BaseEstimator):
         if self.registry is not None:
             self.registry.append(self)
 
-        record_metadata(self, "fit", sample_weight=sample_weight, metadata=metadata)
+        record_metadata(self, sample_weight=sample_weight, metadata=metadata)
 
         return self
 
     def transform(self, X, sample_weight=None, metadata=None):
-        record_metadata(
-            self, "transform", sample_weight=sample_weight, metadata=metadata
-        )
+        record_metadata(self, sample_weight=sample_weight, metadata=metadata)
         return X
+
+
+def consuming_metric(y_pred, y_true, registry=None, scorer=None, **kwargs):
+    # Emulates metric function used in a `_Scorer`. Records are stored on the
+    # per-test `scorer` instance, not on this module-level function, so they
+    # don't leak across tests.
+    holder = scorer if scorer is not None else consuming_metric
+    if registry is not None:
+        registry.append(holder)
+    record_metadata_not_default(holder, **kwargs)
+    sample_weight = kwargs.get("sample_weight", None)
+    return mean_squared_error(y_pred, y_true, sample_weight=sample_weight)
 
 
 class ConsumingScorer(_Scorer):
     def __init__(self, registry=None):
-        super().__init__(
-            score_func=mean_squared_error, sign=1, kwargs={}, response_method="predict"
-        )
         self.registry = registry
-
-    def _score(self, method_caller, clf, X, y, **kwargs):
-        if self.registry is not None:
-            self.registry.append(self)
-
-        record_metadata_not_default(self, "score", **kwargs)
-
-        sample_weight = kwargs.get("sample_weight", None)
-        return super()._score(method_caller, clf, X, y, sample_weight=sample_weight)
+        score_func = partial(consuming_metric, registry=registry, scorer=self)
+        super().__init__(
+            score_func=score_func, sign=1, kwargs={}, response_method="predict"
+        )
 
 
 class ConsumingSplitter(GroupsConsumerMixin, BaseCrossValidator):
@@ -397,7 +500,7 @@ class ConsumingSplitter(GroupsConsumerMixin, BaseCrossValidator):
         if self.registry is not None:
             self.registry.append(self)
 
-        record_metadata_not_default(self, "split", groups=groups, metadata=metadata)
+        record_metadata_not_default(self, groups=groups, metadata=metadata)
 
         split_index = len(X) // 2
         train_indices = list(range(0, split_index))
@@ -416,6 +519,11 @@ class ConsumingSplitter(GroupsConsumerMixin, BaseCrossValidator):
         yield train_indices
 
 
+class ConsumingSplitterInheritingFromGroupKFold(ConsumingSplitter, GroupKFold):
+    """Helper class that can be used to test TargetEncoder, that only takes specific
+    splitters."""
+
+
 class MetaRegressor(MetaEstimatorMixin, RegressorMixin, BaseEstimator):
     """A meta-regressor which is only a router."""
 
@@ -427,7 +535,7 @@ class MetaRegressor(MetaEstimatorMixin, RegressorMixin, BaseEstimator):
         self.estimator_ = clone(self.estimator).fit(X, y, **params.estimator.fit)
 
     def get_metadata_routing(self):
-        router = MetadataRouter(owner=self.__class__.__name__).add(
+        router = MetadataRouter(owner=self).add(
             estimator=self.estimator,
             method_mapping=MethodMapping().add(caller="fit", callee="fit"),
         )
@@ -445,7 +553,7 @@ class WeightedMetaRegressor(MetaEstimatorMixin, RegressorMixin, BaseEstimator):
         if self.registry is not None:
             self.registry.append(self)
 
-        record_metadata(self, "fit", sample_weight=sample_weight)
+        record_metadata(self, sample_weight=sample_weight)
         params = process_routing(self, "fit", sample_weight=sample_weight, **fit_params)
         self.estimator_ = clone(self.estimator).fit(X, y, **params.estimator.fit)
         return self
@@ -456,7 +564,7 @@ class WeightedMetaRegressor(MetaEstimatorMixin, RegressorMixin, BaseEstimator):
 
     def get_metadata_routing(self):
         router = (
-            MetadataRouter(owner=self.__class__.__name__)
+            MetadataRouter(owner=self)
             .add_self_request(self)
             .add(
                 estimator=self.estimator,
@@ -479,15 +587,21 @@ class WeightedMetaClassifier(MetaEstimatorMixin, ClassifierMixin, BaseEstimator)
         if self.registry is not None:
             self.registry.append(self)
 
-        record_metadata(self, "fit", sample_weight=sample_weight)
+        record_metadata(self, sample_weight=sample_weight)
         params = process_routing(self, "fit", sample_weight=sample_weight, **kwargs)
         self.estimator_ = clone(self.estimator).fit(X, y, **params.estimator.fit)
         return self
 
+    def predict(self, X):
+        return self.estimator_.predict(X)
+
     def get_metadata_routing(self):
+        self_request = self._get_metadata_request()
+        self_request.fit.add_auto_request("sample_weight")
+        self_request.score.add_auto_request("sample_weight")
         router = (
-            MetadataRouter(owner=self.__class__.__name__)
-            .add_self_request(self)
+            MetadataRouter(owner=self)
+            .add_self_request(self_request)
             .add(
                 estimator=self.estimator,
                 method_mapping=MethodMapping().add(caller="fit", callee="fit"),
@@ -512,7 +626,7 @@ class MetaTransformer(MetaEstimatorMixin, TransformerMixin, BaseEstimator):
         return self.transformer_.transform(X, **params.transformer.transform)
 
     def get_metadata_routing(self):
-        return MetadataRouter(owner=self.__class__.__name__).add(
+        return MetadataRouter(owner=self).add(
             transformer=self.transformer,
             method_mapping=MethodMapping()
             .add(caller="fit", callee="fit")

@@ -1,21 +1,25 @@
 """Principal Component Analysis Base Classes"""
 
-# Author: Alexandre Gramfort <alexandre.gramfort@inria.fr>
-#         Olivier Grisel <olivier.grisel@ensta.org>
-#         Mathieu Blondel <mathieu@mblondel.org>
-#         Denis A. Engemann <denis-alexander.engemann@inria.fr>
-#         Kyle Kastner <kastnerkyle@gmail.com>
-#
-# License: BSD 3 clause
+# Authors: The scikit-learn developers
+# SPDX-License-Identifier: BSD-3-Clause
 
 from abc import ABCMeta, abstractmethod
 
 import numpy as np
 from scipy import linalg
 
-from ..base import BaseEstimator, ClassNamePrefixFeaturesOutMixin, TransformerMixin
-from ..utils._array_api import _add_to_diagonal, device, get_namespace
-from ..utils.validation import check_is_fitted
+from sklearn.base import (
+    BaseEstimator,
+    ClassNamePrefixFeaturesOutMixin,
+    TransformerMixin,
+)
+from sklearn.utils._array_api import (
+    _add_to_diagonal,
+    array_device,
+    check_same_namespace,
+    get_namespace,
+)
+from sklearn.utils.validation import check_array, check_is_fitted, validate_data
 
 
 class _BasePCA(
@@ -49,7 +53,7 @@ class _BasePCA(
         exp_var_diff = xp.where(
             exp_var > self.noise_variance_,
             exp_var_diff,
-            xp.asarray(0.0, device=device(exp_var)),
+            xp.asarray(0.0, device=array_device(exp_var), dtype=exp_var.dtype),
         )
         cov = (components_.T * exp_var_diff) @ components_
         _add_to_diagonal(cov, self.noise_variance_, xp)
@@ -91,7 +95,7 @@ class _BasePCA(
         exp_var_diff = xp.where(
             exp_var > self.noise_variance_,
             exp_var_diff,
-            xp.asarray(0.0, device=device(exp_var)),
+            xp.asarray(0.0, device=array_device(exp_var)),
         )
         precision = components_ @ components_.T / self.noise_variance_
         _add_to_diagonal(precision, 1.0 / exp_var_diff, xp)
@@ -136,12 +140,17 @@ class _BasePCA(
             Projection of X in the first principal components, where `n_samples`
             is the number of samples and `n_components` is the number of the components.
         """
-        xp, _ = get_namespace(X, self.components_, self.explained_variance_)
+        check_same_namespace(X, self, attribute="components_", method="transform")
+        xp, _ = get_namespace(X)
 
         check_is_fitted(self)
 
-        X = self._validate_data(
-            X, dtype=[xp.float64, xp.float32], accept_sparse=("csr", "csc"), reset=False
+        X = validate_data(
+            self,
+            X,
+            dtype=[xp.float64, xp.float32],
+            accept_sparse=("csr", "csc"),
+            reset=False,
         )
         return self._transform(X, xp=xp, x_is_centered=False)
 
@@ -178,7 +187,7 @@ class _BasePCA(
 
         Returns
         -------
-        X_original array-like of shape (n_samples, n_features)
+        X_original : array-like of shape (n_samples, n_features)
             Original data, where `n_samples` is the number of samples
             and `n_features` is the number of features.
 
@@ -187,7 +196,14 @@ class _BasePCA(
         If whitening is enabled, inverse_transform will compute the
         exact inverse operation, which includes reversing whitening.
         """
+        check_same_namespace(
+            X, self, attribute="components_", method="inverse_transform"
+        )
         xp, _ = get_namespace(X)
+
+        check_is_fitted(self)
+
+        X = check_array(X, input_name="X", dtype=[xp.float64, xp.float32])
 
         if self.whiten:
             scaled_components = (
