@@ -224,8 +224,9 @@ import scipy.sparse as sp
 
 from sklearn.decomposition import PCA
 
-X_sparse = sp.random(m=1000, n=1000, random_state=0)
-X_dense = X_sparse.toarray()
+rng = np.random.default_rng(0)
+X_dense = rng.random((1000, 1000)) * (rng.random((1000, 1000)) < 0.01)
+X_sparse = sp.coo_matrix(X_dense)
 
 t0 = time()
 PCA(n_components=10, svd_solver="arpack").fit(X_sparse)
