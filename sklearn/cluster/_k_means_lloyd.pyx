@@ -128,12 +128,16 @@ def lloyd_iter_chunked_dense(
             else:
                 end = start + n_samples_chunk
 
+            # Pass the chunk as indices: slicing memoryviews here would make
+            # Cython take the GIL in every thread of the parallel region.
             _update_chunk_dense(
-                X[start: end],
-                sample_weight[start: end],
+                X,
+                sample_weight,
                 centers_old,
                 centers_squared_norms,
-                labels[start: end],
+                labels,
+                start,
+                end,
                 centers_new_chunk,
                 weight_in_clusters_chunk,
                 pairwise_distances_chunk,
@@ -171,22 +175,24 @@ cdef void _update_chunk_dense(
         const floating[:, ::1] centers_old,         # IN
         const floating[::1] centers_squared_norms,  # IN
         int[::1] labels,                            # OUT
+        int start,
+        int end,
         floating *centers_new,                      # OUT
         floating *weight_in_clusters,               # OUT
         floating *pairwise_distances,               # OUT
         bint update_centers) noexcept nogil:
     """K-means combined EM step for one dense data chunk.
 
-    Compute the partial contribution of a single data chunk to the labels and
-    centers.
+    Compute the partial contribution of the data chunk X[start:end] to the
+    labels and centers.
     """
     cdef:
-        int n_samples = labels.shape[0]
+        int n_samples = end - start
         int n_clusters = centers_old.shape[0]
         int n_features = centers_old.shape[1]
 
         floating sq_dist, min_sq_dist
-        int i, j, k, label
+        int i, j, k, label, sample_idx
 
     # Instead of computing the full pairwise squared distances matrix,
     # ||X - C||² = ||X||² - 2 X.C^T + ||C||², we only need to store
@@ -199,10 +205,12 @@ cdef void _update_chunk_dense(
 
     # pairwise_distances += -2 * X.dot(C.T)
     _gemm(RowMajor, NoTrans, Trans, n_samples, n_clusters, n_features,
-          -2.0, &X[0, 0], n_features, &centers_old[0, 0], n_features,
+          -2.0, &X[start, 0], n_features, &centers_old[0, 0], n_features,
           1.0, pairwise_distances, n_clusters)
 
+    # i is the index of the sample in the chunk, sample_idx its index in X
     for i in range(n_samples):
+        sample_idx = start + i
         min_sq_dist = pairwise_distances[i * n_clusters]
         label = 0
         for j in range(1, n_clusters):
@@ -210,12 +218,14 @@ cdef void _update_chunk_dense(
             if sq_dist < min_sq_dist:
                 min_sq_dist = sq_dist
                 label = j
-        labels[i] = label
+        labels[sample_idx] = label
 
         if update_centers:
-            weight_in_clusters[label] += sample_weight[i]
+            weight_in_clusters[label] += sample_weight[sample_idx]
             for k in range(n_features):
-                centers_new[label * n_features + k] += X[i, k] * sample_weight[i]
+                centers_new[label * n_features + k] += (
+                    X[sample_idx, k] * sample_weight[sample_idx]
+                )
 
 
 def lloyd_iter_chunked_sparse(
@@ -329,14 +339,17 @@ def lloyd_iter_chunked_sparse(
             else:
                 end = start + n_samples_chunk
 
+            # Pass the chunk as indices, see lloyd_iter_chunked_dense.
             _update_chunk_sparse(
-                X_data[X_indptr[start]: X_indptr[end]],
-                X_indices[X_indptr[start]: X_indptr[end]],
-                X_indptr[start: end+1],
-                sample_weight[start: end],
+                X_data,
+                X_indices,
+                X_indptr,
+                sample_weight,
                 centers_old,
                 centers_squared_norms,
-                labels[start: end],
+                labels,
+                start,
+                end,
                 centers_new_chunk,
                 weight_in_clusters_chunk,
                 update_centers)
@@ -373,34 +386,34 @@ cdef void _update_chunk_sparse(
         const floating[:, ::1] centers_old,         # IN
         const floating[::1] centers_squared_norms,  # IN
         int[::1] labels,                            # OUT
+        int start,
+        int end,
         floating *centers_new,                      # OUT
         floating *weight_in_clusters,               # OUT
         bint update_centers) noexcept nogil:
     """K-means combined EM step for one sparse data chunk.
 
-    Compute the partial contribution of a single data chunk to the labels and
-    centers.
+    Compute the partial contribution of the data chunk X[start:end] to the
+    labels and centers.
     """
     cdef:
-        int n_samples = labels.shape[0]
         int n_clusters = centers_old.shape[0]
         int n_features = centers_old.shape[1]
 
         floating sq_dist, min_sq_dist
         int i, j, k, label
         floating max_floating = FLT_MAX if floating is float else DBL_MAX
-        int s = X_indptr[0]
 
     # XXX Precompute the pairwise distances matrix is not worth for sparse
     # currently. Should be tested when BLAS (sparse x dense) matrix
     # multiplication is available.
-    for i in range(n_samples):
+    for i in range(start, end):
         min_sq_dist = max_floating
         label = 0
 
         for j in range(n_clusters):
             sq_dist = 0.0
-            for k in range(X_indptr[i] - s, X_indptr[i + 1] - s):
+            for k in range(X_indptr[i], X_indptr[i + 1]):
                 sq_dist += centers_old[j, X_indices[k]] * X_data[k]
 
             # Instead of computing the full squared distance with each cluster,
@@ -416,5 +429,5 @@ cdef void _update_chunk_sparse(
 
         if update_centers:
             weight_in_clusters[label] += sample_weight[i]
-            for k in range(X_indptr[i] - s, X_indptr[i + 1] - s):
+            for k in range(X_indptr[i], X_indptr[i + 1]):
                 centers_new[label * n_features + X_indices[k]] += X_data[k] * sample_weight[i]
