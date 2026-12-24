@@ -1218,118 +1218,115 @@ def test_classification_with_invalid_sample_weight(metric):
 
 
 @pytest.mark.parametrize(
-    "name", sorted(set(CLASSIFICATION_METRICS) - METRIC_UNDEFINED_BINARY_MULTICLASS)
+    "name", sorted(set(CLASSIFICATION_METRICS) - METRIC_UNDEFINED_BINARY)
 )
 def test_classification_invariance_string_vs_numbers_labels(name):
-    # Ensure that classification metrics with string labels are invariant
+    # Check string and integer labels give identical results.
+    # When `pos_label` or `labels` is passed, also check a string mapping whose
+    # lexicographic order does not match the integer order.
     random_state = check_random_state(0)
     y1 = random_state.randint(0, 2, size=(20,))
     y2 = random_state.randint(0, 2, size=(20,))
 
-    y1_str = np.array(["eggs", "spam"])[y1]
-    y2_str = np.array(["eggs", "spam"])[y2]
+    mapping = np.array(["eggs", "spam"])  # 0 -> "eggs", 1 -> "spam"
+    mapping_reversed = np.array(["spam", "eggs"])  # 0 -> "spam", 1 -> "eggs"
 
-    pos_label_str = "spam"
-    labels_str = ["eggs", "spam"]
+    # (mapping, int kwargs, equivalent str kwargs)
+    cases = []
+    # Note only one of `pos_label` or `labels` is ever used
+    if name in METRICS_WITH_POS_LABEL:
+        # Default and non-default positive class
+        for pos_label in [1, 0]:
+            kwargs_int = {"pos_label": pos_label}
+            kwargs_str = {"pos_label": mapping_reversed[pos_label]}
+            cases.append((mapping_reversed, kwargs_int, kwargs_str))
+    else:
+        # Default args, use `mapping` as confusion metrics require sorted order
+        cases.append((mapping, {}, {}))
 
-    with ignore_warnings():
-        metric = CLASSIFICATION_METRICS[name]
-        measure_with_number = metric(y1, y2)
+        if name in METRICS_WITH_LABELS:
+            # Both class orders: each is non-default sorting for either int or str
+            for labels in [[0, 1], [1, 0]]:
+                kwargs_int = {"labels": labels}
+                kwargs_str = {"labels": mapping_reversed[labels].tolist()}
+                cases.append((mapping_reversed, kwargs_int, kwargs_str))
 
-        # Ugly, but handle case with a pos_label and label
-        metric_str = metric
-        if name in METRICS_WITH_POS_LABEL:
-            metric_str = partial(metric_str, pos_label=pos_label_str)
+    metric = CLASSIFICATION_METRICS[name]
+    for case_mapping, kwargs_int, kwargs_str in cases:
+        y1_str = case_mapping[y1]
+        y2_str = case_mapping[y2]
+        measure_with_number = metric(y1, y2, **kwargs_int)
+        measure_with_str = metric(y1_str, y2_str, **kwargs_str)
+        measure_with_strobj = metric(
+            y1_str.astype("O"), y2_str.astype("O"), **kwargs_str
+        )
 
-        measure_with_str = metric_str(y1_str, y2_str)
-
+        err_msg = f"{name} failed with {kwargs_int}"
         assert_array_equal(
             measure_with_number,
             measure_with_str,
-            err_msg="{0} failed string vs number invariance test".format(name),
+            err_msg=f"{err_msg}: string vs number",
         )
-
-        measure_with_strobj = metric_str(y1_str.astype("O"), y2_str.astype("O"))
         assert_array_equal(
             measure_with_number,
             measure_with_strobj,
-            err_msg="{0} failed string object vs number invariance test".format(name),
+            err_msg=f"{err_msg}: string object vs number",
         )
 
-        if name in METRICS_WITH_LABELS:
-            metric_str = partial(metric_str, labels=labels_str)
-            measure_with_str = metric_str(y1_str, y2_str)
-            assert_array_equal(
-                measure_with_number,
-                measure_with_str,
-                err_msg="{0} failed string vs number  invariance test".format(name),
-            )
 
-            measure_with_strobj = metric_str(y1_str.astype("O"), y2_str.astype("O"))
-            assert_array_equal(
-                measure_with_number,
-                measure_with_strobj,
-                err_msg="{0} failed string vs number  invariance test".format(name),
-            )
-
-
-@pytest.mark.parametrize("name", CONTINUOUS_CLASSIFICATION_METRICS)
+@pytest.mark.parametrize(
+    "name",
+    sorted(
+        set(CONTINUOUS_CLASSIFICATION_METRICS | CURVE_METRICS) - METRIC_UNDEFINED_BINARY
+    ),
+)
 def test_continuous_classification_invariance_string_vs_numbers_labels(name):
-    # Ensure that continuous metrics with string labels are invariant under
-    # class relabeling.
+    # Check string and integer labels give identical results.
+    # When `pos_label` is passed, also check a string mapping whose
+    # lexicographic order does not match the integer order.
     random_state = check_random_state(0)
     y1 = random_state.randint(0, 2, size=(20,))
     y2 = random_state.uniform(size=(20,))
 
-    y1_str = np.array(["eggs", "spam"])[y1]
+    mapping = np.array(["eggs", "spam"])  # 0 -> "eggs", 1 -> "spam"
+    mapping_reversed = np.array(["spam", "eggs"])  # 0 -> "spam", 1 -> "eggs"
 
-    pos_label_str = "spam"
+    # (mapping, int kwargs, equivalent str kwargs)
+    cases = []
+    if name in METRICS_WITH_POS_LABEL:
+        # Default and non-default positive class
+        for pos_label in [1, 0]:
+            kwargs_int = {"pos_label": pos_label}
+            kwargs_str = {"pos_label": mapping_reversed[pos_label]}
+            cases.append((mapping_reversed, kwargs_int, kwargs_str))
+    else:
+        # Default args, use `mapping` as these metrics require sorted order
+        cases.append((mapping, {}, {}))
 
-    with ignore_warnings():
-        metric = CONTINUOUS_CLASSIFICATION_METRICS[name]
-        if name not in METRIC_UNDEFINED_BINARY:
-            # Ugly, but handle case with a pos_label and label
-            metric_str = metric
-            if name in METRICS_WITH_POS_LABEL:
-                metric_str = partial(metric_str, pos_label=pos_label_str)
+    metric = (CONTINUOUS_CLASSIFICATION_METRICS | CURVE_METRICS)[name]
+    # Default k=2 gives top_k_accuracy_score a perfect score on binary data
+    metric = partial(metric, k=1) if name == "top_k_accuracy_score" else metric
 
-            measure_with_number = metric(y1, y2)
-            measure_with_str = metric_str(y1_str, y2)
-            assert_array_equal(
-                measure_with_number,
-                measure_with_str,
-                err_msg="{0} failed string vs number invariance test".format(name),
-            )
+    for case_mapping, kwargs_int, kwargs_str in cases:
+        y1_str = case_mapping[y1]
+        # `labels` doesn't set class order in these metrics; test str `labels` accepted
+        if name in METRICS_WITH_LABELS:
+            kwargs_str = {**kwargs_str, "labels": ["eggs", "spam"]}
+        measure_with_number = metric(y1, y2, **kwargs_int)
+        measure_with_str = metric(y1_str, y2, **kwargs_str)
+        measure_with_strobj = metric(y1_str.astype("O"), y2, **kwargs_str)
 
-            measure_with_strobj = metric_str(y1_str.astype("O"), y2)
-            assert_array_equal(
-                measure_with_number,
-                measure_with_strobj,
-                err_msg="{0} failed string object vs number invariance test".format(
-                    name
-                ),
-            )
-
-            if name in METRICS_WITH_LABELS:
-                metric_str = partial(metric_str, labels=["eggs", "spam"])
-                assert_array_equal(
-                    measure_with_number,
-                    metric_str(y1_str, y2),
-                    err_msg=f"{name} with labels failed string vs number invariance "
-                    "test",
-                )
-                assert_array_equal(
-                    measure_with_number,
-                    metric_str(y1_str.astype("O"), y2),
-                    err_msg=f"{name} with labels failed string object vs number "
-                    "invariance test",
-                )
-        else:
-            # TODO those metrics doesn't support string label yet
-            with pytest.raises(ValueError):
-                metric(y1_str, y2)
-            with pytest.raises(ValueError):
-                metric(y1_str.astype("O"), y2)
+        err_msg = f"{name} failed with {kwargs_int}"
+        assert_array_equal(
+            measure_with_number,
+            measure_with_str,
+            err_msg=f"{err_msg}: string vs number",
+        )
+        assert_array_equal(
+            measure_with_number,
+            measure_with_strobj,
+            err_msg=f"{err_msg}: string object vs number",
+        )
 
 
 invalids_nan_inf = [
