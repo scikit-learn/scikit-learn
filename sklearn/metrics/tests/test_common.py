@@ -1241,7 +1241,7 @@ def test_classification_invariance_string_vs_numbers_labels(name):
             kwargs_str = {"pos_label": mapping_reversed[pos_label]}
             cases.append((mapping_reversed, kwargs_int, kwargs_str))
     else:
-        # Default args: confusion matrices depend on the sort order by design
+        # Default args, use `mapping` as confusion metrics require sorted order
         cases.append((mapping, {}, {}))
 
         if name in METRICS_WITH_LABELS:
