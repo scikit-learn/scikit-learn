@@ -21,6 +21,7 @@ from sklearn.base import (
     RegressorMixin,
     _fit_context,
 )
+from sklearn.exceptions import NotFittedError
 from sklearn.utils import _align_api_if_sparse, check_array, check_random_state
 from sklearn.utils._array_api import (
     _asarray_with_order,
@@ -288,8 +289,16 @@ class LinearModel(BaseEstimator, metaclass=ABCMeta):
     def fit(self, X, y):
         """Fit model."""
 
-    def _decision_function(self, X):
+    def _check_fitted_for_prediction(self, method):
         check_is_fitted(self)
+        if hasattr(self, "refit") and not hasattr(self, "coef_"):
+            raise NotFittedError(
+                f"This {type(self).__name__} instance was fitted with "
+                f"`refit=False`. `{method}` is available only when `refit=True`."
+            )
+
+    def _decision_function(self, X):
+        self._check_fitted_for_prediction("predict")
 
         X = validate_data(self, X, accept_sparse=["csr", "csc", "coo"], reset=False)
         coef_ = self.coef_
@@ -312,6 +321,7 @@ class LinearModel(BaseEstimator, metaclass=ABCMeta):
         C : ndarray of shape (n_samples,)
             Predicted values.
         """
+        self._check_fitted_for_prediction("predict")
         check_same_namespace(X, self, attribute="coef_", method="predict")
         return self._decision_function(X)
 
