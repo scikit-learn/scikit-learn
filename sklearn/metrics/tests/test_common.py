@@ -1221,38 +1221,40 @@ def test_classification_with_invalid_sample_weight(metric):
     "name", sorted(set(CLASSIFICATION_METRICS) - METRIC_UNDEFINED_BINARY)
 )
 def test_classification_invariance_string_vs_numbers_labels(name):
-    # Check that metrics give identical results when integer labels are replaced
-    # by string labels that sort in the same order (0 -> "eggs", 1 -> "spam").
+    # Check string and integer labels give identical results.
+    # When `pos_label` or `labels` is passed, also check a string mapping whose
+    # lexicographic order does not match the integer order.
     random_state = check_random_state(0)
     y1 = random_state.randint(0, 2, size=(20,))
     y2 = random_state.randint(0, 2, size=(20,))
 
-    mapping = np.array(["eggs", "spam"])
-    y1_str = mapping[y1]
-    y2_str = mapping[y2]
+    mapping = np.array(["eggs", "spam"])  # 0 -> "eggs", 1 -> "spam"
+    mapping_reversed = np.array(["spam", "eggs"])  # 0 -> "spam", 1 -> "eggs"
 
-    # Pairs of equivalent (int, str) `pos_label` and `labels` args
-    kwargs_cases = []
+    # (mapping, int kwargs, equivalent str kwargs)
+    cases = []
     # Note only one of `pos_label` or `labels` is ever used
     if name in METRICS_WITH_POS_LABEL:
-        # Default and non-default positive class.
+        # Default and non-default positive class
         for pos_label in [1, 0]:
             kwargs_int = {"pos_label": pos_label}
-            kwargs_str = {"pos_label": mapping[pos_label]}
-            kwargs_cases.append((kwargs_int, kwargs_str))
+            kwargs_str = {"pos_label": mapping_reversed[pos_label]}
+            cases.append((mapping_reversed, kwargs_int, kwargs_str))
     else:
-        # Default args checked for all metrics without `pos_label`
-        kwargs_cases.append(({}, {}))
+        # Default args: confusion matrices depend on the sort order by design
+        cases.append((mapping, {}, {}))
 
         if name in METRICS_WITH_LABELS:
-            # Reversed class order
-            labels = [1, 0]
-            kwargs_int = {"labels": labels}
-            kwargs_str = {"labels": mapping[labels].tolist()}
-            kwargs_cases.append((kwargs_int, kwargs_str))
+            # Both class orders: each is non-default sorting for either int or str
+            for labels in [[0, 1], [1, 0]]:
+                kwargs_int = {"labels": labels}
+                kwargs_str = {"labels": mapping_reversed[labels].tolist()}
+                cases.append((mapping_reversed, kwargs_int, kwargs_str))
 
     metric = CLASSIFICATION_METRICS[name]
-    for kwargs_int, kwargs_str in kwargs_cases:
+    for case_mapping, kwargs_int, kwargs_str in cases:
+        y1_str = case_mapping[y1]
+        y2_str = case_mapping[y2]
         with ignore_warnings():
             measure_with_number = metric(y1, y2, **kwargs_int)
             measure_with_str = metric(y1_str, y2_str, **kwargs_str)
