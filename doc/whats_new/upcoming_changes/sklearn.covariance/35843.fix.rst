@@ -1,0 +1,5 @@
+- :func:`covariance.oas` now returns a shrinkage coefficient in ``[0, 1]`` and a
+  positive semi-definite covariance matrix when the empirical covariance is close
+  to a multiple of the identity, avoiding catastrophic cancellation in the
+  denominator.
+  By :user:`ifnidbi`.

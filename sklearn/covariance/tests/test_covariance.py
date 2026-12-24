@@ -374,6 +374,25 @@ def test_oas():
     assert_array_almost_equal((X_1f**2).sum() / n_samples, oa.covariance_, 4)
 
 
+def test_oas_isotropic_covariance(monkeypatch):
+    """Check OAS shrinkage for an empirical covariance close to c * I.
+
+    Non-regression test for gh-35752: catastrophic cancellation in the
+    denominator could produce a huge negative shrinkage and a non-PSD
+    covariance matrix.
+    """
+    emp_cov = 1.3 * np.eye(10)
+    monkeypatch.setattr(
+        "sklearn.covariance._shrunk_covariance.empirical_covariance",
+        lambda *args, **kwargs: emp_cov,
+    )
+
+    cov, shrinkage = _oas(np.empty((50, 10)))
+
+    assert shrinkage == 1.0
+    assert_allclose(cov, emp_cov)
+
+
 def test_EmpiricalCovariance_validates_mahalanobis():
     """Checks that EmpiricalCovariance validates data with mahalanobis."""
     cov = EmpiricalCovariance().fit(X)
