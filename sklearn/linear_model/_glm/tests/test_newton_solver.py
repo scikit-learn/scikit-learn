@@ -319,13 +319,42 @@ def test_newton_solver_line_search_rejects_null_step(l1_reg_strength):
     gradient do not change at all. Far away from the optimum, such a step must not
     pass as converged line search.
     """
-    coef = np.array([3.0, 3.0])  # far away from the minimum
     X, y, sol = _newton_solver_before_line_search(
-        coef_newton=[0, 0], coef=coef.copy(), l1_reg_strength=l1_reg_strength
+        coef_newton=[0, 0], coef=np.array([3.0, 3.0]), l1_reg_strength=l1_reg_strength
     )
+    _check_line_search_rejects_null_step(X, y, sol, np)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device, dtype_name",
+    yield_namespace_device_dtype_combinations(include_numpy_namespaces=False),
+)
+def test_newton_cholesky_array_api_line_search_rejects_null_step(
+    array_namespace, device, dtype_name
+):
+    """Detect unchanged coefficients without converting device arrays to NumPy."""
+    xp, device = _array_api_for_tests(array_namespace, device, dtype_name)
+    dtype = getattr(xp, dtype_name or "float64")
+    X = xp.eye(2, dtype=dtype, device=device)
+    y = xp.asarray([1.0, 2.0], dtype=dtype, device=device)
+    coef = xp.asarray([3.0, 3.0], dtype=dtype, device=device)
+    loss = LinearModelLoss(
+        base_loss=HalfPoissonLossArrayAPI(xp=xp, device=device), fit_intercept=False
+    )
+    sol = NewtonCholeskySolver(coef=coef, linear_loss=loss)
+    with config_context(array_api_dispatch=True):
+        sol.setup(X=X, y=y, sample_weight=None)
+        sol.iteration = 1
+        sol.use_fallback_lbfgs_solve = False
+        sol.update_gradient_hessian(X=X, y=y, sample_weight=None)
+        _check_line_search_rejects_null_step(X, y, sol, xp)
+
+
+def _check_line_search_rejects_null_step(X, y, sol, xp):
     sol.coef_newton = -1e-30 * sol.gradient
     sol.gradient_times_newton = sol.gradient @ sol.coef_newton
-    assert_array_equal(coef + sol.coef_newton, coef)
+    assert sol.gradient_times_newton < 0
+    assert xp.all(sol.coef + sol.coef_newton == sol.coef)
     # The line search stops early, smaller step sizes are not tried.
     msg = "Line search of Newton solver .* did not converge after 1 line search"
     with pytest.warns(ConvergenceWarning, match=msg):

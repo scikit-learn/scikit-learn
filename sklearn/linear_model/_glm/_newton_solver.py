@@ -486,7 +486,7 @@ class NewtonSolver(ABC):
             # resolution of coef, then coef, loss and gradient do not change at all.
             # As the checks above did not pass and smaller step sizes do not change
             # that, the line search has failed.
-            if np.array_equal(self.coef, self.coef_old):
+            if bool(xp.all(self.coef == self.coef_old)):
                 if is_verbose:
                     print("      step does not change coef, stop line search")
                 break
