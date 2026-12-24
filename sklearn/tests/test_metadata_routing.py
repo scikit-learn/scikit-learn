@@ -415,8 +415,17 @@ def test_nested_routing():
     )
 
 
+@pytest.mark.parametrize(
+    "fit_params",
+    [
+        {"sample_weight": [1], "outer_weights": [2]},
+        # passing only one of the two names would leak it to the other object
+        {"outer_weights": [2]},
+        {"sample_weight": [1]},
+    ],
+)
 @config_context(enable_metadata_routing=True)
-def test_nested_routing_conflict():
+def test_nested_routing_conflict(fit_params):
     # check if an error is raised if there's a conflict between keys
     pipeline = SimplePipeline(
         [
@@ -430,7 +439,6 @@ def test_nested_routing_conflict():
             ).set_fit_request(sample_weight="outer_weights"),
         ]
     )
-    w1, w2 = [1], [2]
     with pytest.raises(
         ValueError,
         match=(
@@ -442,7 +450,7 @@ def test_nested_routing_conflict():
             )
         ),
     ):
-        pipeline.fit(X, y, metadata=my_groups, sample_weight=w1, outer_weights=w2)
+        pipeline.fit(X, y, metadata=my_groups, **fit_params)
 
 
 @config_context(enable_metadata_routing=True)
