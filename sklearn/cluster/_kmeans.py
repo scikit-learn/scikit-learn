@@ -1342,6 +1342,24 @@ class _BaseKMeans(
         )
         return -scores
 
+    def __sklearn_validate_model__(self):
+        """Check that the fitted centers are consistent and safe to read.
+
+        See :func:`~sklearn.utils.validate_model`.
+        """
+        if not hasattr(self, "cluster_centers_"):
+            return
+        # `X` is checked against `n_features_in_`, then read by compiled code
+        # according to the number of features of the centers. That code also
+        # reads the first center without checking that there is one.
+        shape = self.cluster_centers_.shape
+        if len(shape) != 2 or shape[0] == 0 or shape[1] != self.n_features_in_:
+            raise ValueError(
+                f"{self.__class__.__name__} is inconsistent: cluster_centers_ has "
+                f"shape {shape}, expected at least one center with "
+                f"{self.n_features_in_} features."
+            )
+
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
         tags.input_tags.sparse = True
@@ -2480,3 +2498,20 @@ class MiniBatchKMeans(_BaseKMeans):
         self._n_features_out = self.cluster_centers_.shape[0]
 
         return self
+
+    def __sklearn_validate_model__(self):
+        """Check that the fitted centers and their counts are consistent.
+
+        See :func:`~sklearn.utils.validate_model`.
+        """
+        super().__sklearn_validate_model__()
+        if not hasattr(self, "cluster_centers_"):
+            return
+        # `partial_fit` updates one count per center in compiled code, without
+        # looking at the size of `_counts`.
+        n_clusters = self.cluster_centers_.shape[0]
+        if self._counts.shape != (n_clusters,):
+            raise ValueError(
+                f"{self.__class__.__name__} is inconsistent: _counts has shape "
+                f"{self._counts.shape} but there are {n_clusters} cluster centers."
+            )

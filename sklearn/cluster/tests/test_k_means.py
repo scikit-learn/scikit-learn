@@ -1,5 +1,6 @@
 """Testing for K-means"""
 
+import pickle
 import re
 import sys
 from io import StringIO
@@ -28,6 +29,7 @@ from sklearn.exceptions import ConvergenceWarning
 from sklearn.metrics import pairwise_distances, pairwise_distances_argmin
 from sklearn.metrics.cluster import v_measure_score
 from sklearn.metrics.pairwise import euclidean_distances
+from sklearn.utils import validate_model
 from sklearn.utils._testing import (
     assert_allclose,
     assert_array_equal,
@@ -1564,3 +1566,52 @@ def test_relocating_with_duplicates(algorithm, array_constr):
         km.fit(array_constr(X))
 
     assert km.n_iter_ == 1
+
+
+@pytest.mark.parametrize("array_constr", data_containers, ids=data_containers_ids)
+@pytest.mark.parametrize("Estimator", [KMeans, MiniBatchKMeans])
+def test_validate_model_fitted(Estimator, array_constr):
+    """``validate_model`` passes on fitted estimators, also after ``partial_fit``."""
+    X_ = array_constr(X)
+    km = Estimator(n_clusters=n_clusters, n_init=1, random_state=0).fit(X_)
+    validate_model(km)
+    if Estimator is MiniBatchKMeans:
+        km.partial_fit(X_)
+        validate_model(km)
+    validate_model(pickle.loads(pickle.dumps(km)))
+
+
+@pytest.mark.parametrize("Estimator", [KMeans, MiniBatchKMeans])
+def test_validate_model_rejects_inconsistent_centers(Estimator):
+    """``validate_model`` raises on centers of the wrong width, or without any.
+
+    Non-regression test for a memory-safety issue: ``X`` is checked against
+    ``n_features_in_`` and then read by compiled code according to the number
+    of features of ``cluster_centers_``, and the first center is read without
+    checking that there is one, so such centers were read out of bounds.
+    """
+    km = Estimator(n_clusters=n_clusters, n_init=1, random_state=0).fit(X)
+
+    for shape in [(n_clusters, n_features + 1), (0, n_features)]:
+        km.cluster_centers_ = np.zeros(shape)
+        msg = re.escape(
+            f"cluster_centers_ has shape {shape}, expected at least one center "
+            f"with {n_features} features"
+        )
+        with pytest.raises(ValueError, match=msg):
+            validate_model(pickle.loads(pickle.dumps(km)))
+
+
+def test_minibatch_kmeans_validate_model_rejects_counts_mismatch():
+    """``validate_model`` raises when ``_counts`` has not one entry per center.
+
+    Non-regression test for a memory-safety issue: ``partial_fit`` updates the
+    count of each center in compiled code that does not look at the size of
+    ``_counts``, so it wrote out of bounds of an array that was too short.
+    """
+    km = MiniBatchKMeans(n_clusters=n_clusters, n_init=1, random_state=0).fit(X)
+    km._counts = km._counts[:1]
+
+    msg = r"_counts has shape \(1,\) but there are 3 cluster centers"
+    with pytest.raises(ValueError, match=msg):
+        validate_model(pickle.loads(pickle.dumps(km)))

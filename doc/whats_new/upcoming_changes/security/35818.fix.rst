@@ -1,0 +1,9 @@
+- :class:`linear_model.SGDClassifier`, :class:`linear_model.SGDRegressor`,
+  :class:`linear_model.SGDOneClassSVM`, :class:`linear_model.Perceptron`,
+  :class:`cluster.KMeans` and :class:`cluster.MiniBatchKMeans` now implement the
+  `__sklearn_validate_model__` protocol: :func:`utils.validate_model` raises a
+  `ValueError` if the fitted arrays of a loaded model have inconsistent shapes
+  that would make `partial_fit` or `predict` read or write memory out of bounds.
+  :meth:`linear_model.SGDRegressor.partial_fit` now also raises a `ValueError`
+  when the number of features of `X` does not match `coef_`.
+  By `Adrin Jalali`_
