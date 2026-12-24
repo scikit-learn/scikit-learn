@@ -772,6 +772,8 @@ class NewtonCholeskySolver(NewtonSolver):
         # buffers here for reuse across iterations.
         xp, _ = get_namespace(X)
         if not _is_numpy_namespace(xp):
+            if self.coef.ndim == 2 and self.linear_loss.base_loss.is_multiclass:
+                self.coef = _ravel(self.coef.T, xp=xp)
             if self.is_multinomial_no_penalty:
                 n_classes = self.linear_loss.base_loss.n_classes
                 coef = xp.reshape(self.coef, (-1, n_classes))
