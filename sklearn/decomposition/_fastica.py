@@ -629,8 +629,12 @@ class FastICA(ClassNamePrefixFeaturesOutMixin, TransformerMixin, BaseEstimator):
             elif self.whiten_solver == "svd":
                 u, d = linalg.svd(XT, full_matrices=False, check_finite=False)[:2]
 
-            # Give consistent eigenvectors for both svd solvers
-            u *= np.sign(u[0])
+            # Give consistent eigenvectors for both svd solvers without zeroing
+            # out vectors whose first entry is 0.
+            max_abs_rows = np.argmax(np.abs(u), axis=0)
+            signs = np.sign(u[max_abs_rows, np.arange(u.shape[1])])
+            signs[signs == 0] = 1
+            u *= signs
 
             K = (u / d).T[:n_components]  # see (6.33) p.140
             del u, d

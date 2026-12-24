@@ -455,3 +455,19 @@ def test_fastica_eigh_low_rank_warning(global_random_seed):
             # random seeds but this happens after the whiten step so this is
             # not want we want to test here.
             ica.fit(X)
+
+
+@pytest.mark.parametrize("whiten_solver", ["svd", "eigh"])
+def test_fastica_whitening_zero_first_element_preserves_rank(whiten_solver):
+    """Non-regression test for #35817: zero u[0] must not zero out a component."""
+    X = np.array([[2.0, 0.0], [-2.0, 0.0], [0.0, 1.0], [0.0, -1.0]])
+    ica = FastICA(
+        n_components=2,
+        whiten="unit-variance",
+        whiten_solver=whiten_solver,
+        random_state=0,
+    )
+    ica.fit(X)
+    assert np.linalg.matrix_rank(ica.whitening_) == 2
+    X_white = ica.whitening_ @ (X - ica.mean_).T * np.sqrt(X.shape[0])
+    assert_allclose(np.cov(X_white, bias=True), np.eye(2), atol=1e-12)
