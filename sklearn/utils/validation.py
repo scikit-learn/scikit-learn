@@ -1463,6 +1463,32 @@ def check_random_state(seed):
     )
 
 
+def _check_random_state_faster(seed):
+    """Turn seed into a faster np.random.RandomState instance.
+
+    Uses an arbitrary (may change over time), faster PRNG algorithm than the
+    default MT19937 that ``check_random_state()`` uses.
+
+    Parameters
+    ----------
+    seed : None, int or instance of RandomState
+        If seed is None, return a new RandomState instance.
+        If seed is an int, return a new RandomState instance seeded with seed.
+        If seed is already a RandomState instance, return it.
+        Otherwise raise TypeError.
+
+    Returns
+    -------
+    :class:`numpy:numpy.random.RandomState`
+        The random state object based on `seed` parameter.
+    """
+    if isinstance(seed, np.random.RandomState):
+        return seed
+    if seed is np.random:
+        seed = None
+    return np.random.RandomState(np.random.PCG64DXSM(seed))
+
+
 def has_fit_parameter(estimator, parameter):
     """Check whether the estimator's fit method supports the given parameter.
 
