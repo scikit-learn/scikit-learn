@@ -25,6 +25,8 @@ from sklearn.utils import check_array, check_random_state
 from sklearn.utils._array_api import (
     _bincount,
     _is_numpy_namespace,
+    _max_precision_float_dtype,
+    _ravel,
     get_namespace,
     get_namespace_and_device,
 )
@@ -491,8 +493,9 @@ def fast_mcd(
     """
     random_state = check_random_state(random_state)
 
-    X = check_array(X, ensure_min_samples=2, estimator="fast_mcd")
     xp, _, device = get_namespace_and_device(X)
+    dtype = _max_precision_float_dtype(xp, device)
+    X = check_array(X, dtype=dtype, ensure_min_samples=2, estimator="fast_mcd")
     n_samples, n_features = X.shape
 
     # minimum breakdown value
@@ -507,7 +510,7 @@ def fast_mcd(
     if n_features == 1:
         if n_support < n_samples:
             # find the sample shortest halves
-            X_sorted = xp.sort(X[:, 0])
+            X_sorted = xp.sort(_ravel(X, xp=xp))
             diff = X_sorted[n_support:] - X_sorted[: (n_samples - n_support)]
             halves_start = xp.nonzero(diff == xp.min(diff))[0]
             # take the middle points' mean to get the robust location estimate
@@ -545,22 +548,19 @@ def fast_mcd(
         n_best_sub = 10
         n_trials = max(10, n_trials_tot // n_subsets)
         n_best_tot = n_subsets * n_best_sub
-        # NumPy: float64, as `empirical_covariance` upcasts float32 inputs.
-        kwargs = {
-            "dtype": None if _is_numpy_namespace(xp) else X.dtype,
-            "device": device,
-        }
-        all_best_locations = xp.zeros((n_best_tot, n_features), **kwargs)
+        all_best_locations = xp.zeros(
+            (n_best_tot, n_features), dtype=dtype, device=device
+        )
         try:
             all_best_covariances = xp.zeros(
-                (n_best_tot, n_features, n_features), **kwargs
+                (n_best_tot, n_features, n_features), dtype=dtype, device=device
             )
         except MemoryError:
             # The above is too big. Let's try with something much small
             # (and less optimal)
             n_best_tot = 10
             all_best_covariances = xp.zeros(
-                (n_best_tot, n_features, n_features), **kwargs
+                (n_best_tot, n_features, n_features), dtype=dtype, device=device
             )
             n_best_sub = 2
         for i in range(n_subsets):
@@ -823,8 +823,11 @@ class MinCovDet(EmpiricalCovariance):
         self : object
             Returns the instance itself.
         """
-        X = validate_data(self, X, ensure_min_samples=2, estimator="MinCovDet")
-        xp, _ = get_namespace(X)
+        xp, _, device = get_namespace_and_device(X)
+        dtype = _max_precision_float_dtype(xp, device)
+        X = validate_data(
+            self, X, dtype=dtype, ensure_min_samples=2, estimator="MinCovDet"
+        )
         random_state = check_random_state(self.random_state)
         n_samples, n_features = X.shape
         # check that the empirical covariance is full rank
@@ -858,11 +861,6 @@ class MinCovDet(EmpiricalCovariance):
         self.correct_covariance(X)
         # re-weight estimator
         self.reweight_covariance(X)
-        if X.dtype == xp.float32:
-            # NumPy computes the covariance of float32 data in float64.
-            for name in ("raw_covariance_", "covariance_", "precision_", "dist_"):
-                if (value := getattr(self, name)) is not None:
-                    setattr(self, name, xp.astype(value, xp.float32, copy=False))
 
         return self
 
