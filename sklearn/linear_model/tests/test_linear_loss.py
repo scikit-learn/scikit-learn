@@ -608,6 +608,45 @@ def test_gradient_hessian_array_api(
     )
 
 
+@pytest.mark.parametrize(
+    "sample_weight",
+    [
+        pytest.param([-1.0, -2.0, 0.5, 0.25], id="mixed-sign"),
+        pytest.param([-1.0, -2.0, -2.0, -1.0], id="all-negative"),
+    ],
+)
+def test_gradient_hessian_array_api_negative_weight_sum(sample_weight):
+    """Match unregularized NumPy derivatives with a negative total weight."""
+    xp, device = _array_api_for_tests("array_api_strict", "device1", "float64")
+    X = np.array([[-2.0, 1.0], [-1.0, -1.0], [1.0, -1.0], [2.0, 1.0]])
+    y = np.array([0.0, 1.0, 0.0, 1.0])
+    coef = np.array([0.3, 0.1, -0.5])
+    sample_weight = np.asarray(sample_weight)
+
+    loss = LinearModelLoss(HalfBinomialLoss(), fit_intercept=True)
+    with config_context(array_api_dispatch=False):
+        expected_grad, expected_hess, expected_warning = loss.gradient_hessian(
+            coef, X, y, sample_weight=sample_weight
+        )
+
+    loss_xp = LinearModelLoss(
+        HalfBinomialLossArrayAPI(xp=xp, device=device), fit_intercept=True
+    )
+    with config_context(array_api_dispatch=True):
+        grad, hess, warning = loss_xp.gradient_hessian(
+            xp.asarray(coef, device=device),
+            xp.asarray(X, device=device),
+            xp.asarray(y, device=device),
+            sample_weight=xp.asarray(sample_weight, device=device),
+        )
+
+    assert_allclose(_convert_to_numpy(grad, xp), expected_grad, rtol=1e-12, atol=1e-14)
+    assert not expected_warning
+    assert warning == expected_warning
+    assert hess is not None
+    assert_allclose(_convert_to_numpy(hess, xp), expected_hess, rtol=1e-12, atol=1e-14)
+
+
 def test_linear_loss_gradient_hessian_raises_wrong_out_parameters():
     """Test that wrong gradient_out and hessian_out raises errors."""
     n_samples, n_features, n_classes = 5, 2, 3

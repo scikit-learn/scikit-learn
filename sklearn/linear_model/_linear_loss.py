@@ -595,7 +595,8 @@ class LinearModelLoss:
             hessian_warning is True.
 
         hessian_warning : bool
-            True if pointwise hessian has more than 25% of its elements non-positive.
+            True for single-output losses if the weighted average of
+            ``curvature <= 0`` exceeds 0.25 after normalization.
         """
         (n_samples, n_features), n_classes = X.shape, self.base_loss.n_classes
         n_dof = n_features + int(self.fit_intercept)
@@ -859,13 +860,15 @@ class LinearModelLoss:
             coef, X, grad_pointwise / weight_sum, weights, l2_reg_strength, xp
         )
 
+        # A negative weight sum reverses the sign of the pointwise curvature.
+        curvature = curvature / weight_sum
         nonpositive = xp.astype(curvature <= 0, X.dtype)
         if sample_weight is not None:
             nonpositive = nonpositive * sample_weight
         if xp.sum(nonpositive) / weight_sum > 0.25:
             return grad, None, True
 
-        curvature = xp.abs(curvature) / weight_sum
+        curvature = xp.abs(curvature)
         hess = sandwich_dot(X, curvature)
         if l2_reg_strength > 0:
             _add_to_diagonal(hess, l2_reg_strength, xp)
