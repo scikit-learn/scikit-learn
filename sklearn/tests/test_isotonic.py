@@ -7,6 +7,7 @@ from scipy.special import expit
 
 import sklearn
 from sklearn.datasets import make_regression
+from sklearn.exceptions import NotFittedError
 from sklearn.isotonic import (
     IsotonicRegression,
     _make_unique,
@@ -211,6 +212,7 @@ def test_assert_raises_exceptions():
     with pytest.raises(ValueError, match=msg):
         ir.fit(rng.randn(3, 10), [0, 1, 2])
 
+    ir.fit([0, 1, 2], [5, 7, 3])
     msg = "Isotonic regression input X should be a 1d array"
     with pytest.raises(ValueError, match=msg):
         ir.transform(rng.randn(3, 10))
@@ -692,3 +694,12 @@ def test_isotonic_regression_output_predict():
 
     assert isinstance(X_trans, pd.DataFrame)
     assert isinstance(y_pred, np.ndarray)
+
+
+@pytest.mark.parametrize("out_of_bounds", ["clip", "nan", "raise"])
+@pytest.mark.parametrize("method", ["transform", "predict"])
+def test_isotonic_unfitted_raises_not_fitted_error(out_of_bounds, method):
+    """Check unfitted `transform`/`predict` raises `NotFittedError`."""
+    iso = IsotonicRegression(out_of_bounds=out_of_bounds)
+    with pytest.raises(NotFittedError):
+        getattr(iso, method)([0.1, 0.5])
