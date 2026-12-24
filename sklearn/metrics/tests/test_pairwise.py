@@ -63,11 +63,9 @@ from sklearn.utils._testing import (
     skip_if_use_threading_backend_with_high_parallelism,
 )
 from sklearn.utils.fixes import (
-    BSR_CONTAINERS,
-    COO_CONTAINERS,
-    CSC_CONTAINERS,
     CSR_CONTAINERS,
     DOK_CONTAINERS,
+    SPARSE_CONTAINERS,
 )
 from sklearn.utils.parallel import Parallel, delayed
 
@@ -150,6 +148,14 @@ def test_pairwise_distances_for_dense_data(global_dtype):
     assert S.shape[1] == Y.shape[0]
     assert_allclose(S, S2)
 
+    # Test minkowski as a string metric versus minkowski callable, with a kwd
+    S = pairwise_distances(X, Y, metric="minkowski", p=2.0)
+    S2 = pairwise_distances(X, Y, metric=minkowski, p=2.0)
+    assert_allclose(S, S2)
+    S = pairwise_distances(X, metric="minkowski", p=2.0)
+    S2 = pairwise_distances(X, metric=minkowski, p=2.0)
+    assert_allclose(S, S2)
+
 
 @pytest.mark.parametrize(
     "array_namespace, device_name, dtype_name",
@@ -210,73 +216,51 @@ def test_pairwise_distances_array_api_no_warnings():
             pairwise_distances(X_xp, Y_xp, metric="euclidean")
 
 
-@pytest.mark.parametrize("coo_container", COO_CONTAINERS)
-@pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
-@pytest.mark.parametrize("bsr_container", BSR_CONTAINERS)
-@pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
+@pytest.mark.parametrize("sparse_container", SPARSE_CONTAINERS)
+@pytest.mark.parametrize(
+    "metric, metric_func",
+    [
+        ("euclidean", euclidean_distances),
+        ("cosine", cosine_distances),
+        ("manhattan", manhattan_distances),
+    ],
+)
+@pytest.mark.parametrize("n_jobs", [1, 2])
 def test_pairwise_distances_for_sparse_data(
-    coo_container, csc_container, bsr_container, csr_container, global_dtype
+    metric, metric_func, sparse_container, n_jobs, global_dtype
 ):
-    # Test the pairwise_distance helper function.
+    # pairwise_distances on sparse data of any format should match the metric
+    # function on dense data, also when the work is split across threads.
     rng = np.random.RandomState(0)
     X = rng.random_sample((5, 4)).astype(global_dtype, copy=False)
     Y = rng.random_sample((2, 4)).astype(global_dtype, copy=False)
+    X_sparse, Y_sparse = sparse_container(X), sparse_container(Y)
 
-    # Test with sparse X and Y,
-    # currently only supported for Euclidean, L1 and cosine.
-    X_sparse = csr_container(X)
-    Y_sparse = csr_container(Y)
+    # TODO: check the dtype for manhattan too once manhattan_distances preserves
+    # float32.
+    check_dtype = metric != "manhattan"
 
-    S = pairwise_distances(X_sparse, Y_sparse, metric="euclidean")
-    S2 = euclidean_distances(X_sparse, Y_sparse)
-    assert_allclose(S, S2)
-    assert S.dtype == S2.dtype == global_dtype
+    S = pairwise_distances(X_sparse, Y_sparse, metric=metric, n_jobs=n_jobs)
+    assert_allclose(S, metric_func(X, Y))
+    if check_dtype:
+        assert S.dtype == global_dtype
 
-    S = pairwise_distances(X_sparse, Y_sparse, metric="cosine")
-    S2 = cosine_distances(X_sparse, Y_sparse)
-    assert_allclose(S, S2)
-    assert S.dtype == S2.dtype == global_dtype
+    # With n_jobs > 1, only the euclidean diagonal is set to exactly 0.
+    S = pairwise_distances(X_sparse, metric=metric, n_jobs=n_jobs)
+    assert_allclose(S, metric_func(X), atol=1e-12)
+    if check_dtype:
+        assert S.dtype == global_dtype
 
-    S = pairwise_distances(X_sparse, csc_container(Y), metric="manhattan")
-    S2 = manhattan_distances(bsr_container(X), coo_container(Y))
-    assert_allclose(S, S2)
-    if global_dtype == np.float64:
-        assert S.dtype == S2.dtype == global_dtype
-    else:
-        # TODO Fix manhattan_distances to preserve dtype.
-        # currently pairwise_distances uses manhattan_distances but converts the result
-        # back to the input dtype
-        with pytest.raises(AssertionError):
-            assert S.dtype == S2.dtype == global_dtype
 
-    S2 = manhattan_distances(X, Y)
-    assert_allclose(S, S2)
-    if global_dtype == np.float64:
-        assert S.dtype == S2.dtype == global_dtype
-    else:
-        # TODO Fix manhattan_distances to preserve dtype.
-        # currently pairwise_distances uses manhattan_distances but converts the result
-        # back to the input dtype
-        with pytest.raises(AssertionError):
-            assert S.dtype == S2.dtype == global_dtype
-
-    # Test with scipy.spatial.distance metric, with a kwd
-    kwds = {"p": 2.0}
-    S = pairwise_distances(X, Y, metric="minkowski", **kwds)
-    S2 = pairwise_distances(X, Y, metric=minkowski, **kwds)
-    assert_allclose(S, S2)
-
-    # same with Y = None
-    kwds = {"p": 2.0}
-    S = pairwise_distances(X, metric="minkowski", **kwds)
-    S2 = pairwise_distances(X, metric=minkowski, **kwds)
-    assert_allclose(S, S2)
-
-    # Test that scipy distance metrics throw an error if sparse matrix given
-    with pytest.raises(TypeError):
-        pairwise_distances(X_sparse, metric="minkowski")
-    with pytest.raises(TypeError):
-        pairwise_distances(X, Y_sparse, metric="minkowski")
+@pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
+def test_pairwise_distances_scipy_metric_sparse_error(csr_container):
+    rng = np.random.RandomState(0)
+    X = rng.random_sample((5, 4))
+    msg = "scipy distance metrics do not support sparse matrices"
+    with pytest.raises(TypeError, match=msg):
+        pairwise_distances(csr_container(X), metric="minkowski")
+    with pytest.raises(TypeError, match=msg):
+        pairwise_distances(X, csr_container(X), metric="minkowski")
 
 
 # Some scipy metrics are deprecated (depending on the scipy version) but we
@@ -1528,13 +1512,13 @@ def test_laplacian_kernel():
     "metric, pairwise_func",
     [("linear", linear_kernel), ("cosine", cosine_similarity)],
 )
-@pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
-def test_pairwise_similarity_sparse_output(metric, pairwise_func, csr_container):
+@pytest.mark.parametrize("sparse_container", SPARSE_CONTAINERS)
+def test_pairwise_similarity_sparse_output(metric, pairwise_func, sparse_container):
     rng = np.random.RandomState(0)
     X = rng.random_sample((5, 4))
     Y = rng.random_sample((3, 4))
-    Xcsr = csr_container(X)
-    Ycsr = csr_container(Y)
+    Xcsr = sparse_container(X)
+    Ycsr = sparse_container(Y)
 
     # should be sparse
     K1 = pairwise_func(Xcsr, Ycsr, dense_output=False)

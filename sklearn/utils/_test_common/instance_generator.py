@@ -878,7 +878,6 @@ try:
             (MiniBatchSparsePCA, "check_transformer_preserve_dtypes"),
             (SparseCoder, "check_transformer_preserve_dtypes"),
             (SparsePCA, "check_transformer_preserve_dtypes"),
-            (SpectralClustering, "check_estimator_sparse_matrix"),
         }
         if (type(estimator), _check_name(check)) in skips:
             pytest.skip(
