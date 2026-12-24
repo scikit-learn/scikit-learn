@@ -1309,7 +1309,7 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
 
     for case_mapping, kwargs_int, kwargs_str in cases:
         y1_str = case_mapping[y1]
-        # `labels` doesn't set class order in these metrics; check str `labels` accepted
+        # `labels` doesn't set class order in these metrics; test str `labels` accepted
         if name in METRICS_WITH_LABELS:
             kwargs_str = {**kwargs_str, "labels": ["eggs", "spam"]}
         measure_with_number = metric(y1, y2, **kwargs_int)
