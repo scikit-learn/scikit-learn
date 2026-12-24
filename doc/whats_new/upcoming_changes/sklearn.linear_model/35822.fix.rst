@@ -1,0 +1,12 @@
+- :class:`linear_model.ElasticNet`, :class:`linear_model.Lasso`,
+  :class:`linear_model.MultiTaskElasticNet` and
+  :class:`linear_model.MultiTaskLasso` now raise a `ValueError` when fitting with
+  `warm_start=True` and a `coef_` whose shape does not match the data, instead of
+  reading or writing memory out of bounds. :func:`linear_model.enet_path` and
+  :func:`linear_model.lasso_path` do the same for `coef_init`. For the same reason,
+  a Gram matrix passed via `precompute` to :class:`linear_model.ElasticNet`,
+  :class:`linear_model.Lasso`, :class:`linear_model.ElasticNetCV`,
+  :class:`linear_model.LassoCV` or to the path functions, and `Xy` passed to the
+  path functions, now raise a `ValueError` when their shape does not match the
+  number of features of `X`.
+  By `Adrin Jalali`_
