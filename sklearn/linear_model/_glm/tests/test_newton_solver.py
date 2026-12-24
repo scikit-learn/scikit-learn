@@ -350,6 +350,11 @@ def test_cd_multinomial(sparse_X, alpha, max_iter):
     assert_allclose(w_cd, w_gram.reshape(n_classes, -1, order="C"))
     assert gap_cd == pytest.approx(gap_gram, abs=5e-9)
 
+    if max_iter == 1:
+        # With intercept, only the solutions agree, not the iterates. For the latter,
+        # see test_cd_multinomial_intercept_naive.
+        return
+
     # Now the same, but WITH INTERCEPT, such that we have the same raw_prediction and
     # same proba as above.
     X = np.asfortranarray(X[:, 0:1])
@@ -569,3 +574,163 @@ def test_cd_multinomial_dual_gap_extreme_proba(fit_intercept, alpha, beta, seed)
     y_norm2 = scaled_tol / tol
     eps = np.finfo(np.float64).eps
     assert gap == pytest.approx(gap_ref, rel=1e-6, abs=1000 * eps * y_norm2)
+
+
+def _naive_cd_multinomial(X, sw, proba, grad, W, alpha, beta, max_iter):
+    """Naive version of enet_coordinate_descent_multinomial with intercept.
+
+    It uses the full hessian and tracks the gradient G. The k-th intercept is updated
+    after each coordinate update of class k, all intercepts at the beginning and end.
+    """
+    n_samples, n_classes = proba.shape
+    m = X.shape[1]
+    sw = sw / sw.sum()
+    X1 = np.c_[X, np.ones(n_samples)]  # the last column is the intercept
+    H = np.zeros((n_classes, m + 1, n_classes, m + 1))
+    for k in range(n_classes):
+        for l in range(n_classes):
+            h = sw * (proba[:, k] * (k == l) - proba[:, k] * proba[:, l])
+            H[k, :, l, :] = X1.T @ (h[:, None] * X1)
+    W = W.copy()
+    G = (X1.T @ grad).T
+
+    def step(k, j, d):
+        W[k, j] += d
+        G[:] += d * H[k, j]
+
+    def update_all_intercepts():
+        d = np.linalg.pinv(H[:-1, m, :-1, m], hermitian=True) @ G[:-1, m]
+        for k in range(n_classes - 1):
+            step(k, m, -d[k])
+
+    update_all_intercepts()
+    for _ in range(max_iter):
+        for k in range(n_classes):
+            step(k, m, -G[k, m] / H[k, m, k, m])
+            for j in range(m):
+                q = H[k, j, k, j] - H[k, j, k, m] ** 2 / H[k, m, k, m]
+                tmp = W[k, j] * q - G[k, j]
+                w = np.sign(tmp) * max(abs(tmp) - alpha, 0) / (q + beta)
+                step(k, j, w - W[k, j])
+                step(k, m, -G[k, m] / H[k, m, k, m])
+    update_all_intercepts()
+    W[:, m] -= W[-1, m]
+    return W
+
+
+def _cd_multinomial_problem(seed, sample_weight=True):
+    """Random data and non-zero W for enet_coordinate_descent_multinomial."""
+    rng = np.random.default_rng(seed)
+    n_samples, m, n_classes = (
+        rng.integers(30, 80),
+        rng.integers(1, 6),
+        rng.integers(3, 6),
+    )
+    X = np.asfortranarray(rng.standard_normal((n_samples, m)) + rng.integers(-3, 4))
+    y = np.r_[np.arange(n_classes), rng.integers(0, n_classes, n_samples - n_classes)]
+    W = np.asfortranarray(0.2 * rng.standard_normal((n_classes, m + 1)))
+    sw = rng.uniform(0.1, 2, n_samples) if sample_weight else np.ones(n_samples)
+    raw = np.asfortranarray(X @ W[:, :-1].T + W[:, -1])
+    proba = np.asfortranarray(softmax(raw))
+    grad = proba.copy(order="F")
+    grad[np.arange(n_samples), y] -= 1
+    grad *= (sw / sw.sum())[:, None]
+    return X, sw, raw, proba, grad, W
+
+
+def _cd_multinomial_with_intercept(
+    X, sw, raw, proba, grad, W, alpha, beta, max_iter, do_screening=False
+):
+    return enet_coordinate_descent_multinomial(
+        W=W.copy(order="F"),
+        alpha=alpha,
+        beta=beta,
+        X=X,
+        sample_weight=sw,
+        raw_prediction=raw.copy(order="F"),
+        grad_pointwise=grad.copy(order="F"),
+        proba=proba,
+        fit_intercept=True,
+        max_iter=max_iter,
+        tol=0.0,
+        early_stopping=False,
+        do_screening=do_screening,
+    )[0]
+
+
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("sparse_X", [False, True])
+@pytest.mark.parametrize("alpha", [0, 0.01, 0.1])
+@pytest.mark.parametrize("max_iter", [1, 2, 7])
+@pytest.mark.parametrize("seed", range(4))
+def test_cd_multinomial_intercept_naive(sparse_X, alpha, max_iter, seed):
+    """Test that the iterates with intercept agree with a naive implementation."""
+    X, sw, raw, proba, grad, W = _cd_multinomial_problem(
+        seed, sample_weight=seed % 2 == 0
+    )
+    expected = _naive_cd_multinomial(X, sw, proba, grad, W, alpha, 0.1, max_iter)
+    X_ = sparse.csc_array(X) if sparse_X else X
+    res = _cd_multinomial_with_intercept(
+        X_, sw, raw, proba, grad, W, alpha, 0.1, max_iter
+    )
+    assert_allclose(res, expected, atol=1e-10)
+
+
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("seed", range(5))
+def test_cd_multinomial_intercept_shift_invariance(seed):
+    """Test that shifting features by a constant does not change the coefficients."""
+    X, sw, raw, proba, grad, W = _cd_multinomial_problem(seed)
+    shift = 100.0 * np.arange(1, X.shape[1] + 1)
+    W_s = W.copy(order="F")
+    W_s[:, -1] -= W[:, :-1] @ shift
+    r1 = _cd_multinomial_with_intercept(X, sw, raw, proba, grad, W, 0.01, 0.1, 3)
+    r2 = _cd_multinomial_with_intercept(
+        np.asfortranarray(X + shift), sw, raw, proba, grad, W_s, 0.01, 0.1, 3
+    )
+    assert_allclose(r2[:, :-1], r1[:, :-1], atol=1e-8)
+    # The intercepts absorb the shift; the last one is fixed at zero.
+    intercept = r2[:, -1] + r2[:, :-1] @ shift
+    assert_allclose(intercept - intercept[-1], r1[:, -1], atol=1e-8)
+
+
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("max_iter", [1, 50])
+def test_cd_multinomial_last_intercept_nonzero(max_iter):
+    """Test that adding a constant to all intercepts of W has no effect."""
+    X, sw, raw, proba, grad, W = _cd_multinomial_problem(0)
+    W_s = W.copy(order="F")
+    W_s[:, -1] += 3
+    r1 = _cd_multinomial_with_intercept(X, sw, raw, proba, grad, W, 0.01, 0.1, max_iter)
+    r2 = _cd_multinomial_with_intercept(
+        X, sw, raw + 3, proba, grad, W_s, 0.01, 0.1, max_iter
+    )
+    assert_allclose(r2, r1, atol=1e-10)
+    assert r1[-1, -1] == 0
+
+
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("sparse_X", [False, True])
+def test_cd_multinomial_constant_column_nonzero_coef(sparse_X):
+    """Test that the intercepts take over a non-zero coefficient of a constant column.
+
+    The coefficients of a constant column are set to zero by the screening. This
+    changes the first iterates, but not the solution.
+    """
+    X, sw, raw, proba, grad, W = _cd_multinomial_problem(0)
+    n_samples, n_classes = raw.shape
+    X = np.asfortranarray(np.c_[X, np.full(n_samples, 2.0)])
+    w_constant = np.arange(1, n_classes + 1) / 10
+    # W_1 and W_2 give the same raw_prediction.
+    W_1 = np.c_[W[:, :-1], w_constant, W[:, -1] - 2 * w_constant]
+    W_2 = np.c_[W[:, :-1], np.zeros(n_classes), W[:, -1]]
+    if sparse_X:
+        X = sparse.csc_array(X)
+    r1, r2 = [
+        _cd_multinomial_with_intercept(
+            X, sw, raw, proba, grad, W_, 0.01, 0.1, max_iter=50, do_screening=True
+        )
+        for W_ in (W_1, W_2)
+    ]
+    assert_array_equal(r1[:, -2], 0)
+    assert_allclose(r1, r2, atol=1e-10)
