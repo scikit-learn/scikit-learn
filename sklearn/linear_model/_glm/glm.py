@@ -20,6 +20,7 @@ from sklearn._loss.loss import (
 )
 from sklearn.base import BaseEstimator, RegressorMixin, _fit_context
 from sklearn.externals import array_api_compat
+from sklearn.linear_model._design_matrix import _CategoricalFeaturesMixin
 from sklearn.linear_model._glm._newton_solver import (
     NewtonCDGramSolver,
     NewtonCDSolver,
@@ -42,14 +43,18 @@ from sklearn.utils.fixes import _get_additional_lbfgs_options_dict
 from sklearn.utils.optimize import _check_optimize_result, _newton_cg
 from sklearn.utils.validation import (
     _check_sample_weight,
+    _check_y,
     _num_features,
     _num_samples,
+    check_consistent_length,
     check_is_fitted,
     validate_data,
 )
 
 
-class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
+class _GeneralizedLinearRegressor(
+    _CategoricalFeaturesMixin, RegressorMixin, BaseEstimator
+):
     """Regression via a penalized Generalized Linear Model (GLM).
 
     GLMs based on a reproductive Exponential Dispersion Model (EDM) aim at fitting and
@@ -188,14 +193,61 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
         For the lbfgs solver set verbose to any positive number for verbosity.
         Values must be in the range `[0, inf)`.
 
+    categorical_features : array-like of {bool, int, str} of shape (n_features) \
+            or shape (n_categorical_features,), "from_dtype" or None, default=None
+        Indicates the categorical features, which are one-hot encoded internally.
+
+        - None : no feature will be considered categorical.
+        - boolean array-like : boolean mask indicating categorical features.
+        - integer array-like : integer indices indicating categorical features.
+        - str array-like: names of categorical features (assuming the training
+          data has feature names).
+        - `"from_dtype"`: dataframe columns with dtype "Categorical" and "Enum" are
+          considered to be categorical features.
+
+        The levels of a categorical feature are sorted as in
+        :class:`~sklearn.preprocessing.OrdinalEncoder`. The order of the categories
+        of a dataframe column with a categorical dtype is ignored.
+
+        With `alpha=0`, the first level of each categorical feature is the reference
+        level: To avoid collinearity, its coefficient is not estimated but fixed to
+        zero (for `fit_intercept=False`, the first categorical feature has no
+        reference level). As a consequence, `coef_` is not continuous in `alpha` at
+        `alpha=0`, but predictions are. Unknown categories at prediction time raise
+        an error.
+        See `coef_` for the order of the coefficients. Categorical features are not
+        supported for array API inputs.
+
+        Read more in the :ref:`User Guide <glm_categorical_features>`.
+
+        .. versionadded:: 1.10
+
     Attributes
     ----------
     coef_ : array of shape (n_features,)
         Estimated coefficients for the linear predictor (`X @ coef_ +
-        intercept_`) in the GLM.
+        intercept_`) in the GLM. With `categorical_features`, the coefficients are in
+        the order of the features of `X`, where each categorical feature is replaced
+        by its one-hot encoded levels (sorted), see also `coef_names_`.
 
     intercept_ : float
         Intercept (a.k.a. bias) added to linear predictor.
+
+    coef_names_ : ndarray of shape (n_features_out,), dtype=object
+        Names of the coefficients in `coef_`. Computed on access, not stored.
+        Without categorical features, this is `feature_names_in_`. One-hot encoded
+        levels of categorical features are named `"<feature>_<level>"`, where
+        features of an input without feature names are called `"x0"`, `"x1"`, ...
+        Only available if `feature_names_in_` is defined or `categorical_features`
+        is used.
+
+        .. versionadded:: 1.10
+
+    is_categorical_ : ndarray of shape (n_features,), dtype=bool, or None
+        Boolean mask for the categorical features. `None` if there are no
+        categorical features.
+
+        .. versionadded:: 1.10
 
     n_iter_ : int
         Actual number of iterations used in the solver.
@@ -250,6 +302,7 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
         "tol": [Interval(Real, 0.0, None, closed="neither")],
         "warm_start": ["boolean"],
         "verbose": ["verbose"],
+        "categorical_features": ["array-like", StrOptions({"from_dtype"}), None],
     }
 
     def __init__(
@@ -263,6 +316,7 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
         tol=1e-4,
         warm_start=False,
         verbose=0,
+        categorical_features=None,
     ):
         self.alpha = alpha
         self.l1_ratio = l1_ratio
@@ -272,6 +326,7 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
         self.tol = tol
         self.warm_start = warm_start
         self.verbose = verbose
+        self.categorical_features = categorical_features
 
     @_fit_context(prefer_skip_nested_validation=True)
     def fit(self, X, y, sample_weight=None):
@@ -293,6 +348,17 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
         self : object
             Fitted model.
         """
+        xp, _, device = get_namespace_and_device(X)
+        X = self._check_categorical_features(X)
+        is_categorical = self.is_categorical_
+        if is_categorical is not None:
+            # X is encoded before the choice of the solver, because this choice
+            # depends on the number of columns of the design matrix. Without penalty,
+            # the first level of each categorical feature is the reference level.
+            X = self._preprocess_X(X, reset=True, use_reference_levels=self.alpha == 0)
+            y = _check_y(y, multi_output=False, y_numeric=True, estimator=self)
+            check_consistent_length(X, y)
+
         if self.solver == "auto":
             if self.l1_ratio == 0:
                 self.solver_ = "lbfgs"
@@ -317,20 +383,26 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
                 f"l1_ratio={self.l1_ratio}."
             )
             raise ValueError(msg)
-        xp, _, device = get_namespace_and_device(X)
         # Only newton-cg has complete support of the array API, lbfgs still needs
         # coef as numpy arrays.
         coef_as_xp = self.solver == "newton-cg"
-        X, y = validate_data(
-            self,
-            X,
-            y,
-            accept_sparse="csc" if self.solver_ == "newton-cd" else ["csc", "csr"],
-            dtype=[xp.float64, xp.float32],
-            order="F" if self.solver_ == "newton-cd" else None,
-            y_numeric=True,
-            multi_output=False,
-        )
+        if is_categorical is None:
+            X, y = validate_data(
+                self,
+                X,
+                y,
+                accept_sparse="csc" if self.solver_ == "newton-cd" else ["csc", "csr"],
+                dtype=[xp.float64, xp.float32],
+                order="F" if self.solver_ == "newton-cd" else None,
+                y_numeric=True,
+                multi_output=False,
+            )
+        elif self.solver_ == "newton-cd":
+            # This solver needs a real matrix.
+            X = X.tosparse("csc")
+        elif self.solver_ in ("lbfgs", "newton-cg"):
+            # These solvers only use products with X, and many of them.
+            X.use_sparse_products()
         y, sample_weight = move_to(y, sample_weight, xp=xp, device=device)
 
         loss_dtype = X.dtype
@@ -377,6 +449,15 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
         device_coef = device if coef_as_xp else "cpu"
         if self.warm_start and hasattr(self, "coef_"):
             coef = move_to(self.coef_, xp=xp_coef, device=device_coef)
+            n_coef = n_features if is_categorical is None else self._n_coef
+            if coef.shape[0] != n_coef:
+                raise ValueError(
+                    "With warm_start=True, X must lead to the same number of "
+                    "coefficients as in the previous call to fit; got "
+                    f"{n_coef} instead of {coef.shape[0]} coefficients."
+                )
+            if is_categorical is not None:
+                coef = self._coef_of_design_matrix(coef, warm_start=True)
             if self.fit_intercept:
                 # LinearModelLoss needs intercept at the end of coefficient array.
                 intercept = move_to(self.intercept_, xp=xp_coef, device=device_coef)
@@ -485,6 +566,11 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
             self.intercept_ = xp.asarray(0.0, dtype=X.dtype, device=device)
             self.coef_ = coef
 
+        if is_categorical is not None:
+            # coef_ is in the order of the features of X. The coefficients of
+            # reference levels are zero.
+            self.coef_ = self._coef_from_design_matrix(self.coef_)
+
         return self
 
     def _linear_predictor(self, X):
@@ -504,6 +590,9 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
         """
         xp, _ = get_namespace(X)
         check_is_fitted(self)
+        if getattr(self, "is_categorical_", None) is not None:
+            X = self._preprocess_X(X, reset=False)
+            return X @ self._coef_of_design_matrix(self.coef_) + self.intercept_
         X = validate_data(
             self,
             X,
@@ -760,14 +849,63 @@ class PoissonRegressor(_GeneralizedLinearRegressor):
         For the lbfgs solver set verbose to any positive number for verbosity.
         Values must be in the range `[0, inf)`.
 
+    categorical_features : array-like of {bool, int, str} of shape (n_features) \
+            or shape (n_categorical_features,), "from_dtype" or None, default=None
+        Indicates the categorical features, which are one-hot encoded internally.
+
+        - None : no feature will be considered categorical.
+        - boolean array-like : boolean mask indicating categorical features.
+        - integer array-like : integer indices indicating categorical features.
+        - str array-like: names of categorical features (assuming the training
+          data has feature names).
+        - `"from_dtype"`: dataframe columns with dtype "Categorical" and "Enum" are
+          considered to be categorical features. The input must be a dataframe
+          supported by narwhals, meaning :func:`narwhals.from_native` must work.
+          This is the case, for instance, for pandas and polars DataFrames.
+
+        The levels of a categorical feature are sorted as in
+        :class:`~sklearn.preprocessing.OrdinalEncoder`. The order of the categories
+        of a dataframe column with a categorical dtype is ignored.
+
+        With `alpha=0`, the first level of each categorical feature is the reference
+        level: To avoid collinearity, its coefficient is not estimated but fixed to
+        zero (for `fit_intercept=False`, the first categorical feature has no
+        reference level). As a consequence, `coef_` is not continuous in `alpha` at
+        `alpha=0`, but predictions are. Unknown categories at prediction time raise
+        an error.
+        See `coef_` for the order of the coefficients. Categorical features are not
+        supported for array API inputs.
+
+        Read more in the :ref:`User Guide <glm_categorical_features>`.
+
+        .. versionadded:: 1.10
+
     Attributes
     ----------
     coef_ : array of shape (n_features,)
         Estimated coefficients for the linear predictor (`X @ coef_ +
-        intercept_`) in the GLM.
+        intercept_`) in the GLM. With `categorical_features`, the coefficients are in
+        the order of the features of `X`, where each categorical feature is replaced
+        by its one-hot encoded levels (sorted), see also `coef_names_`.
 
     intercept_ : float
         Intercept (a.k.a. bias) added to linear predictor.
+
+    coef_names_ : ndarray of shape (n_features_out,), dtype=object
+        Names of the coefficients in `coef_`. Computed on access, not stored.
+        Without categorical features, this is `feature_names_in_`. One-hot encoded
+        levels of categorical features are named `"<feature>_<level>"`, where
+        features of an input without feature names are called `"x0"`, `"x1"`, ...
+        Only available if `feature_names_in_` is defined or `categorical_features`
+        is used.
+
+        .. versionadded:: 1.10
+
+    is_categorical_ : ndarray of shape (n_features,), dtype=bool, or None
+        Boolean mask for the categorical features. `None` if there are no
+        categorical features.
+
+        .. versionadded:: 1.10
 
     n_iter_ : int
         Actual number of iterations used in the solver.
@@ -823,6 +961,7 @@ class PoissonRegressor(_GeneralizedLinearRegressor):
         tol=1e-4,
         warm_start=False,
         verbose=0,
+        categorical_features=None,
     ):
         super().__init__(
             alpha=alpha,
@@ -833,6 +972,7 @@ class PoissonRegressor(_GeneralizedLinearRegressor):
             tol=tol,
             warm_start=warm_start,
             verbose=verbose,
+            categorical_features=categorical_features,
         )
 
     def _get_loss(self, xp=None, device=None):
@@ -972,14 +1112,63 @@ class GammaRegressor(_GeneralizedLinearRegressor):
         For the lbfgs solver set verbose to any positive number for verbosity.
         Values must be in the range `[0, inf)`.
 
+    categorical_features : array-like of {bool, int, str} of shape (n_features) \
+            or shape (n_categorical_features,), "from_dtype" or None, default=None
+        Indicates the categorical features, which are one-hot encoded internally.
+
+        - None : no feature will be considered categorical.
+        - boolean array-like : boolean mask indicating categorical features.
+        - integer array-like : integer indices indicating categorical features.
+        - str array-like: names of categorical features (assuming the training
+          data has feature names).
+        - `"from_dtype"`: dataframe columns with dtype "Categorical" and "Enum" are
+          considered to be categorical features. The input must be a dataframe
+          supported by narwhals, meaning :func:`narwhals.from_native` must work.
+          This is the case, for instance, for pandas and polars DataFrames.
+
+        The levels of a categorical feature are sorted as in
+        :class:`~sklearn.preprocessing.OrdinalEncoder`. The order of the categories
+        of a dataframe column with a categorical dtype is ignored.
+
+        With `alpha=0`, the first level of each categorical feature is the reference
+        level: To avoid collinearity, its coefficient is not estimated but fixed to
+        zero (for `fit_intercept=False`, the first categorical feature has no
+        reference level). As a consequence, `coef_` is not continuous in `alpha` at
+        `alpha=0`, but predictions are. Unknown categories at prediction time raise
+        an error.
+        See `coef_` for the order of the coefficients. Categorical features are not
+        supported for array API inputs.
+
+        Read more in the :ref:`User Guide <glm_categorical_features>`.
+
+        .. versionadded:: 1.10
+
     Attributes
     ----------
     coef_ : array of shape (n_features,)
         Estimated coefficients for the linear predictor (`X @ coef_ +
-        intercept_`) in the GLM.
+        intercept_`) in the GLM. With `categorical_features`, the coefficients are in
+        the order of the features of `X`, where each categorical feature is replaced
+        by its one-hot encoded levels (sorted), see also `coef_names_`.
 
     intercept_ : float
         Intercept (a.k.a. bias) added to linear predictor.
+
+    coef_names_ : ndarray of shape (n_features_out,), dtype=object
+        Names of the coefficients in `coef_`. Computed on access, not stored.
+        Without categorical features, this is `feature_names_in_`. One-hot encoded
+        levels of categorical features are named `"<feature>_<level>"`, where
+        features of an input without feature names are called `"x0"`, `"x1"`, ...
+        Only available if `feature_names_in_` is defined or `categorical_features`
+        is used.
+
+        .. versionadded:: 1.10
+
+    is_categorical_ : ndarray of shape (n_features,), dtype=bool, or None
+        Boolean mask for the categorical features. `None` if there are no
+        categorical features.
+
+        .. versionadded:: 1.10
 
     n_iter_ : int
         Actual number of iterations used in the solver.
@@ -1036,6 +1225,7 @@ class GammaRegressor(_GeneralizedLinearRegressor):
         tol=1e-4,
         warm_start=False,
         verbose=0,
+        categorical_features=None,
     ):
         super().__init__(
             alpha=alpha,
@@ -1046,6 +1236,7 @@ class GammaRegressor(_GeneralizedLinearRegressor):
             tol=tol,
             warm_start=warm_start,
             verbose=verbose,
+            categorical_features=categorical_features,
         )
 
     def _get_loss(self, xp=None, device=None):
@@ -1205,14 +1396,63 @@ class TweedieRegressor(_GeneralizedLinearRegressor):
         For the lbfgs solver set verbose to any positive number for verbosity.
         Values must be in the range `[0, inf)`.
 
+    categorical_features : array-like of {bool, int, str} of shape (n_features) \
+            or shape (n_categorical_features,), "from_dtype" or None, default=None
+        Indicates the categorical features, which are one-hot encoded internally.
+
+        - None : no feature will be considered categorical.
+        - boolean array-like : boolean mask indicating categorical features.
+        - integer array-like : integer indices indicating categorical features.
+        - str array-like: names of categorical features (assuming the training
+          data has feature names).
+        - `"from_dtype"`: dataframe columns with dtype "Categorical" and "Enum" are
+          considered to be categorical features. The input must be a dataframe
+          supported by narwhals, meaning :func:`narwhals.from_native` must work.
+          This is the case, for instance, for pandas and polars DataFrames.
+
+        The levels of a categorical feature are sorted as in
+        :class:`~sklearn.preprocessing.OrdinalEncoder`. The order of the categories
+        of a dataframe column with a categorical dtype is ignored.
+
+        With `alpha=0`, the first level of each categorical feature is the reference
+        level: To avoid collinearity, its coefficient is not estimated but fixed to
+        zero (for `fit_intercept=False`, the first categorical feature has no
+        reference level). As a consequence, `coef_` is not continuous in `alpha` at
+        `alpha=0`, but predictions are. Unknown categories at prediction time raise
+        an error.
+        See `coef_` for the order of the coefficients. Categorical features are not
+        supported for array API inputs.
+
+        Read more in the :ref:`User Guide <glm_categorical_features>`.
+
+        .. versionadded:: 1.10
+
     Attributes
     ----------
     coef_ : array of shape (n_features,)
         Estimated coefficients for the linear predictor (`X @ coef_ +
-        intercept_`) in the GLM.
+        intercept_`) in the GLM. With `categorical_features`, the coefficients are in
+        the order of the features of `X`, where each categorical feature is replaced
+        by its one-hot encoded levels (sorted), see also `coef_names_`.
 
     intercept_ : float
         Intercept (a.k.a. bias) added to linear predictor.
+
+    coef_names_ : ndarray of shape (n_features_out,), dtype=object
+        Names of the coefficients in `coef_`. Computed on access, not stored.
+        Without categorical features, this is `feature_names_in_`. One-hot encoded
+        levels of categorical features are named `"<feature>_<level>"`, where
+        features of an input without feature names are called `"x0"`, `"x1"`, ...
+        Only available if `feature_names_in_` is defined or `categorical_features`
+        is used.
+
+        .. versionadded:: 1.10
+
+    is_categorical_ : ndarray of shape (n_features,), dtype=bool, or None
+        Boolean mask for the categorical features. `None` if there are no
+        categorical features.
+
+        .. versionadded:: 1.10
 
     n_iter_ : int
         Actual number of iterations used in the solver.
@@ -1273,6 +1513,7 @@ class TweedieRegressor(_GeneralizedLinearRegressor):
         tol=1e-4,
         warm_start=False,
         verbose=0,
+        categorical_features=None,
     ):
         super().__init__(
             alpha=alpha,
@@ -1283,6 +1524,7 @@ class TweedieRegressor(_GeneralizedLinearRegressor):
             tol=tol,
             warm_start=warm_start,
             verbose=verbose,
+            categorical_features=categorical_features,
         )
         self.link = link
         self.power = power

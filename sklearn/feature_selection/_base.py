@@ -253,6 +253,22 @@ def _get_feature_importances(estimator, getter, transform_func=None, norm_order=
 
     importances = getter(estimator)
 
+    if (
+        getattr(estimator, "is_categorical_", None) is not None
+        and hasattr(estimator, "n_features_in_")
+        and np.shape(importances)[-1] != estimator.n_features_in_
+    ):
+        # Estimators with internally one-hot encoded categorical features, e.g.
+        # linear models with `categorical_features`, have one coefficient per level.
+        raise ValueError(
+            f"{estimator.__class__.__name__} was fitted with categorical features "
+            "and has one feature importance per level of a categorical feature, "
+            f"{np.shape(importances)[-1]} in total, instead of one per feature "
+            f"(n_features_in_={estimator.n_features_in_}). Feature selection based "
+            "on such importances is not supported. You can one-hot encode the "
+            "categorical features in a preprocessing step instead."
+        )
+
     if issparse(importances):
         importances = _align_api_if_sparse(csr_array(importances))
 
