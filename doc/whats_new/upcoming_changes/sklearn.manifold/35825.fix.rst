@@ -1,0 +1,5 @@
+- :class:`manifold.MDS` and :func:`manifold.smacof` now use the same random
+  initializations across values of `n_jobs` for a fixed integer `random_state`.
+  Sequential runs with multiple random initializations may give different
+  results from previous versions.
+  By :user:`S Sanjeev Srinivas <EliteGamer007>`.
