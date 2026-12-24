@@ -1,4 +1,5 @@
 import math
+import warnings
 from itertools import product
 
 import numpy as np
@@ -6,6 +7,7 @@ import pytest
 
 from sklearn import clone, datasets, manifold, neighbors, pipeline, preprocessing
 from sklearn.datasets import make_blobs
+from sklearn.exceptions import EfficiencyWarning
 from sklearn.metrics.pairwise import pairwise_distances
 from sklearn.utils._testing import (
     assert_allclose,
@@ -114,7 +116,7 @@ def test_isomap_reconstruction_error(
     assert_allclose(reconstruction_error, clf.reconstruction_error(), atol=atol)
 
 
-@pytest.mark.parametrize("n_neighbors, radius", [(2, None), (None, 0.5)])
+@pytest.mark.parametrize("n_neighbors, radius", [(5, None), (None, 0.5)])
 def test_transform(global_dtype, n_neighbors, radius):
     n_samples = 200
     n_components = 10
@@ -140,7 +142,7 @@ def test_transform(global_dtype, n_neighbors, radius):
     assert np.sqrt(np.mean((X_iso - X_iso2) ** 2)) < 2 * noise_scale
 
 
-@pytest.mark.parametrize("n_neighbors, radius", [(2, None), (None, 10.0)])
+@pytest.mark.parametrize("n_neighbors, radius", [(5, None), (None, 10.0)])
 def test_pipeline(n_neighbors, radius, global_dtype):
     # check that Isomap works fine as a transformer in a Pipeline
     # only checks that no error is raised.
@@ -266,7 +268,8 @@ def test_isomap_fit_precomputed_radius_graph(global_dtype):
 
     g = neighbors.radius_neighbors_graph(X, radius=radius, mode="distance")
     isomap = manifold.Isomap(n_neighbors=None, radius=radius, metric="precomputed")
-    isomap.fit(g)
+    with pytest.warns(EfficiencyWarning, match="not sorted by row values"):
+        isomap.fit(g)
     precomputed_result = isomap.embedding_
 
     isomap = manifold.Isomap(n_neighbors=None, radius=radius, metric="minkowski")
@@ -319,6 +322,19 @@ def test_multiple_connected_components():
         manifold.Isomap(n_neighbors=2).fit(X)
 
 
+def test_multiple_connected_components_only_user_warning():
+    """Check that completing the graph raises no further warning.
+
+    In particular, connecting the components should not raise a
+    SparseEfficiencyWarning.
+    """
+    X = np.array([0, 1, 2, 5, 6, 7])[:, None]
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        manifold.Isomap(n_neighbors=2).fit(X)
+    assert [w.category for w in record] == [UserWarning]
+
+
 def test_multiple_connected_components_metric_precomputed(global_dtype):
     # Test that an error is raised when the graph has multiple components
     # and when X is a precomputed neighbors graph.
@@ -337,7 +353,7 @@ def test_multiple_connected_components_metric_precomputed(global_dtype):
 
 def test_get_feature_names_out():
     """Check get_feature_names_out for Isomap."""
-    X, y = make_blobs(random_state=0, n_features=4)
+    X, y = make_blobs(random_state=0, n_features=4, centers=1)
     n_components = 2
 
     iso = manifold.Isomap(n_components=n_components)
