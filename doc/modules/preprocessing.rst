@@ -677,6 +677,20 @@ In the transformed `X`, the first column is the encoding of the feature with
 categories "male"/"female", while the remaining 6 columns are the encoding of
 the 2 features with respectively 3 categories each.
 
+For linear models with an L2 penalty and an unpenalized intercept, such as
+:class:`~sklearn.linear_model.Ridge`, keeping all categories (`drop=None`)
+treats them symmetrically. The coefficients for each feature's categories
+sum to zero. Subtracting their mean from each coefficient and adding it to
+the intercept leaves the predictions unchanged and reduces the penalty
+unless the mean is already zero.
+
+For example, if the two coefficients of a binary feature differ by :math:`d`,
+they are :math:`-d/2` and :math:`d/2`. The sum of their squares is
+:math:`d^2/2`. With `drop='if_binary'`, the single coefficient for the same
+difference is :math:`d`, with squared penalty term :math:`d^2`. Dropping a
+column can therefore change the fitted predictions at the same regularization
+strength.
+
 When `handle_unknown='ignore'` and `drop` is not None, unknown categories will
 be encoded as all zeros::
 
