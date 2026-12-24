@@ -51,6 +51,35 @@ def test_metadata_routing_callback_consumer():
 
 
 @config_context(enable_metadata_routing=True)
+def test_metadata_routing_default_callback():
+    """Test that metadata can be routed to a default callback."""
+
+    cb = (
+        RecordingCallback()
+        .set_on_fit_task_begin_request(requested_arg_begin="foo")
+        .set_on_fit_task_end_request(requested_arg_end=True)
+    )
+
+    with config_context(default_callbacks=(cb,)):
+        MaxIterEstimator().fit(foo="val_1", requested_arg_end="val_2")
+
+    task_begin_metadatas = [
+        rec["kwargs"]["requested_arg_begin"]
+        for rec in cb.record
+        if rec["name"] == "on_fit_task_begin"
+    ]
+    task_end_metadatas = [
+        rec["kwargs"]["requested_arg_end"]
+        for rec in cb.record
+        if rec["name"] == "on_fit_task_end"
+    ]
+    assert task_begin_metadatas
+    assert task_end_metadatas
+    assert all(m == "val_1" for m in task_begin_metadatas)
+    assert all(m == "val_2" for m in task_end_metadatas)
+
+
+@config_context(enable_metadata_routing=True)
 @pytest.mark.parametrize("n_jobs", [1, 2])
 def test_metadata_routing_callback_consumer_in_metaestimator(n_jobs):
     """Test a callback that requests metadata in a meta-estimator."""
