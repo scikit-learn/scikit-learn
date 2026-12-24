@@ -3,6 +3,7 @@
 import numbers
 import re
 import warnings
+from decimal import Decimal
 from itertools import product
 from operator import itemgetter
 from tempfile import NamedTemporaryFile
@@ -549,7 +550,8 @@ def test_check_array_pandas_string_dtype_numeric_error():
 @pytest.mark.parametrize(
     "dtype, expected_dtype",
     [
-        ([np.float32, np.float64], np.float32),
+        ([np.float32, np.float64], np.float64),
+        (np.float32, np.float32),
         (np.float64, np.float64),
         ("numeric", np.float64),
     ],
@@ -577,6 +579,97 @@ def test_check_array_pandas_na_support(pd_dtype, dtype, expected_dtype):
     msg = "Input contains NaN"
     with pytest.raises(ValueError, match=msg):
         check_array(X, ensure_all_finite=True)
+
+
+def _pandas_nullable(values, dtype):
+    pd = pytest.importorskip("pandas")
+    return pd.DataFrame({"a": pd.array(values, dtype=dtype.replace("Bool", "bool"))})
+
+
+def _pandas_pyarrow(values, dtype):
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    dtype = dtype.lower().replace("boolean", "bool").replace("float32", "float")
+    return pd.DataFrame({"a": pd.array(values, dtype=f"{dtype}[pyarrow]")})
+
+
+def _polars(values, dtype):
+    pl = pytest.importorskip("polars")
+    return pl.DataFrame({"a": pl.Series(values, dtype=getattr(pl, dtype))})
+
+
+def _pyarrow(values, dtype):
+    return _polars(values, dtype).to_arrow()
+
+
+@pytest.mark.parametrize(
+    "constructor", [_pandas_nullable, _pandas_pyarrow, _polars, _pyarrow]
+)
+@pytest.mark.parametrize(
+    "input_dtype, expected_dtype, expected_dtype_missing",
+    [
+        ("Boolean", np.bool_, np.float64),
+        ("Int32", np.int32, np.float64),
+        ("Float32", np.float32, np.float32),
+    ],
+)
+def test_check_array_dataframe_dtypes(
+    constructor, input_dtype, expected_dtype, expected_dtype_missing
+):
+    """Check that the dtype is treated the same for all dataframe libraries.
+
+    The dtype of the input is preserved if possible. Only integers and booleans with
+    missing values need a conversion to float64.
+    """
+    if constructor is _pyarrow:
+        pytest.importorskip("pyarrow")
+    if constructor is _pandas_pyarrow and input_dtype != "Float32":
+        # pandas 2.2.0 fails to convert missing integers and booleans to float.
+        pytest.importorskip("pandas", minversion="2.2.1")
+    one, zero = (True, False) if input_dtype == "Boolean" else (1, 0)
+    X = constructor([one, zero, one], input_dtype)
+    X_missing = constructor([one, zero, None], input_dtype)
+    for dtype in (None, "numeric"):
+        X_checked = check_array(X, dtype=dtype)
+        assert X_checked.dtype == expected_dtype
+        assert_array_equal(X_checked, [[1], [0], [1]])
+
+        X_checked = check_array(X_missing, dtype=dtype, ensure_all_finite="allow-nan")
+        assert X_checked.dtype == expected_dtype_missing
+        assert_array_equal(X_checked, [[1], [0], [np.nan]])
+
+    expected = np.float32 if input_dtype == "Float32" else np.float64
+    assert check_array(X, dtype=[np.float64, np.float32]).dtype == expected
+
+
+def test_check_array_dataframe_decimal():
+    """Check that decimals are converted to float64 for dtype="numeric"."""
+    pl = pytest.importorskip("polars")
+    X = pl.DataFrame({"a": [Decimal("1.5"), Decimal("2.5")]})
+    X_checked = check_array(X, dtype="numeric")
+    assert X_checked.dtype == np.float64
+    assert_array_equal(X_checked, [[1.5], [2.5]])
+
+
+@pytest.mark.parametrize("constructor_name", ["pandas", "polars"])
+def test_check_array_dataframe_dates(constructor_name):
+    """Check that dates are passed through for dtype=None."""
+    dates = np.array(["2020-01-01", "2020-01-02"], dtype="datetime64[ms]")
+    X = _convert_container(dates.reshape(-1, 1), constructor_name)
+    X_checked = check_array(X, dtype=None)
+    assert X_checked.dtype.kind == "M"
+    assert_array_equal(X_checked, dates.reshape(-1, 1))
+
+
+def test_check_array_pandas_numbers_and_dates():
+    """Check that numbers mixed with dates give an object array for dtype=None."""
+    pd = pytest.importorskip("pandas")
+    dates = pd.to_datetime(["2020-01-01", "2020-01-02"])
+    X = pd.DataFrame({"a": [1.0, 2.0], "b": dates})
+    X_checked = check_array(X, dtype=None)
+    assert X_checked.dtype == object
+    assert_array_equal(X_checked[:, 0], [1.0, 2.0])
+    assert X_checked[:, 1].tolist() == dates.tolist()
 
 
 def test_check_array_panadas_na_support_series():
@@ -1179,12 +1272,12 @@ def test_check_dataframe_with_only_bool():
 
 
 def test_check_dataframe_with_only_boolean():
-    """Check that pandas.DataFrame with boolean return a float array with dtype=None"""
+    """Check that pandas.DataFrame with boolean return a bool array with dtype=None"""
     pd = pytest.importorskip("pandas")
     df = pd.DataFrame({"bool": pd.Series([True, False, True], dtype="boolean")})
 
     array = check_array(df, dtype=None)
-    assert array.dtype == np.float64
+    assert array.dtype == np.bool_
     assert_array_equal(array, [[True], [False], [True]])
 
 
@@ -2248,7 +2341,7 @@ def test_pandas_array_returns_ndarray(input_values):
         allow_nd=False,
         ensure_all_finite=False,
     )
-    assert np.issubdtype(result.dtype.kind, np.floating)
+    assert result.dtype == (np.float64 if np.nan in input_values else np.int32)
     assert_allclose(result, input_values)
 
 
