@@ -122,6 +122,8 @@ def test_cython_solver_equivalence(sparse_csc_type, y_mean):
             alpha=alpha_max,
             X=X_centered,
             y=y,
+            sample_weight=None,
+            X_mean=None,
             **params,
             do_screening=do_screening,
         )
@@ -130,17 +132,33 @@ def test_cython_solver_equivalence(sparse_csc_type, y_mean):
     # Without gap safe screening rules
     coef_1 = zc()
     cd_fast.enet_coordinate_descent(
-        w=coef_1, alpha=alpha, X=X_centered, y=y, **params, do_screening=False
+        w=coef_1,
+        alpha=alpha,
+        X=X_centered,
+        y=y,
+        sample_weight=None,
+        X_mean=None,
+        **params,
+        do_screening=False,
     )
     # At least 2 coefficients are non-zero
     assert 2 <= np.sum(np.abs(coef_1) > 1e-8) < X.shape[1]
 
-    # With gap safe screening rules
-    coef_2 = zc()
-    cd_fast.enet_coordinate_descent(
-        w=coef_2, alpha=alpha, X=X_centered, y=y, **params, do_screening=True
-    )
-    assert_allclose(coef_2, coef_1)
+    # With gap safe screening rules and with implicit centering
+    for X_cd, X_mean_cd in [(X_centered, None), (np.asfortranarray(X), X_mean)]:
+        for do_screening in [True, False]:
+            coef_2 = zc()
+            cd_fast.enet_coordinate_descent(
+                w=coef_2,
+                alpha=alpha,
+                X=X_cd,
+                y=y,
+                sample_weight=None,
+                X_mean=X_mean_cd,
+                **params,
+                do_screening=do_screening,
+            )
+            assert_allclose(coef_2, coef_1)
 
     # Sparse
     Xs = sparse_csc_type(X)
@@ -228,6 +246,8 @@ def test_cython_solver_early_stopping(cd, global_random_seed):
             cd_fast.enet_coordinate_descent,
             X=X_centered,
             y=y,
+            sample_weight=None,
+            X_mean=None,
             **params,
         )
     elif cd == "sparse_enet":
@@ -476,7 +496,9 @@ def test_enet_ridge_dual_gap_non_negative(solver):
         w = np.linalg.solve(X.T @ X + beta * np.eye(n_features), X.T @ y)
         params = dict(alpha=0.0, beta=beta, max_iter=100, tol=1e-20, rng=rng)
         if solver == "dense":
-            _, gap, _, _ = cd_fast.enet_coordinate_descent(w=w, X=X, y=y, **params)
+            _, gap, _, _ = cd_fast.enet_coordinate_descent(
+                w=w, X=X, y=y, sample_weight=None, X_mean=None, **params
+            )
         elif solver == "sparse":
             X_csc = sparse.csc_array(X)
             _, gap, _, _ = cd_fast.enet_coordinate_descent_sparse(
@@ -2050,3 +2072,35 @@ def test_path_function_deprecated_n_alphas(path_func):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         path_func(X, y, alphas=5)
+
+
+@pytest.mark.filterwarnings("ignore:With alpha=0:UserWarning")
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("Estimator", [Lasso, MultiTaskLasso])
+@pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_constant_column_unpenalized_sample_weight(Estimator, csc_container, dtype):
+    """Check the unpenalized fit with sample weights for X centered by the solver.
+
+    Sparse X is not centered before the solver is called, in contrast to dense X.
+    With a constant column and with a column that has a large mean compared to its
+    standard deviation, both must give the same fit.
+    """
+    n_samples = 50
+    atol = 1e-6 if dtype == np.float64 else 3e-4
+    # The rounding errors that trigger the divergence depend on the data and the
+    # platform, so a single seed would not be a reliable check.
+    for seed in range(100):
+        rng = np.random.RandomState(seed)
+        X = rng.randn(n_samples, 3)
+        y = X @ [0.3, -0.2, 0.1] + rng.randn(n_samples)
+        if Estimator is MultiTaskLasso:
+            y = np.c_[y, X @ [0.1, 0.3, -0.2] + rng.randn(n_samples)]
+        X[:, 0] += 10  # mean / standard deviation = 10
+        X = np.c_[X, np.ones(n_samples)].astype(dtype)
+        y = y.astype(dtype)
+        sw = rng.lognormal(size=n_samples)
+        est = Estimator(alpha=0, tol=1e-10, max_iter=10_000)
+        pred_dense = est.fit(X, y, sample_weight=sw).predict(X)
+        pred_sparse = est.fit(csc_container(X), y, sample_weight=sw).predict(X)
+        assert_allclose(pred_sparse, pred_dense, rtol=1e-6, atol=atol)

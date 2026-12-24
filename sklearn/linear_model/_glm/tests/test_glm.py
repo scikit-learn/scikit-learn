@@ -39,6 +39,7 @@ from sklearn.utils._array_api import (
     yield_namespace_device_dtype_combinations,
 )
 from sklearn.utils._testing import _array_api_for_tests, assert_allclose
+from sklearn.utils.fixes import CSC_CONTAINERS
 
 SOLVERS = ["lbfgs", "newton-cd", "newton-cd-gram", "newton-cg", "newton-cholesky"]
 
@@ -1306,6 +1307,43 @@ def test_newton_solver_verbosity(capsys, solver, l1_reg, verbose):
         captured = capsys.readouterr()
         if verbose >= 1:
             assert msg in captured.out
+
+
+@pytest.mark.filterwarnings("error::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("container", [np.asarray] + CSC_CONTAINERS)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_newton_cd_constant_column_unpenalized_sample_weight(container, dtype):
+    """Check the unpenalized newton-cd fit with sample weights for uncentered X.
+
+    The solver centers X on its own: dense X once and explicitly, sparse X in the
+    inner solver without modifying it. With a constant column and with a column that
+    has a large mean compared to its standard deviation, it must converge and give
+    the same fit as for centered X.
+    """
+    n_samples = 50
+    # mean / standard deviation of the first column. Much larger values are fine if
+    # X is centered explicitly.
+    mean = 10 if container in CSC_CONTAINERS else 10_000
+    if dtype == np.float64:
+        tol, rtol = 1e-10, 1e-8
+    else:
+        # The tolerance accounts for the digits that cancel in X @ coef + intercept.
+        tol, rtol = 1e-4, 1e-2
+    est = PoissonRegressor(alpha=0, solver="newton-cd", tol=tol)
+    # The rounding errors depend on the data and the platform, so a single seed would
+    # not be a reliable check.
+    for seed in range(10):
+        rng = np.random.RandomState(seed)
+        X = rng.randn(n_samples, 3)
+        y = rng.poisson(np.exp(X @ [0.3, -0.2, 0.1]))
+        X[:, 0] += mean
+        X = np.c_[X, np.ones(n_samples)].astype(dtype)
+        sw = rng.lognormal(size=n_samples)
+        X_centered = X.astype(np.float64)
+        X_centered -= X_centered.mean(axis=0)
+        pred_centered = est.fit(X_centered, y, sample_weight=sw).predict(X_centered)
+        pred = est.fit(container(X), y, sample_weight=sw).predict(X)
+        assert_allclose(pred, pred_centered, rtol=rtol)
 
 
 @pytest.mark.parametrize("solver", ["auto", "lbfgs", "newton-cg"])

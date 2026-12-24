@@ -153,20 +153,91 @@ message_ridge = (
 )
 
 
+cdef inline void R_plus_shift(
+    unsigned int n_samples,
+    floating[::1] R,  # out
+    const floating[::1] sample_weight,
+    bint no_sample_weights,
+    floating shift,
+) noexcept nogil:
+    """R += shift or, with sample weights, R += shift * sample_weight
+
+    This applies the accumulated shift of lazy centering, see
+    enet_coordinate_descent.
+    """
+    cdef unsigned int i
+    if shift == 0:
+        return
+    if no_sample_weights:
+        for i in range(n_samples):
+            R[i] += shift
+    else:
+        _axpy(n_samples, shift, &sample_weight[0], 1, &R[0], 1)
+
+
+cdef inline bint is_constant_column(
+    const floating[::1, :] X,
+    unsigned int j,
+    unsigned int n_samples,
+) noexcept nogil:
+    """Return whether X[:, j] is a column of a single value."""
+    cdef unsigned int i
+
+    for i in range(1, n_samples):
+        if X[i, j] != X[0, j]:
+            return False
+    return True
+
+
+cdef inline floating R_plus_wj_Xj_dense(
+    unsigned int n_samples,
+    floating[::1] R,  # out
+    const floating[::1, :] X,
+    const floating[::1] X_mean,
+    bint center,
+    const floating[::1] sample_weight,
+    bint no_sample_weights,
+    floating w_j,
+    unsigned int j,
+) noexcept nogil:
+    """R += w_j * X[:,j] without the centering of X, which is returned as shift.
+
+    Same as R_plus_wj_Xj, but for dense X.
+    """
+    cdef unsigned int i
+    if no_sample_weights:
+        _axpy(n_samples, w_j, &X[0, j], 1, &R[0], 1)
+    else:
+        for i in range(n_samples):
+            R[i] += sample_weight[i] * X[i, j] * w_j
+    if center:
+        return -w_j * X_mean[j]
+    return 0.0
+
+
 def R_and_X_colnorm2(
     const floating[::1] w,
     const floating[::1, :] X,
     const floating[::1] y,
+    const floating[::1] sample_weight,
+    const floating[::1] X_mean,
 ):
     """Compute residuals and squared column norms of X.
+
+    Z = X - X_mean
+    sw = sample_weight
 
     Returns
     -------
     R : memoryview of shape (n_samples,)
-        Residuals: R = y - X @ w
+        Residuals:
+        - unweighted: R = y - Z @ w
+        - weighted:   R = sw * (y - Z @ w)
 
     norm2_cols_X : memoryview of shape (n_features,)
-        Column norms of X: norm2_cols_X = np.sum(X**2, axis=0)
+        Column norms of X:
+        - unweighted: norm2_cols_X = np.sum((X - X_mean)**2, axis=0)
+        - weighted:   norm2_cols_X = np.sum(sw * (X - X_mean)**2, axis=0)
     """
     if floating is float:
         dtype = np.float32
@@ -174,15 +245,59 @@ def R_and_X_colnorm2(
         dtype = np.float64
     cdef unsigned int n_samples = y.shape[0]
     cdef unsigned int n_features = w.shape[0]
+    cdef floating X_mean_j = 0.0
+    cdef floating normalize_sum
+    cdef unsigned int i, j
+    cdef bint center = False
+    cdef bint no_sample_weights = sample_weight is None
 
     cdef floating[::1] R = np.empty_like(y)
-    cdef floating[::1] norm2_cols_X = np.einsum(
-        "ij,ij->j", X, X, dtype=dtype, order="C"
-    )
+    cdef floating[::1] norm2_cols_X
+
+    if X_mean is not None:
+        # center = (X_mean != 0).any()
+        for j in range(n_features):
+            if X_mean[j]:
+                center = True
+                break
+
     # R = y - np.dot(X, w)
     _copy(n_samples, &y[0], 1, &R[0], 1)
     _gemv(ColMajor, NoTrans, n_samples, n_features, -1.0, &X[0, 0],
           n_samples, &w[0], 1, 1.0, &R[0], 1)
+    if not no_sample_weights:
+        for i in range(n_samples):
+            R[i] *= sample_weight[i]
+
+    if no_sample_weights and not center:
+        norm2_cols_X = np.einsum("ij,ij->j", X, X, dtype=dtype, order="C")
+    else:
+        norm2_cols_X = np.empty_like(w)
+        for j in range(n_features):
+            if center:
+                X_mean_j = X_mean[j]
+            normalize_sum = 0.0
+            if no_sample_weights:
+                for i in range(n_samples):
+                    normalize_sum += (X[i, j] - X_mean_j) ** 2
+            else:
+                for i in range(n_samples):
+                    normalize_sum += sample_weight[i] * (X[i, j] - X_mean_j) ** 2
+            # A centered constant column has a tiny norm instead of 0 because of
+            # rounding errors, see R_and_X_colnorm2_sparse.
+            if center and is_constant_column(X, j, n_samples):
+                normalize_sum = 0.0
+            norm2_cols_X[j] = normalize_sum
+
+    if center:
+        # The centering of X is the same for all samples: R += (sw *) X_mean @ w
+        R_plus_shift(
+            n_samples,
+            R,
+            sample_weight,
+            no_sample_weights,
+            _dot(n_features, &X_mean[0], 1, &w[0], 1),
+        )
 
     return R, norm2_cols_X
 
@@ -264,14 +379,19 @@ cdef inline floating dual_gap_formulation_A(
     return gap
 
 
-cdef (floating, floating) gap_enet(
+cdef (floating, floating, floating) gap_enet(
     unsigned int n_samples,
     unsigned int n_features,
     const floating[::1] w,
     floating alpha,  # L1 penalty
     floating beta,  # L2 penalty
     const floating[::1, :] X,
+    const floating[::1] sample_weight,
+    bint no_sample_weights,
+    const floating[::1] X_mean,
+    bint center,
     const floating[::1] R,  # current residuals = y - X @ w
+    floating R_sum,
     floating[::1] XtA,  # XtA = X.T @ R - beta * w is calculated inplace
     bint positive,
     bint gap_smaller_eps,
@@ -285,6 +405,15 @@ cdef (floating, floating) gap_enet(
     gap_smaller_eps: If 1 (True), set the dual gap to zero when the gap is around
         machine precision compared to primal. We might get gap != 0 in floating
         point arithmetic, while exact arithmetic would yield gap = 0.
+
+    Returns
+    -------
+    gap : floating
+        The dual gap.
+    dual_norm_XtA : floating
+        The dual norm of XtA.
+    R_norm2 : floating
+        The squared norm of the residuals, with sample weights sum(R**2 / sw).
     """
     cdef floating gap, primal
     cdef floating dual_norm_XtA
@@ -292,6 +421,7 @@ cdef (floating, floating) gap_enet(
     cdef floating w_XtA
     cdef floating w_l1_norm
     cdef floating w_l2_norm2 = 0.0
+    cdef unsigned int i
 
     if floating is float:
         eps = FLT_EPSILON
@@ -302,12 +432,22 @@ cdef (floating, floating) gap_enet(
     if beta > 0:
         w_l2_norm2 = _dot(n_features, &w[0], 1, &w[0], 1)
     # R_norm2 = R @ R
-    R_norm2 = _dot(n_samples, &R[0], 1, &R[0], 1)
+    if no_sample_weights:
+        R_norm2 = _dot(n_samples, &R[0], 1, &R[0], 1)
+    else:
+        R_norm2 = 0.0
+        for i in range(n_samples):
+            # R is already multiplied by sample_weight
+            if sample_weight[i] != 0:
+                R_norm2 += (R[i] ** 2) / sample_weight[i]
     # XtA = X.T @ R - beta * w
     _copy(n_features, &w[0], 1, &XtA[0], 1)
     _gemv(ColMajor, Trans, n_samples, n_features, 1.0, &X[0, 0],
           n_samples, &R[0], 1,
           -beta, &XtA[0], 1)
+    if center:
+        # XtA -= R_sum * X_mean
+        _axpy(n_features, -R_sum, &X_mean[0], 1, &XtA[0], 1)
 
     if alpha == 0:
         # ||X'R - beta * w||_2^2
@@ -318,7 +458,7 @@ cdef (floating, floating) gap_enet(
             #     gap = ||X'R||_2^2
             # Compare with stopping criterion of LSQR.
             gap = dual_norm_XtA
-            return gap, dual_norm_XtA
+            return gap, dual_norm_XtA, R_norm2
         # This is Ridge regression, we use formulation B for the dual gap.
         # With y = R + X w, gap = primal - dual simplifies to a single square:
         #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
@@ -326,7 +466,7 @@ cdef (floating, floating) gap_enet(
         gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
-        return gap, dual_norm_XtA
+        return gap, dual_norm_XtA, R_norm2
 
     # dual_norm_XtA
     if positive:
@@ -350,7 +490,7 @@ cdef (floating, floating) gap_enet(
         dual_norm_XtA=dual_norm_XtA,
         gap_smaller_eps=gap_smaller_eps,
     )
-    return gap, dual_norm_XtA
+    return gap, dual_norm_XtA, R_norm2
 
 
 def enet_coordinate_descent(
@@ -359,6 +499,8 @@ def enet_coordinate_descent(
     floating beta,
     const floating[::1, :] X,
     const floating[::1] y,
+    const floating[::1] sample_weight,
+    const floating[::1] X_mean,
     unsigned int max_iter,
     floating tol,
     object rng,
@@ -422,6 +564,11 @@ def enet_coordinate_descent(
     The dual feasible set is v element real numbers. It requires beta > 0, but
     alpha = 0 is allowed. Strong duality holds and at optimum, v* = y - X w*.
 
+    If X_mean is given, X is replaced by Z = X - X_mean without ever computing Z. With
+    sample weights sw, the squared error becomes 1/2 * sum(sw * (y - Z w)^2), and
+    X_mean must be the weighted average of X (per column), see
+    enet_coordinate_descent_sparse.
+
     Further Parameters
     ------------------
     random : bint, default=0 (False)
@@ -436,6 +583,8 @@ def enet_coordinate_descent(
         main iteration loop.
     R : memoryview or ndarray of shape (n_samples,) or None, default=None
         Initial value of the residual `R = y - X @ w`. If None, it will be computed.
+        See `R_and_X_colnorm2` for how sample_weight and X_mean are taken into
+        account.
     norm2_cols_X : memoryview or ndarray of shape (n_features,) or None, default=None
         Squared column norms of X. If None, it will be computed.
 
@@ -478,6 +627,7 @@ def enet_coordinate_descent(
     cdef unsigned int n_features = X.shape[1]
 
     cdef floating[::1] XtA = np.empty(n_features, dtype=dtype)
+    cdef const floating[::1] yw
 
     cdef floating d_j
     cdef floating Xj_theta
@@ -492,6 +642,10 @@ def enet_coordinate_descent(
     cdef floating dual_norm_XtA
     cdef floating radius
     cdef floating y_norm2
+    cdef floating R_sum = 0.0
+    cdef floating R_shift = 0.0
+    cdef floating R_norm2
+    cdef floating sw_sum = n_samples
     cdef unsigned int n_active = n_features
     cdef uint32_t[::1] active_set
     # TODO: use binset instead of array of bools
@@ -501,6 +655,8 @@ def enet_coordinate_descent(
     cdef unsigned int f_iter
     cdef uint32_t rand_r_state_seed = rng.randint(0, RAND_R_MAX)
     cdef uint32_t* rand_r_state = &rand_r_state_seed
+    cdef bint center = False
+    cdef bint no_sample_weights = sample_weight is None
 
     if alpha == 0:
         # No screeing without L1-penalty.
@@ -510,20 +666,72 @@ def enet_coordinate_descent(
         active_set = np.empty(n_features, dtype=np.uint32)  # map [:n_active] -> j
         excluded_set = np.empty(n_features, dtype=np.uint8)
 
+    if no_sample_weights:
+        yw = y
+    else:
+        yw = np.multiply(sample_weight, y)
+        sw_sum = np.sum(sample_weight)
+
+    # center = (X_mean != 0).any()
+    if X_mean is not None:
+        for j in range(n_features):
+            if X_mean[j]:
+                center = True
+                break
+
     if R is None:
         # Initial value of the residuals. Will be kept up to date in the iterations.
-        R, norm2_cols_X = R_and_X_colnorm2(w=w, X=X, y=y)
+        R, norm2_cols_X = R_and_X_colnorm2(
+            w=w, X=X, y=y, sample_weight=sample_weight, X_mean=X_mean
+        )
+    if center:
+        R_sum = np.sum(R)
+    # Note on lazy centering, which is used if X_mean is provided, Z = X - X_mean:
+    # - No need to update R_sum from here on because the update terms cancel each
+    #   other: w_j * np.sum(X[:,j] - X_mean[j]) = 0.
+    # - An update of w[j] is applied to R without the centering, i.e. with X[:,j]
+    #   instead of Z[:,j]. The centering part of the update, which is the same for
+    #   all samples, is accumulated in R_shift and applied to R before R is needed
+    #   as a whole. The true residual is R + sw * R_shift and
+    #       Z[:,j] @ (R + sw * R_shift)
+    #       = X[:,j] @ R - X_mean[j] * (R_sum - R_shift * sw_sum)
+    # - R is stored with the offset -sw * R_shift, and X[:,j] @ R contains the term
+    #   -R_shift * sw_sum * X_mean[j], which cancels the last term above. To limit
+    #   this loss of precision, R_shift is also applied to R as soon as the norm of
+    #   the offset exceeds a tenth of the norm of the true residual:
+    #       R_shift**2 * sw_sum > 0.01 * R_norm2
+    #   R_norm2 comes from the last gap computation and follows each coordinate
+    #   update at a cost of O(1):
+    #       ||R - d * Z[:,j]||^2 = ||R||^2 + d * (d * ||Z[:,j]||^2 - 2 * Z[:,j] @ R)
+    #   It is not updated by the screening, which is good enough for a bound.
+    #   A simpler rule is to bound R_shift by a tenth of the root mean square of y,
+    #   which works about as well in practice. But y only serves as a proxy for the
+    #   size of the residual there: R = y for w = 0 and ||R|| <= ||y|| at the optimum.
 
     with nogil:
 
         # tol *= np.dot(y, y)
-        y_norm2 = _dot(n_samples, &y[0], 1, &y[0], 1)
+        # with sample weights: tol *= y @ (sw * y)
+        y_norm2 = _dot(n_samples, &y[0], 1, &yw[0], 1)
         tol *= y_norm2
 
         # Check convergence before entering the main loop.
         # We want to avoid stopping too early and set gap_smaller_eps=False.
-        gap, dual_norm_XtA = gap_enet(
-            n_samples, n_features, w, alpha, beta, X, R, XtA, positive,
+        gap, dual_norm_XtA, R_norm2 = gap_enet(
+            n_samples,
+            n_features,
+            w,
+            alpha,
+            beta,
+            X,
+            sample_weight,
+            no_sample_weights,
+            X_mean,
+            center,
+            R,
+            R_sum,
+            XtA,
+            positive,
             gap_smaller_eps=False,
         )
         if early_stopping and gap <= tol:
@@ -549,7 +757,17 @@ def enet_coordinate_descent(
                 else:
                     if w[j] != 0:
                         # R += w[j] * X[:,j]
-                        _axpy(n_samples, w[j], &X[0, j], 1, &R[0], 1)
+                        R_shift += R_plus_wj_Xj_dense(
+                            n_samples,
+                            R,
+                            X,
+                            X_mean,
+                            center,
+                            sample_weight,
+                            no_sample_weights,
+                            w[j],
+                            j,
+                        )
                         w[j] = 0
                     excluded_set[j] = 1
 
@@ -568,10 +786,20 @@ def enet_coordinate_descent(
                 if norm2_cols_X[j] == 0.0:
                     continue
 
+                # Lazy centering: bound the offset of R, see note above.
+                if R_shift ** 2 * sw_sum > 0.01 * R_norm2:
+                    R_plus_shift(
+                        n_samples, R, sample_weight, no_sample_weights, R_shift
+                    )
+                    R_shift = 0.0
+
                 w_j = w[j]  # Store previous value
 
                 # tmp = X[:,j] @ (R + w_j * X[:,j])
                 tmp = _dot(n_samples, &X[0, j], 1, &R[0], 1) + w_j * norm2_cols_X[j]
+
+                if center:
+                    tmp -= (R_sum - R_shift * sw_sum) * X_mean[j]
 
                 if positive and tmp < 0:
                     w[j] = 0.0
@@ -581,7 +809,20 @@ def enet_coordinate_descent(
 
                 if w[j] != w_j:
                     # R -= (w[j] - w_j) * X[:,j] # Update residual
-                    _axpy(n_samples, w_j - w[j], &X[0, j], 1, &R[0], 1)
+                    R_shift += R_plus_wj_Xj_dense(
+                        n_samples,
+                        R,
+                        X,
+                        X_mean,
+                        center,
+                        sample_weight,
+                        no_sample_weights,
+                        w_j - w[j],
+                        j,
+                    )
+                    R_norm2 += (w[j] - w_j) * (
+                        (w[j] + w_j) * norm2_cols_X[j] - 2 * tmp
+                    )
 
                 # update the maximum absolute coefficient update
                 d_w_j = fabs(w[j] - w_j)
@@ -606,8 +847,23 @@ def enet_coordinate_descent(
                 # We want to stop in case the gap is small enough but not exactly 0
                 # only because of floating point arithmetic, and therefore set
                 # gap_smaller_eps=True.
-                gap, dual_norm_XtA = gap_enet(
-                    n_samples, n_features, w, alpha, beta, X, R, XtA, positive,
+                R_plus_shift(n_samples, R, sample_weight, no_sample_weights, R_shift)
+                R_shift = 0.0
+                gap, dual_norm_XtA, R_norm2 = gap_enet(
+                    n_samples,
+                    n_features,
+                    w,
+                    alpha,
+                    beta,
+                    X,
+                    sample_weight,
+                    no_sample_weights,
+                    X_mean,
+                    center,
+                    R,
+                    R_sum,
+                    XtA,
+                    positive,
                     gap_smaller_eps=True,
                 )
                 if may_stop and gap <= tol:
@@ -631,7 +887,17 @@ def enet_coordinate_descent(
                         else:
                             if w[j] != 0:
                                 # R += w[j] * X[:,j]
-                                _axpy(n_samples, w[j], &X[0, j], 1, &R[0], 1)
+                                R_shift += R_plus_wj_Xj_dense(
+                                    n_samples,
+                                    R,
+                                    X,
+                                    X_mean,
+                                    center,
+                                    sample_weight,
+                                    no_sample_weights,
+                                    w[j],
+                                    j,
+                                )
                                 w[j] = 0
                             excluded_set[j] = 1
 
@@ -645,6 +911,9 @@ def enet_coordinate_descent(
                 if alpha < np.finfo(np.float64).eps:
                     message += "\n" + message_ridge
                 warnings.warn(message, ConvergenceWarning)
+
+    # The screening after the last gap computation might have changed R.
+    R_plus_shift(n_samples, R, sample_weight, no_sample_weights, R_shift)
 
     return np.asarray(w), gap, tol, n_iter + 1
 
@@ -697,6 +966,7 @@ def R_and_X_colnorm2_sparse(
     cdef floating tmp
     cdef floating w_j
     cdef floating X_mean_j
+    cdef floating X_mean_w = 0.0
     cdef floating normalize_sum
     cdef floating sw_sum
     cdef int32_t i, i_ind
@@ -737,8 +1007,7 @@ def R_and_X_colnorm2_sparse(
             norm2_cols_X[j] = normalize_sum
             if center:
                 norm2_cols_X[j] += (n_samples - endptr + startptr) * X_mean_j ** 2
-                for i in range(n_samples):
-                    R[i] += X_mean_j * w_j
+                X_mean_w += X_mean_j * w_j
         else:
             # R = sw * (y - np.dot(X, w))
             for i_ind in range(startptr, endptr):
@@ -751,8 +1020,7 @@ def R_and_X_colnorm2_sparse(
                 R[i] -= tmp * X_data[i_ind] * w_j
             if center:
                 normalize_sum += sw_sum * X_mean_j ** 2
-                for i in range(n_samples):
-                    R[i] += sample_weight[i] * X_mean_j * w_j
+                X_mean_w += X_mean_j * w_j
             norm2_cols_X[j] = normalize_sum
         # A centered constant column has a tiny norm instead of 0 because of rounding
         # errors. Coordinate descent only skips a norm of exactly 0: otherwise, it
@@ -761,11 +1029,14 @@ def R_and_X_colnorm2_sparse(
             norm2_cols_X[j] = 0.0
         startptr = endptr
 
+    if center:
+        # The centering of X is the same for all samples: R += (sw *) X_mean @ w
+        R_plus_shift(n_samples, R, sample_weight, no_sample_weights, X_mean_w)
+
     return R, norm2_cols_X
 
 
-cdef inline void R_plus_wj_Xj(
-    unsigned int n_samples,
+cdef inline floating R_plus_wj_Xj(
     floating[::1] R,  # out
     const floating[::1] X_data,
     const int32_t[::1] X_indices,
@@ -777,30 +1048,37 @@ cdef inline void R_plus_wj_Xj(
     floating w_j,
     unsigned int j,
 ) noexcept nogil:
-    """R += w_j * X[:,j]"""
+    """R += w_j * X[:,j] without the centering of X, which is returned as shift.
+
+    Only the non-zero elements of X[:,j] are touched. The centering part of the
+    update, R -= w_j * X_mean[j], is the same for all samples. The caller is expected
+    to accumulate the returned shifts and to apply them later with R_plus_shift.
+
+    Returns
+    -------
+    shift : floating
+        The part of the update that is not applied to R: -w_j * X_mean[j] if center,
+        else 0.
+    """
     cdef int32_t i, i_ind
     cdef int32_t startptr = X_indptr[j]
     cdef int32_t endptr = X_indptr[j + 1]
     cdef floating sw
-    cdef floating X_mean_j = X_mean[j]
     if no_sample_weights:
         for i_ind in range(startptr, endptr):
             i = X_indices[i_ind]
             R[i] += X_data[i_ind] * w_j
-        if center:
-            for i in range(n_samples):
-                R[i] -= X_mean_j * w_j
     else:
         for i_ind in range(startptr, endptr):
             i = X_indices[i_ind]
             sw = sample_weight[i]
             R[i] += sw * X_data[i_ind] * w_j
-        if center:
-            for i in range(n_samples):
-                R[i] -= sample_weight[i] * X_mean_j * w_j
+    if center:
+        return -w_j * X_mean[j]
+    return 0.0
 
 
-cdef (floating, floating) gap_enet_sparse(
+cdef (floating, floating, floating) gap_enet_sparse(
     unsigned int n_samples,
     unsigned int n_features,
     const floating[::1] w,
@@ -824,6 +1102,15 @@ cdef (floating, floating) gap_enet_sparse(
     alpha > 0:            formulation A of the duality gap
     alpha = 0 & beta > 0: formulation B of the duality gap
     alpha = beta = 0:     OLS first order condition (=gradient)
+
+    Returns
+    -------
+    gap : floating
+        The dual gap.
+    dual_norm_XtA : floating
+        The dual norm of XtA.
+    R_norm2 : floating
+        The squared norm of the residuals, with sample weights sum(R**2 / sw).
     """
     cdef floating gap, primal
     cdef floating dual_norm_XtA
@@ -871,7 +1158,7 @@ cdef (floating, floating) gap_enet_sparse(
             #     gap = ||X'R||_2^2
             # Compare with stopping criterion of LSQR.
             gap = dual_norm_XtA
-            return gap, dual_norm_XtA
+            return gap, dual_norm_XtA, R_norm2
         # This is Ridge regression, we use formulation B for the dual gap.
         # With y = R + X w, gap = primal - dual simplifies to a single square:
         #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
@@ -879,7 +1166,7 @@ cdef (floating, floating) gap_enet_sparse(
         gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
-        return gap, dual_norm_XtA
+        return gap, dual_norm_XtA, R_norm2
 
     # dual_norm_XtA
     if positive:
@@ -903,7 +1190,7 @@ cdef (floating, floating) gap_enet_sparse(
         dual_norm_XtA=dual_norm_XtA,
         gap_smaller_eps=gap_smaller_eps,
     )
-    return gap, dual_norm_XtA
+    return gap, dual_norm_XtA, R_norm2
 
 
 def enet_coordinate_descent_sparse(
@@ -1009,6 +1296,9 @@ def enet_coordinate_descent_sparse(
     cdef floating y_norm2
     cdef floating X_mean_j
     cdef floating R_sum = 0.0
+    cdef floating R_shift = 0.0
+    cdef floating R_norm2
+    cdef floating sw_sum = n_samples
     cdef unsigned int n_active = n_features
     cdef uint32_t[::1] active_set
     # TODO: use binset instead of array of bools
@@ -1036,6 +1326,7 @@ def enet_coordinate_descent_sparse(
         yw = y
     else:
         yw = np.multiply(sample_weight, y)
+        sw_sum = np.sum(sample_weight)
 
     # center = (X_mean != 0).any()
     if X_mean is not None:
@@ -1056,9 +1347,9 @@ def enet_coordinate_descent_sparse(
             X_mean=X_mean,
         )
     R_sum = np.sum(R)
-    # Note: No need to update R_sum from here on because the update terms cancel each
-    # other: w_j * np.sum(X[:,j] - X_mean[j]) = 0. R_sum is only ever needed and
-    # calculated if X_mean is provided.
+    # Note: See enet_coordinate_descent for lazy centering with R_sum, R_shift and
+    # R_norm2. For sparse X, an update of w[j] then only touches the non-zero
+    # elements of X[:,j] in R.
 
     with nogil:
 
@@ -1069,7 +1360,7 @@ def enet_coordinate_descent_sparse(
 
         # Check convergence before entering the main loop.
         # We want to avoid stopping too early and set gap_smaller_eps=False.
-        gap, dual_norm_XtA = gap_enet_sparse(
+        gap, dual_norm_XtA, R_norm2 = gap_enet_sparse(
             n_samples,
             n_features,
             w,
@@ -1111,8 +1402,7 @@ def enet_coordinate_descent_sparse(
                 else:
                     if w[j] != 0:
                         # R += w[j] * X[:,j]
-                        R_plus_wj_Xj(
-                            n_samples,
+                        R_shift += R_plus_wj_Xj(
                             R,
                             X_data,
                             X_indices,
@@ -1142,6 +1432,13 @@ def enet_coordinate_descent_sparse(
                 if norm2_cols_X[j] == 0.0:
                     continue
 
+                # Lazy centering: bound the offset of R.
+                if R_shift ** 2 * sw_sum > 0.01 * R_norm2:
+                    R_plus_shift(
+                        n_samples, R, sample_weight, no_sample_weights, R_shift
+                    )
+                    R_shift = 0.0
+
                 startptr = X_indptr[j]
                 endptr = X_indptr[j + 1]
                 w_j = w[j]  # Store previous value
@@ -1155,7 +1452,7 @@ def enet_coordinate_descent_sparse(
                 tmp += w_j * norm2_cols_X[j]
 
                 if center:
-                    tmp -= R_sum * X_mean_j
+                    tmp -= (R_sum - R_shift * sw_sum) * X_mean_j
 
                 if positive and tmp < 0.0:
                     w[j] = 0.0
@@ -1165,8 +1462,7 @@ def enet_coordinate_descent_sparse(
 
                 if w[j] != w_j:
                     # R -=  (w[j] - w_j) * X[:,j] # Update residual
-                    R_plus_wj_Xj(
-                        n_samples,
+                    R_shift += R_plus_wj_Xj(
                         R,
                         X_data,
                         X_indices,
@@ -1177,6 +1473,9 @@ def enet_coordinate_descent_sparse(
                         no_sample_weights,
                         w_j - w[j],
                         j,
+                    )
+                    R_norm2 += (w[j] - w_j) * (
+                        (w[j] + w_j) * norm2_cols_X[j] - 2 * tmp
                     )
 
                 # update the maximum absolute coefficient update
@@ -1202,7 +1501,9 @@ def enet_coordinate_descent_sparse(
                 # We want to stop in case the gap is small enough but not exactly 0
                 # only because of floating point arithmetic, and therefore set
                 # gap_smaller_eps=True.
-                gap, dual_norm_XtA = gap_enet_sparse(
+                R_plus_shift(n_samples, R, sample_weight, no_sample_weights, R_shift)
+                R_shift = 0.0
+                gap, dual_norm_XtA, R_norm2 = gap_enet_sparse(
                     n_samples,
                     n_features,
                     w,
@@ -1243,8 +1544,7 @@ def enet_coordinate_descent_sparse(
                         else:
                             if w[j] != 0:
                                 # R += w[j] * X[:,j]
-                                R_plus_wj_Xj(
-                                    n_samples,
+                                R_shift += R_plus_wj_Xj(
                                     R,
                                     X_data,
                                     X_indices,
@@ -1269,6 +1569,9 @@ def enet_coordinate_descent_sparse(
                 if alpha < np.finfo(np.float64).eps:
                     message += "\n" + message_ridge
                 warnings.warn(message, ConvergenceWarning)
+
+    # The screening after the last gap computation might have changed R.
+    R_plus_shift(n_samples, R, sample_weight, no_sample_weights, R_shift)
 
     return np.asarray(w), gap, tol, n_iter + 1
 
@@ -1709,22 +2012,22 @@ def R_and_X_colnorm2_multi_task(
                             i = X_indices[i_ind]
                             R[i, t] -= sample_weight[i] * X_data[i_ind] * W[t, j]
 
-        if X_is_sparse and center:
-            # R = Y - (X - X_mean) @ W.T
-            X_mean_j = X_mean[j]
-            if no_sample_weights:
-                for i in range(n_samples):
-                    for t in range(n_tasks):
-                        R[i, t] += X_mean_j * W[t, j]
-            else:
-                for i in range(n_samples):
-                    for t in range(n_tasks):
-                        R[i, t] += sample_weight[i] * X_mean_j * W[t, j]
+    if X_is_sparse and center:
+        # R = Y - (X - X_mean) @ W.T
+        # The centering of X is the same for all samples: R += (sw *) X_mean @ W.T
+        for t in range(n_tasks):
+            R_plus_shift(
+                n_samples,
+                R[:, t],
+                sample_weight,
+                no_sample_weights,
+                _dot(n_features, &X_mean[0], 1, &W[t, 0], n_tasks),
+            )
 
     return R, norm2_cols_X
 
 
-cdef (floating, floating) gap_enet_multi_task(
+cdef (floating, floating, floating) gap_enet_multi_task(
     unsigned int n_samples,
     unsigned int n_features,
     unsigned int n_tasks,
@@ -1758,6 +2061,15 @@ cdef (floating, floating) gap_enet_multi_task(
         Inplace calculated as XtA = X.T @ R - beta * W.T
     XtA_row_norms : memoryview of shape n_features
         Inplace calculated as np.sqrt(np.sum(XtA ** 2, axis=1))
+
+    Returns
+    -------
+    gap : floating
+        The dual gap.
+    dual_norm_XtA : floating
+        The dual norm of XtA.
+    R_norm2 : floating
+        The squared norm of the residuals, with sample weights sum(R**2 / sw).
     """
     cdef floating gap, primal
     cdef floating dual_norm_XtA
@@ -1805,7 +2117,7 @@ cdef (floating, floating) gap_enet_multi_task(
             #     gap = ||X'R||_2^2
             # Compare with stopping criterion of LSQR.
             gap = dual_norm_XtA
-            return gap, dual_norm_XtA
+            return gap, dual_norm_XtA, R_norm2
         # This is Ridge regression, we use formulation B for the dual gap.
         # With y = R + X w, gap = primal - dual simplifies to a single square:
         #     gap = ||X'R - beta * w||_2^2 / (2 * beta)
@@ -1813,7 +2125,7 @@ cdef (floating, floating) gap_enet_multi_task(
         gap = dual_norm_XtA / (2 * beta)
         if gap_smaller_eps and abs(gap) <= 2 * eps * primal:
             gap = 0.0
-        return gap, dual_norm_XtA
+        return gap, dual_norm_XtA, R_norm2
 
     # dual_norm_XtA = np.max(np.sqrt(np.sum(XtA ** 2, axis=1)))
     dual_norm_XtA = 0.0
@@ -1843,7 +2155,7 @@ cdef (floating, floating) gap_enet_multi_task(
         dual_norm_XtA=dual_norm_XtA,
         gap_smaller_eps=gap_smaller_eps,
     )
-    return gap, dual_norm_XtA
+    return gap, dual_norm_XtA, R_norm2
 
 
 def enet_coordinate_descent_multi_task(
@@ -1948,6 +2260,9 @@ def enet_coordinate_descent_multi_task(
     cdef floating radius
     cdef floating y_norm2
     cdef floating[::1] R_sum
+    cdef floating[::1] R_shift = np.zeros(n_tasks, dtype=dtype)
+    cdef floating R_norm2
+    cdef floating sw_sum = n_samples
     cdef unsigned int n_active = n_features
     cdef uint32_t[::1] active_set
     # TODO: use binset instead of array of bools
@@ -1973,6 +2288,7 @@ def enet_coordinate_descent_multi_task(
         Yw = Y
     else:
         Yw = np.multiply(sample_weight[:, None], Y)
+        sw_sum = np.sum(sample_weight)
 
     if R is None:
         # Initial value of the residuals. Will be kept up to date in the iterations.
@@ -1996,9 +2312,8 @@ def enet_coordinate_descent_multi_task(
                 break
 
         R_sum = np.sum(R, axis=0)
-    # Note: No need to update R_sum from here on because the update terms cancel each
-    # other: w_j[t] * np.sum(X[:,j] - X_mean[j]) = 0. R_sum is only ever needed and
-    # calculated if X_mean is provided.
+    # Note: See enet_coordinate_descent for lazy centering, which is used for sparse
+    # X with one R_sum and one R_shift per task. R_norm2 is the sum over all tasks.
 
     with nogil:
 
@@ -2009,7 +2324,7 @@ def enet_coordinate_descent_multi_task(
 
         # Check convergence before entering the main loop.
         # We want to avoid stopping too early and set gap_smaller_eps=False.
-        gap, dual_norm_XtA = gap_enet_multi_task(
+        gap, dual_norm_XtA, R_norm2 = gap_enet_multi_task(
             n_samples=n_samples,
             n_features=n_features,
             n_tasks=n_tasks,
@@ -2061,8 +2376,7 @@ def enet_coordinate_descent_multi_task(
                             if not X_is_sparse:
                                 _axpy(n_samples, W[t, j], &X[0, j], 1, &R[0, t], 1)
                             else:
-                                R_plus_wj_Xj(
-                                    n_samples=n_samples,
+                                R_shift[t] += R_plus_wj_Xj(
                                     R=R[:, t],
                                     X_data=X_data,
                                     X_indices=X_indices,
@@ -2108,9 +2422,19 @@ def enet_coordinate_descent_multi_task(
                     if not X_is_sparse:
                         tmp[t] = _dot(n_samples, &X[0, j], 1, &R[0, t], 1)
                     else:
+                        # Lazy centering: bound the offset of R.
+                        if R_shift[t] ** 2 * sw_sum * n_tasks > 0.01 * R_norm2:
+                            R_plus_shift(
+                                n_samples,
+                                R[:, t],
+                                sample_weight,
+                                no_sample_weights,
+                                R_shift[t],
+                            )
+                            R_shift[t] = 0.0
                         tmp[t] = sparse_dot(j, X_data, X_indices, X_indptr, R[:, t])
                         if center:
-                            tmp[t] -= R_sum[t] * X_mean[j]
+                            tmp[t] -= (R_sum[t] - R_shift[t] * sw_sum) * X_mean[j]
                     # As we have the loop already, we use it to replace the second BLAS
                     # Level 1, i.e., _axpy, too.
                     tmp[t] += w_j[t] * norm2_cols_X[j]
@@ -2137,8 +2461,7 @@ def enet_coordinate_descent_multi_task(
                         if not X_is_sparse:
                             _axpy(n_samples, w_j[t] - W[t, j], &X[0, j], 1, &R[0, t], 1)
                         else:
-                            R_plus_wj_Xj(
-                                n_samples=n_samples,
+                            R_shift[t] += R_plus_wj_Xj(
                                 R=R[:, t],
                                 X_data=X_data,
                                 X_indices=X_indices,
@@ -2149,6 +2472,9 @@ def enet_coordinate_descent_multi_task(
                                 no_sample_weights=no_sample_weights,
                                 w_j=w_j[t] - W[t, j],
                                 j=j,
+                            )
+                            R_norm2 += (W[t, j] - w_j[t]) * (
+                                (W[t, j] + w_j[t]) * norm2_cols_X[j] - 2 * tmp[t]
                             )
 
                 # update the maximum absolute coefficient update
@@ -2178,7 +2504,17 @@ def enet_coordinate_descent_multi_task(
                 # We want to stop in case the gap is small enough but not exactly 0
                 # only because of floating point arithmetic, and therefore set
                 # gap_smaller_eps=True.
-                gap, dual_norm_XtA = gap_enet_multi_task(
+                if center:
+                    for t in range(n_tasks):
+                        R_plus_shift(
+                            n_samples,
+                            R[:, t],
+                            sample_weight,
+                            no_sample_weights,
+                            R_shift[t],
+                        )
+                        R_shift[t] = 0.0
+                gap, dual_norm_XtA, R_norm2 = gap_enet_multi_task(
                     n_samples=n_samples,
                     n_features=n_features,
                     n_tasks=n_tasks,
@@ -2227,8 +2563,7 @@ def enet_coordinate_descent_multi_task(
                                     if not X_is_sparse:
                                         _axpy(n_samples, W[t, j], &X[0, j], 1, &R[0, t], 1)
                                     else:
-                                        R_plus_wj_Xj(
-                                            n_samples=n_samples,
+                                        R_shift[t] += R_plus_wj_Xj(
                                             R=R[:, t],
                                             X_data=X_data,
                                             X_indices=X_indices,
@@ -2253,6 +2588,13 @@ def enet_coordinate_descent_multi_task(
                 if alpha < np.finfo(np.float64).eps:
                     message += "\n" + message_ridge
                 warnings.warn(message, ConvergenceWarning)
+
+    if center:
+        # The screening after the last gap computation might have changed R.
+        for t in range(n_tasks):
+            R_plus_shift(
+                n_samples, R[:, t], sample_weight, no_sample_weights, R_shift[t]
+            )
 
     return np.asarray(W), gap, tol, n_iter + 1
 

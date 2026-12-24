@@ -1366,6 +1366,33 @@ class NewtonCDSolver(NewtonSolver):
         elif not X.flags.f_contiguous:
             raise ValueError(f"X must be F-contiguous for {self.__class__.__name__}")
 
+    def solve(self, X, y, sample_weight):
+        # TODO(newton-cd): Also center dense X for multiclass. The inner solver does
+        # not need it, but it makes the solver insensitive to columns with a large
+        # mean.
+        center = (
+            not sparse.issparse(X)
+            and self.linear_loss.fit_intercept
+            and not self.linear_loss.base_loss.is_multiclass
+        )
+        if center:
+            # The inner solver needs X centered by its mean weighted with the
+            # pointwise hessian, which changes in every iteration. We center dense X
+            # once, here, such that the inner solver only deals with the remaining
+            # small weighted mean of the centered X by lazy centering, see
+            # enet_coordinate_descent. This costs one copy of X instead of one per
+            # iteration. The whole solver works with the centered X, which avoids
+            # cancellation for columns with a large mean. Only the intercept differs:
+            #   X @ w + w0 = (X - X_mean) @ w + (w0 + X_mean @ w)
+            X_mean = np.average(X, axis=0, weights=sample_weight)
+            X_mean = X_mean.astype(X.dtype, copy=False)
+            X = np.asfortranarray(X - X_mean)
+            self.coef[-1] += X_mean @ self.coef[:-1]
+        super().solve(X=X, y=y, sample_weight=sample_weight)
+        if center:
+            self.coef[-1] -= X_mean @ self.coef[:-1]
+        return self.coef
+
     def update_gradient_hessian(self, X, y, sample_weight):
         """Update gradient and only pointwise hessian.
 
@@ -1431,15 +1458,30 @@ class NewtonCDSolver(NewtonSolver):
             mask = self.hess_pointwise != 0
             z[mask] -= self.grad_pointwise[mask] / self.hess_pointwise[mask]
 
-            X, z, X_offset, z_offset, X_scale, _, _ = _pre_fit(
-                X=X,
-                y=z,
-                Xy=None,
-                precompute=False,
-                fit_intercept=self.linear_loss.fit_intercept,
-                copy=True,
-                sample_weight=self.hess_pointwise,
-            )
+            hess = self.hess_pointwise
+            if sparse.issparse(X):
+                # X is not modified. It is centered by the inner solver.
+                X, z, X_offset, z_offset, _, _, _ = _pre_fit(
+                    X=X,
+                    y=z,
+                    Xy=None,
+                    precompute=False,
+                    fit_intercept=self.linear_loss.fit_intercept,
+                    copy=False,
+                    sample_weight=hess,
+                )
+                X_mean = np.asarray(X_offset, dtype=X.dtype)
+            elif self.linear_loss.fit_intercept:
+                # X was already centered by its mean in solve. The inner solver
+                # centers it by the remaining weighted mean without modifying it.
+                hess_sum = np.sum(hess)
+                X_offset = (hess.astype(X.dtype, copy=False) @ X) / hess_sum
+                X_mean = X_offset.astype(X.dtype, copy=False)
+                z_offset = (hess @ z) / hess_sum
+                z -= z_offset
+            else:
+                X_mean = None
+            z = z.astype(X.dtype, copy=False)
 
             if self.linear_loss.fit_intercept:
                 w = self.coef[:-1].copy()
@@ -1458,10 +1500,8 @@ class NewtonCDSolver(NewtonSolver):
                         X_indices=X.indices,
                         X_indptr=X.indptr,
                         y=z,
-                        sample_weight=self.hess_pointwise,
-                        X_mean=np.asarray(X_offset / X_scale, dtype=X.dtype)
-                        if X_offset is not None
-                        else np.zeros(n_features, dtype=X.dtype),
+                        sample_weight=hess,
+                        X_mean=X_mean,
                         max_iter=1000,  # TODO(newton-cd): improve
                         tol=self.inner_tol,
                         rng=np.random.RandomState(42),
@@ -1476,6 +1516,8 @@ class NewtonCDSolver(NewtonSolver):
                         beta=self.l2_reg_strength,
                         X=X,
                         y=z,
+                        sample_weight=hess,
+                        X_mean=X_mean,
                         max_iter=1000,  # TODO(newton-cd): improve
                         tol=self.inner_tol,
                         rng=np.random.RandomState(42),
@@ -1489,10 +1531,7 @@ class NewtonCDSolver(NewtonSolver):
                 # Without it, intercept terms might change.
                 self.coef_newton = np.zeros_like(self.coef)
             elif self.linear_loss.fit_intercept:
-                # Intercept treatment as in class ElasticNet, i.e. mean centering and
-                # scaling.
-                if X_scale is not None:
-                    w /= X_scale
+                # Intercept treatment as in class ElasticNet, i.e. mean centering.
                 w0 = z_offset - X_offset @ w
                 self.coef_newton = np.r_[w, w0] - self.coef
             else:
