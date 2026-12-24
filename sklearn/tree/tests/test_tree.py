@@ -54,7 +54,7 @@ from sklearn.tree._tree import (
     _check_value_ndarray,
 )
 from sklearn.tree._tree import Tree as CythonTree
-from sklearn.tree._utils import SPLIT_CATEGORICAL_HASH
+from sklearn.tree._utils import SPLIT_CATEGORICAL_BITSET, SPLIT_CATEGORICAL_HASH
 from sklearn.utils import compute_sample_weight
 from sklearn.utils._array_api import xpx
 from sklearn.utils._testing import (
@@ -3284,6 +3284,53 @@ def test_predict_missing_category_without_fit_missing_values(Tree, X, X_test):
     est = Tree(categorical_features=[0], random_state=0).fit(X, y)
 
     assert est.predict(X_test).shape == (1,)
+
+
+@pytest.mark.parametrize(
+    "Tree, split_kind, max_n_categories",
+    [
+        (DecisionTreeRegressor, SPLIT_CATEGORICAL_BITSET, 2**8),
+        (ExtraTreeRegressor, SPLIT_CATEGORICAL_HASH, 2**24),
+    ],
+)
+@pytest.mark.parametrize("majority_category", [0, 1])
+def test_categorical_split_value_out_of_range(
+    Tree, split_kind, max_n_categories, majority_category
+):
+    """Check that values which cannot be encoded categories go with missing values.
+
+    Estimators encode categories as integers in `[0, n_categories)` and unknown
+    categories as missing values, but `tree_` has no encoder and can be passed
+    any value.
+    """
+    minority_category = 1 - majority_category
+    categories = np.array([majority_category] * 30 + [minority_category] * 10)
+    X, y = categories.reshape(-1, 1), categories.astype(np.float64)
+    tree = Tree(categorical_features=[0], max_depth=1, random_state=0).fit(X, y).tree_
+    assert tree.split_kind[0] == split_kind
+
+    # There are no missing values in the training data: missing values go to the
+    # child with the most samples, which is the left child for one value of
+    # `majority_category` and the right child for the other.
+    missing_child = 1 if tree.missing_go_to_left[0] else 2
+    X_known = np.array([[majority_category], [minority_category]], dtype=np.float32)
+    assert_array_equal(tree.apply(X_known), [missing_child, 3 - missing_child])
+
+    X_test = np.array(
+        [
+            np.nan,
+            -np.inf,
+            -1e30,
+            -max_n_categories + minority_category,
+            -1,
+            max_n_categories + minority_category,
+            3 * max_n_categories + minority_category,
+            1e30,
+            np.inf,
+        ],
+        dtype=np.float32,
+    ).reshape(-1, 1)
+    assert_array_equal(tree.apply(X_test), missing_child)
 
 
 @pytest.mark.parametrize("Tree", [DecisionTreeClassifier, DecisionTreeRegressor])
