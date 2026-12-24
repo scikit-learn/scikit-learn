@@ -118,6 +118,7 @@ def test_lof_precomputed(global_dtype, random_state=42):
     assert_allclose(pred_X_Y, pred_D_Y)
 
 
+@pytest.mark.filterwarnings("ignore:n_neighbors .* is greater than the total number")
 def test_n_neighbors_attribute():
     X = iris.data
     clf = neighbors.LocalOutlierFactor(n_neighbors=500).fit(X)
@@ -201,6 +202,7 @@ def test_novelty_training_scores(global_dtype):
     assert_allclose(scores_1, scores_2)
 
 
+@pytest.mark.filterwarnings("ignore:n_neighbors .* is greater than the total number")
 def test_hasattr_prediction():
     # check availability of prediction methods depending on novelty value.
     X = [[1, 1], [1, 2], [2, 1]]
@@ -222,6 +224,7 @@ def test_hasattr_prediction():
     assert not hasattr(clf, "score_samples")
 
 
+@pytest.mark.filterwarnings("ignore:n_neighbors .* is greater than the total number")
 @parametrize_with_checks([neighbors.LocalOutlierFactor(novelty=True)])
 def test_novelty_true_common_tests(estimator, check):
     # the common tests are run for the default LOF (novelty=False).

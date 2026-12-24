@@ -368,7 +368,7 @@ def test_not_fitted_error_gets_raised():
         neighbors_.radius_neighbors_graph(X)
 
 
-@pytest.mark.filterwarnings("ignore:EfficiencyWarning")
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.EfficiencyWarning")
 def check_precomputed(make_train_test, estimators):
     """Tests unsupervised NearestNeighbors with a distance matrix."""
     # Note: smaller samples may result in spurious test success
@@ -440,6 +440,7 @@ def test_precomputed_dense():
     check_precomputed(make_train_test, estimators)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.EfficiencyWarning")
 @pytest.mark.parametrize("fmt", ["csr", "lil"])
 def test_precomputed_sparse_knn(fmt):
     def make_train_test(X_train, X_test):
@@ -458,6 +459,7 @@ def test_precomputed_sparse_knn(fmt):
     check_precomputed(make_train_test, estimators)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.EfficiencyWarning")
 @pytest.mark.parametrize("fmt", ["csr", "lil"])
 def test_precomputed_sparse_radius(fmt):
     def make_train_test(X_train, X_test):
@@ -501,7 +503,7 @@ def test_is_sorted_by_data(csr_container):
     assert _is_sorted_by_data(X)
 
 
-@pytest.mark.filterwarnings("ignore:EfficiencyWarning")
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.EfficiencyWarning")
 @pytest.mark.parametrize("function", [sort_graph_by_row_values, _check_precomputed])
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_sort_graph_by_row_values(function, csr_container):
@@ -521,7 +523,7 @@ def test_sort_graph_by_row_values(function, csr_container):
     assert _is_sorted_by_data(Xt)
 
 
-@pytest.mark.filterwarnings("ignore:EfficiencyWarning")
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.EfficiencyWarning")
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_sort_graph_by_row_values_copy(csr_container):
     # Test if the sorting is done inplace if X is CSR, so that Xt is X.
@@ -570,6 +572,7 @@ def test_sort_graph_by_row_values_warning(csr_container):
         sort_graph_by_row_values(X, copy=True, warn_when_not_sorted=False)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.EfficiencyWarning")
 @pytest.mark.parametrize(
     "sparse_container", DOK_CONTAINERS + BSR_CONTAINERS + DIA_CONTAINERS
 )
@@ -582,7 +585,7 @@ def test_sort_graph_by_row_values_bad_sparse_format(sparse_container):
         _check_precomputed(X)
 
 
-@pytest.mark.filterwarnings("ignore:EfficiencyWarning")
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.EfficiencyWarning")
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_precomputed_sparse_invalid(csr_container):
     dist = np.array([[0.0, 2.0, 1.0], [2.0, 0.0, 3.0], [1.0, 3.0, 0.0]])
@@ -816,6 +819,8 @@ def test_radius_neighbors_classifier_when_no_neighbors(
             clf.predict(z2)
 
 
+# _weight_func returns an infinite weight for a distance of zero.
+@pytest.mark.filterwarnings("ignore:invalid value encountered in divide:RuntimeWarning")
 @pytest.mark.parametrize("algorithm", ALGORITHMS)
 @pytest.mark.parametrize("weights", WEIGHTS)
 def test_radius_neighbors_classifier_outlier_labeling(global_dtype, algorithm, weights):
@@ -1018,6 +1023,7 @@ def test_radius_neighbors_boundary_handling():
         assert_array_equal(results[0], [0, 1])
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.EfficiencyWarning")
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_radius_neighbors_returns_array_of_objects(csr_container):
     # check that we can pass precomputed distances to
@@ -1056,6 +1062,7 @@ def test_query_equidistant_kth_nn(algorithm):
     assert_array_equal(indices, knn_indices)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.EfficiencyWarning")
 @pytest.mark.parametrize(
     ["algorithm", "metric"],
     list(
@@ -1321,6 +1328,17 @@ def test_radius_neighbors_regressor(
         assert np.all(np.isnan(pred))
 
 
+@pytest.mark.parametrize("weights", ["uniform", "distance"])
+def test_radius_neighbors_regressor_integer_target_no_neighbors(weights):
+    """Check that nan is predicted for samples without neighbors and integer y."""
+    X = np.array([[0.0], [1.0]])
+    y = np.array([1, 2])
+    neigh = neighbors.RadiusNeighborsRegressor(radius=0.5, weights=weights).fit(X, y)
+    with pytest.warns(UserWarning, match="no neighbors within specified radius"):
+        y_pred = neigh.predict([[0.1], [5.0]])
+    assert_allclose(y_pred, [1, np.nan])
+
+
 def test_RadiusNeighborsRegressor_multioutput_with_uniform_weight():
     # Test radius neighbors in multi-output regression (uniform weight)
 
@@ -1371,7 +1389,7 @@ def test_RadiusNeighborsRegressor_multioutput(
         assert np.all(np.abs(y_pred - y_target) < 0.3)
 
 
-@pytest.mark.filterwarnings("ignore:EfficiencyWarning")
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.EfficiencyWarning")
 def test_kneighbors_regressor_sparse(
     n_samples=40, n_features=5, n_test_pts=10, n_neighbors=5, random_state=0
 ):
@@ -1544,7 +1562,8 @@ def test_neighbors_validate_parameters(Estimator, csr_container):
         nbrs.predict(X)
     msg = "Metric 'haversine' not valid for sparse input."
     with pytest.raises(ValueError, match=msg):
-        ignore_warnings(nbrs.fit(Xsparse, y))
+        with ignore_warnings(category=UserWarning):
+            nbrs.fit(Xsparse, y)
 
     nbrs = Estimator(metric="haversine", algorithm="brute")
     nbrs.fit(X3, y)
@@ -1812,6 +1831,10 @@ def test_callable_metric():
     assert_allclose(dist1, dist2)
 
 
+@pytest.mark.filterwarnings(
+    "ignore:Parameter p is found in metric_params:SyntaxWarning"
+)
+@pytest.mark.filterwarnings("ignore:Data was converted to boolean for metric")
 @pytest.mark.parametrize(
     "metric", neighbors.VALID_METRICS["brute"] + DISTANCE_METRIC_OBJS
 )
@@ -2188,6 +2211,8 @@ def test_pairwise_boolean_distance():
     assert_array_equal(nn1.kneighbors(X)[0], nn2.kneighbors(X)[0])
 
 
+# For some seeds, the outlier label is not among the training classes.
+@pytest.mark.filterwarnings("ignore:Outlier label .* is not in training classes")
 def test_radius_neighbors_predict_proba():
     for seed in range(5):
         X, y = datasets.make_classification(
@@ -2274,6 +2299,7 @@ def test_auto_algorithm(X, metric, metric_params, expected_algo):
     assert model._fit_method == expected_algo
 
 
+@pytest.mark.filterwarnings("ignore:Data was converted to boolean for metric")
 # TODO: Remove ignore_warnings when minimum supported SciPy version is 1.17
 # Some scipy metrics are deprecated (depending on the scipy version) but we
 # still want to test them.
@@ -2405,6 +2431,10 @@ def test_predict_dataframe():
     knn.predict(X)
 
 
+@pytest.mark.filterwarnings("ignore:Mind that for 0 < p < 1, Minkowski metrics are not")
+@pytest.mark.filterwarnings(
+    "ignore:Parameter p is found in metric_params:SyntaxWarning"
+)
 def test_nearest_neighbours_works_with_p_less_than_1():
     """Check that NearestNeighbors works with :math:`p \\in (0,1)` when `algorithm`
     is `"auto"` or `"brute"` regardless of the dtype of X.

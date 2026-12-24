@@ -488,6 +488,8 @@ def test_one_class():
     assert_array_equal(X, nca.transform(X))
 
 
+# NCA cannot converge within 10 iterations.
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 def test_callback(capsys):
     max_iter = 10
 
