@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 import threadpoolctl
+from intersphinx_registry import get_intersphinx_mapping
 
 from sklearn.externals._packaging.version import parse
 from sklearn.utils._testing import turn_warnings_into_errors
@@ -577,17 +578,19 @@ latex_domain_indices = False
 trim_doctests_flags = True
 
 # intersphinx configuration
-intersphinx_mapping = {
-    "python": ("https://docs.python.org/{.major}".format(sys.version_info), None),
-    "numpy": ("https://numpy.org/doc/stable", None),
-    "scipy": ("https://docs.scipy.org/doc/scipy/", None),
-    "narwhals": ("https://narwhals-dev.github.io/narwhals/", None),
-    "matplotlib": ("https://matplotlib.org/", None),
-    "pandas": ("https://pandas.pydata.org/pandas-docs/stable/", None),
-    "joblib": ("https://joblib.readthedocs.io/en/latest/", None),
-    "seaborn": ("https://seaborn.pydata.org/", None),
-    "skops": ("https://skops.readthedocs.io/en/stable/", None),
-}
+intersphinx_mapping = get_intersphinx_mapping(
+    packages={
+        "python",
+        "numpy",
+        "scipy",
+        "matplotlib",
+        "pandas",
+        "joblib",
+        "seaborn",
+    }
+)
+intersphinx_mapping["narwhals"] = ("https://narwhals-dev.github.io/narwhals/", None)
+intersphinx_mapping["skops"] = ("https://skops.readthedocs.io/en/stable/", None)
 
 v = parse(release)
 if v.release is None:
