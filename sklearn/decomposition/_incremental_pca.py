@@ -402,6 +402,9 @@ class IncrementalPCA(_BasePCA):
         >>> ipca.transform(X) # doctest: +SKIP
         """
         if sparse.issparse(X):
+            # Use the same row-sliceable formats as fit.
+            if X.format not in ("csr", "csc", "lil"):
+                X = X.tocsr()
             n_samples = X.shape[0]
             output = []
             for batch in gen_batches(
