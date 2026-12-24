@@ -234,7 +234,7 @@ def test_mincovdet_bias_on_normal(n_samples, n_features, global_random_seed):
 )
 @pytest.mark.parametrize(
     "n_samples, n_features, assume_centered",
-    [(100, 1, False), (100, 3, True), (600, 3, False), (1600, 3, False)],
+    [(3, 1, False), (100, 1, False), (100, 3, True), (600, 3, False), (1600, 3, False)],
 )
 def test_mincovdet_array_api(
     array_namespace, device_name, dtype_name, n_samples, n_features, assume_centered

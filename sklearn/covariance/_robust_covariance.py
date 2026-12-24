@@ -948,6 +948,7 @@ class MinCovDet(EmpiricalCovariance):
             Multivariate Analysis, Volume 71, Issue 2, Pages 161-190
         """
         xp, _ = get_namespace(data)
+        data = xp.asarray(data)
         n_samples, n_features = data.shape
         quantile_threshold = 0.025
         mask = self.dist_ < float(chi2(n_features).isf(quantile_threshold))
@@ -967,12 +968,5 @@ class MinCovDet(EmpiricalCovariance):
         self.location_ = location_reweighted
         self.support_ = support_reweighted
         X_centered = data - self.location_
-        if _is_numpy_namespace(xp):
-            self.dist_ = np.sum(
-                np.dot(X_centered, self.get_precision()) * X_centered, 1
-            )
-        else:
-            self.dist_ = xp.sum(
-                (X_centered @ self.get_precision()) * X_centered, axis=1
-            )
+        self.dist_ = xp.sum((X_centered @ self.get_precision()) * X_centered, axis=1)
         return location_reweighted, covariance_reweighted, support_reweighted
