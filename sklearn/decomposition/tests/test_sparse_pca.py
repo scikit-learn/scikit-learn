@@ -192,6 +192,7 @@ def test_spca_n_components_(SPCA, n_components):
         assert model.n_components_ == n_features
 
 
+@pytest.mark.filterwarnings("ignore:Objective did not converge")
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("SPCA", (SparsePCA, MiniBatchSparsePCA))
 @pytest.mark.parametrize("method", ("lars", "cd"))

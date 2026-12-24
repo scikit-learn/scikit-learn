@@ -297,6 +297,7 @@ def test_dict_learning_split():
     assert_array_almost_equal(Xr, Xr2)
 
 
+@pytest.mark.filterwarnings("ignore:Objective did not converge")
 def test_dict_learning_online_shapes():
     rng = np.random.RandomState(0)
     n_components = 8
@@ -717,6 +718,7 @@ def test_update_dict():
     assert_allclose(newd_batch, newd_online)
 
 
+@pytest.mark.filterwarnings("ignore:Objective did not converge")
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize(
     "algorithm", ("lasso_lars", "lasso_cd", "lars", "threshold", "omp")
@@ -734,6 +736,7 @@ def test_sparse_encode_dtype_match(data_type, algorithm):
     assert code.dtype == data_type
 
 
+@pytest.mark.filterwarnings("ignore:Objective did not converge")
 @pytest.mark.parametrize(
     "algorithm", ("lasso_lars", "lasso_cd", "lars", "threshold", "omp")
 )
@@ -752,6 +755,7 @@ def test_sparse_encode_numerical_consistency(algorithm):
     assert_allclose(code_32, code_64, rtol=rtol)
 
 
+@pytest.mark.filterwarnings("ignore:Objective did not converge")
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize(
     "transform_algorithm", ("lasso_lars", "lasso_cd", "lars", "threshold", "omp")
@@ -771,6 +775,7 @@ def test_sparse_coder_dtype_match(data_type, transform_algorithm):
     assert code.dtype == data_type
 
 
+@pytest.mark.filterwarnings("ignore:Objective did not converge")
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("fit_algorithm", ("lars", "cd"))
 @pytest.mark.parametrize(
@@ -803,6 +808,7 @@ def test_dictionary_learning_dtype_match(
     assert dict_learner.transform(X.astype(data_type)).dtype == expected_type
 
 
+@pytest.mark.filterwarnings("ignore:Objective did not converge")
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("fit_algorithm", ("lars", "cd"))
 @pytest.mark.parametrize(
@@ -841,6 +847,7 @@ def test_minibatch_dictionary_learning_dtype_match(
     assert dict_learner._B.dtype == expected_type
 
 
+@pytest.mark.filterwarnings("ignore:Objective did not converge")
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("method", ("lars", "cd"))
 @pytest.mark.parametrize(
@@ -903,6 +910,7 @@ def test_dict_learning_numerical_consistency(method):
     assert np.count_nonzero(U_64 != 0.0) == np.count_nonzero(U_32 != 0.0)
 
 
+@pytest.mark.filterwarnings("ignore:Objective did not converge")
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("method", ("lars", "cd"))
 @pytest.mark.parametrize(
@@ -930,6 +938,7 @@ def test_dict_learning_online_dtype_match(data_type, expected_type, method):
     assert dictionary.dtype == expected_type
 
 
+@pytest.mark.filterwarnings("ignore:Objective did not converge")
 @pytest.mark.parametrize("method", ("lars", "cd"))
 def test_dict_learning_online_numerical_consistency(method):
     # verify numerically consistent among np.float32 and np.float64
