@@ -12,7 +12,6 @@ import warnings
 from numbers import Integral, Real
 
 import numpy as np
-from scipy import linalg
 from scipy.stats import chi2
 
 from sklearn.base import _fit_context
@@ -33,12 +32,6 @@ from sklearn.utils._array_api import (
 from sklearn.utils._param_validation import Interval
 from sklearn.utils.extmath import fast_logdet
 from sklearn.utils.validation import validate_data
-
-
-def _pinvh(covariance, xp):
-    if _is_numpy_namespace(xp):
-        return linalg.pinvh(covariance)
-    return xp.linalg.pinv(covariance)
 
 
 # Minimum Covariance Determinant
@@ -150,7 +143,7 @@ def _c_step(
         location = initial_estimates[0]
         covariance = initial_estimates[1]
         # run a special iteration for that case (to get an initial support_indices)
-        precision = _pinvh(covariance, xp)
+        precision = xp.linalg.pinv(covariance)
         X_centered = X - location
         dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
         # compute new estimates
@@ -165,7 +158,7 @@ def _c_step(
     # If the data already has singular covariance, calculate the precision,
     # as the loop below will not be entered.
     if np.isinf(det):
-        precision = _pinvh(covariance, xp)
+        precision = xp.linalg.pinv(covariance)
 
     previous_det = np.inf
     while det < previous_det and remaining_iterations > 0 and not np.isinf(det):
@@ -175,7 +168,7 @@ def _c_step(
         previous_det = det
         previous_support_indices = support_indices
         # compute a new support_indices from the full data set mahalanobis distances
-        precision = _pinvh(covariance, xp)
+        precision = xp.linalg.pinv(covariance)
         X_centered = X - location
         dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
         # compute new estimates
@@ -524,7 +517,7 @@ def fast_mcd(
             covariance = xp.reshape(xp.var(X[support]), (1, 1))
             location = xp.reshape(location, (1,))
             # get precision matrix in an optimized way
-            precision = _pinvh(covariance, xp)
+            precision = xp.linalg.pinv(covariance)
             dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
         else:
             support = xp.ones(n_samples, dtype=xp.bool, device=device)
@@ -532,7 +525,7 @@ def fast_mcd(
             location = xp.reshape(xp.mean(X), (1,))
             X_centered = X - location
             # get precision matrix in an optimized way
-            precision = _pinvh(covariance, xp)
+            precision = xp.linalg.pinv(covariance)
             dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
     # Starting FastMCD algorithm for p-dimensional case
     if (n_samples > 500) and (n_features > 1):
@@ -831,8 +824,7 @@ class MinCovDet(EmpiricalCovariance):
         random_state = check_random_state(self.random_state)
         n_samples, n_features = X.shape
         # check that the empirical covariance is full rank
-        svdvals = linalg.svdvals if _is_numpy_namespace(xp) else xp.linalg.svdvals
-        if not xp.all(svdvals(X.T @ X) > 1e-8):
+        if not xp.all(xp.linalg.svdvals(X.T @ X) > 1e-8):
             warnings.warn(
                 "The covariance matrix associated to your dataset is not full rank"
             )
@@ -849,7 +841,7 @@ class MinCovDet(EmpiricalCovariance):
                 X[raw_support], assume_centered=True
             )
             # get precision matrix in an optimized way
-            precision = _pinvh(raw_covariance, xp)
+            precision = xp.linalg.pinv(raw_covariance)
             raw_dist = xp.sum((X @ precision) * X, axis=1)
         self.raw_location_ = raw_location
         self.raw_covariance_ = raw_covariance
