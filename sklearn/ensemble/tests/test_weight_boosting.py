@@ -1,6 +1,7 @@
 """Testing for the boost module (sklearn.ensemble.boost)."""
 
 import re
+import warnings
 
 import numpy as np
 import pytest
@@ -265,6 +266,28 @@ def test_sample_weights_infinite():
     clf = AdaBoostClassifier(n_estimators=30, learning_rate=23.0)
     with pytest.warns(UserWarning, match=msg):
         clf.fit(iris.data, iris.target)
+
+
+def test_adaboost_classifier_no_numpy_runtime_warning():
+    """Check that fitting AdaBoostClassifier raises no numpy RuntimeWarning.
+
+    Zero sample weights are valid and should not warn about log(0). Sample weights
+    that overflow should only raise the dedicated UserWarning.
+    """
+    sample_weight = np.ones(iris.target.shape)
+    sample_weight[::2] = 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        AdaBoostClassifier(n_estimators=3).fit(
+            iris.data, iris.target, sample_weight=sample_weight
+        )
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        AdaBoostClassifier(n_estimators=30, learning_rate=23.0).fit(
+            iris.data, iris.target
+        )
+    assert [w.category for w in record] == [UserWarning]
 
 
 @pytest.mark.parametrize(

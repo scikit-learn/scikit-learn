@@ -1,0 +1,3 @@
+- :class:`ensemble.AdaBoostClassifier` no longer raises a numpy `RuntimeWarning`
+  "divide by zero encountered in log" when fitted with zero sample weights.
+  By :user:`Christian Lorentzen <lorentzenchr>`.
