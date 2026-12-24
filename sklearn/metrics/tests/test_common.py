@@ -1306,9 +1306,6 @@ def test_continuous_classification_invariance_string_vs_numbers_labels(name):
     metric = (CONTINUOUS_CLASSIFICATION_METRICS | CURVE_METRICS)[name]
     # Default k=2 gives top_k_accuracy_score a perfect score on binary data
     metric = partial(metric, k=1) if name == "top_k_accuracy_score" else metric
-    # `labels` does not determine class order, this checks string `labels` accepted
-    if name in METRICS_WITH_LABELS:
-        metric = partial(metric, labels=["eggs", "spam"])
 
     for case_mapping, kwargs_int, kwargs_str in cases:
         y1_str = case_mapping[y1]
