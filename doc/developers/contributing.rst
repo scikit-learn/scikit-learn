@@ -1026,7 +1026,7 @@ additional packages:
                 polars scikit-image packaging seaborn \
                 sphinxext-opengraph sphinx-copybutton plotly pooch \
                 pydata-sphinx-theme sphinx-design \
-                sphinx-remove-toctrees
+                sphinx-remove-toctrees intersphinx-registry
 
 To build the documentation, you need to be in the ``doc`` folder:
 
