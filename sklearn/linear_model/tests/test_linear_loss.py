@@ -14,8 +14,11 @@ from scipy.special import logit
 from sklearn import config_context
 from sklearn._loss.loss import (
     HalfBinomialLoss,
+    HalfBinomialLossArrayAPI,
     HalfMultinomialLoss,
+    HalfMultinomialLossArrayAPI,
     HalfPoissonLoss,
+    HalfPoissonLossArrayAPI,
 )
 from sklearn.datasets import make_low_rank_matrix
 from sklearn.linear_model._linear_loss import (
@@ -25,6 +28,7 @@ from sklearn.linear_model._linear_loss import (
 )
 from sklearn.utils._array_api import (
     _convert_to_numpy,
+    array_device,
     yield_namespace_device_dtype_combinations,
 )
 from sklearn.utils._testing import _array_api_for_tests
@@ -513,6 +517,134 @@ def test_multinomial_hessian_3_classes(sample_weight, global_random_seed):
     )
     assert_allclose(hess_expected, hess_expected.T)
     assert_allclose(hess, hess_expected)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize(
+    "base_loss, array_api_loss, flatten_coef",
+    [
+        (HalfBinomialLoss, HalfBinomialLossArrayAPI, False),
+        (HalfPoissonLoss, HalfPoissonLossArrayAPI, False),
+        (HalfMultinomialLoss, HalfMultinomialLossArrayAPI, False),
+        (HalfMultinomialLoss, HalfMultinomialLossArrayAPI, True),
+    ],
+)
+@pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("use_sample_weight", [False, True])
+@pytest.mark.parametrize("l2_reg_strength", [0.0, 0.5])
+@pytest.mark.parametrize("use_raw_prediction", [False, True])
+def test_gradient_hessian_array_api(
+    array_namespace,
+    device_name,
+    dtype_name,
+    base_loss,
+    array_api_loss,
+    flatten_coef,
+    fit_intercept,
+    use_sample_weight,
+    l2_reg_strength,
+    use_raw_prediction,
+):
+    """Match the Cython-backed gradient and full Hessian, including cross blocks."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    loss_kwargs = {"n_classes": 3} if base_loss is HalfMultinomialLoss else {}
+    loss = LinearModelLoss(base_loss(**loss_kwargs), fit_intercept=fit_intercept)
+    X, y, coef = random_X_y_coef(loss, n_samples=15, n_features=4)
+    X, y, coef = (a.astype(dtype_name) for a in (X, y, coef))
+    if flatten_coef:
+        coef = coef.ravel(order="F")
+    sample_weight = (
+        np.linspace(0, 2, num=X.shape[0], dtype=X.dtype) if use_sample_weight else None
+    )
+    with config_context(array_api_dispatch=False):
+        raw_prediction = (
+            loss.weight_intercept_raw(coef, X)[2] if use_raw_prediction else None
+        )
+        expected_grad, expected_hess, expected_warning = loss.gradient_hessian(
+            coef,
+            X,
+            y,
+            sample_weight=sample_weight,
+            l2_reg_strength=l2_reg_strength,
+            raw_prediction=raw_prediction,
+        )
+
+    loss_xp = LinearModelLoss(
+        array_api_loss(**loss_kwargs, xp=xp, device=device),
+        fit_intercept=fit_intercept,
+    )
+    X_xp = xp.asarray(X, device=device)
+    with config_context(array_api_dispatch=True):
+        grad, hess, warning = loss_xp.gradient_hessian(
+            xp.asarray(coef, device=device),
+            X_xp,
+            xp.asarray(y, device=device),
+            sample_weight=(
+                xp.asarray(sample_weight, device=device) if use_sample_weight else None
+            ),
+            l2_reg_strength=l2_reg_strength,
+            raw_prediction=(
+                xp.asarray(raw_prediction, device=device)
+                if use_raw_prediction
+                else None
+            ),
+        )
+        assert array_device(grad) == array_device(hess) == array_device(X_xp)
+
+    assert not expected_warning
+    assert warning == expected_warning
+    rtol = 1e-5 if X.dtype == np.float32 else 1e-12
+    atol = 1e-7 if X.dtype == np.float32 else 1e-14
+    for actual, expected in ((grad, expected_grad), (hess, expected_hess)):
+        assert type(actual) is type(X_xp)
+        assert actual.dtype == X_xp.dtype
+        assert actual.shape == expected.shape
+        assert_allclose(_convert_to_numpy(actual, xp), expected, rtol=rtol, atol=atol)
+    assert_allclose(
+        _convert_to_numpy(hess, xp), _convert_to_numpy(hess.T, xp), atol=atol
+    )
+
+
+@pytest.mark.parametrize(
+    "sample_weight",
+    [
+        pytest.param([-1.0, -2.0, 0.5, 0.25], id="mixed-sign"),
+        pytest.param([-1.0, -2.0, -2.0, -1.0], id="all-negative"),
+    ],
+)
+def test_gradient_hessian_array_api_negative_weight_sum(sample_weight):
+    """Match unregularized NumPy derivatives with a negative total weight."""
+    xp, device = _array_api_for_tests("array_api_strict", "device1", "float64")
+    X = np.array([[-2.0, 1.0], [-1.0, -1.0], [1.0, -1.0], [2.0, 1.0]])
+    y = np.array([0.0, 1.0, 0.0, 1.0])
+    coef = np.array([0.3, 0.1, -0.5])
+    sample_weight = np.asarray(sample_weight)
+
+    loss = LinearModelLoss(HalfBinomialLoss(), fit_intercept=True)
+    with config_context(array_api_dispatch=False):
+        expected_grad, expected_hess, expected_warning = loss.gradient_hessian(
+            coef, X, y, sample_weight=sample_weight
+        )
+
+    loss_xp = LinearModelLoss(
+        HalfBinomialLossArrayAPI(xp=xp, device=device), fit_intercept=True
+    )
+    with config_context(array_api_dispatch=True):
+        grad, hess, warning = loss_xp.gradient_hessian(
+            xp.asarray(coef, device=device),
+            xp.asarray(X, device=device),
+            xp.asarray(y, device=device),
+            sample_weight=xp.asarray(sample_weight, device=device),
+        )
+
+    assert_allclose(_convert_to_numpy(grad, xp), expected_grad, rtol=1e-12, atol=1e-14)
+    assert not expected_warning
+    assert warning == expected_warning
+    assert hess is not None
+    assert_allclose(_convert_to_numpy(hess, xp), expected_hess, rtol=1e-12, atol=1e-14)
 
 
 def test_linear_loss_gradient_hessian_raises_wrong_out_parameters():
