@@ -25,6 +25,7 @@ from sklearn.datasets import (
 from sklearn.decomposition import PCA
 from sklearn.exceptions import (
     ConvergenceWarning,
+    EfficiencyWarning,
     EstimatorCheckFailedWarning,
     SkipTestWarning,
 )
@@ -674,6 +675,7 @@ def test_check_set_params():
         check_set_params("test", ModifiesValueInsteadOfRaisingError())
 
     with warnings.catch_warnings(record=True) as records:
+        warnings.simplefilter("always")
         check_set_params("test", RaisesErrorInSetParams())
     assert UserWarning in [rec.category for rec in records]
 
@@ -838,6 +840,8 @@ def test_check_estimator_not_fail_fast():
 # automatically detected by pytest-run-parallel shallow AST inspection, so we
 # need to mark the test function as thread-unsafe.
 @_mark_thread_unsafe_if_pytest_imported
+# The checks raise various UserWarning, among them ConvergenceWarning.
+@ignore_warnings(category=UserWarning)
 def test_check_estimator():
     # tests that the estimator actually fails on "bad" estimators.
     # not a complete test of all checks, which are very extensive.
@@ -1038,6 +1042,7 @@ def test_check_no_attributes_set_in_init():
 # automatically detected by pytest-run-parallel shallow AST inspection, so we
 # need to mark the test function as thread-unsafe.
 @_mark_thread_unsafe_if_pytest_imported
+@ignore_warnings(category=EfficiencyWarning)
 def test_check_estimator_pairwise():
     # check that check_estimator() works on estimator with _pairwise
     # kernel or metric
@@ -1444,6 +1449,7 @@ def test_xfail_count_with_no_fast_fail():
     # This is to make sure we test a class that has some expected failures
     assert len(expected_failed_checks) > 0
     with warnings.catch_warnings(record=True) as records:
+        warnings.simplefilter("always")
         logs = check_estimator(
             est,
             expected_failed_checks=expected_failed_checks,
@@ -1564,6 +1570,7 @@ def test_check_requires_y_none():
         check_requires_y_none("estimator", EstimatorWithWrongError())
 
 
+@ignore_warnings(category=UserWarning)
 def test_non_deterministic_estimator_skip_tests():
     # check estimators with non_deterministic tag set to True
     # will skip certain tests, refer to issue #22313 for details
@@ -1647,6 +1654,7 @@ def test_decision_proba_tie_ranking():
     check_decision_proba_consistency("SGDClassifier", estimator)
 
 
+@ignore_warnings(category=UserWarning)
 def test_yield_all_checks_legacy():
     # Test that _yield_all_checks with legacy=True returns more checks.
     estimator = MinimalClassifier()

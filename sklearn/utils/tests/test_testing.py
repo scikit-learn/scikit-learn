@@ -1117,6 +1117,9 @@ def check_warnings_as_errors(warning_info, warnings_as_errors):
             )
     if warning_info.action == "ignore":
         with warnings.catch_warnings(record=True) as record:
+            if not warnings_as_errors:
+                # Do not depend on the warning filters of the session.
+                warnings.simplefilter("always")
             message = warning_info.message
             # Special treatment when regex is used
             if "Pyarrow" in message:

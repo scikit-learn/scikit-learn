@@ -433,6 +433,7 @@ def test_estimator_html_repr_unfitted_vs_fitted():
     assert "<span>Fitted</span>" in estimator_html_repr(estimator)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize(
     "estimator",
     [
