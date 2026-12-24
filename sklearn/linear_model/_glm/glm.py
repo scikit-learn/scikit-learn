@@ -54,10 +54,10 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
 
     GLMs based on a reproductive Exponential Dispersion Model (EDM) aim at fitting and
     predicting the mean of the target y as y_pred=h(X*w) with coefficients w.
-    Therefore, the fit minimizes the following objective function with L2 priors as
-    regularizer::
+    Therefore, the fit minimizes the following objective function with an Elastic-Net
+    penalty as regularizer::
 
-        1/(2*sum(s_i)) * sum(s_i * deviance(y_i, h(x_i*w))
+        1/(2*sum(s_i)) * sum(s_i * deviance(y_i, h(x_i*w)))
         + alpha * l1_ratio ||w||_1 + 1/2 * alpha * (1 - l1_ratio) * ||w||_2^2
 
     with inverse link function h, s=sample_weight and per observation (unit) deviance
@@ -98,7 +98,7 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
         Specifies if a constant (a.k.a. bias or intercept) should be
         added to the linear predictor (`X @ coef + intercept`).
 
-    solver : {'auto', 'lbfgs', 'newton-cd', 'newton-cd-gram' 'newton-cg', \
+    solver : {'auto', 'lbfgs', 'newton-cd', 'newton-cd-gram', 'newton-cg', \
             'newton-cholesky'}, default='auto'
         Algorithm to use in the optimization problem:
 
@@ -164,6 +164,7 @@ class _GeneralizedLinearRegressor(RegressorMixin, BaseEstimator):
            solver            l1_ratio
            ================= ========================
            'lbfgs'           l1_ratio=0
+           'newton-cd'       0<=l1_ratio<=1
            'newton-cd-gram'  0<=l1_ratio<=1
            'newton-cg'       l1_ratio=0
            'newton-cholesky' l1_ratio=0
@@ -670,7 +671,7 @@ class PoissonRegressor(_GeneralizedLinearRegressor):
         Specifies if a constant (a.k.a. bias or intercept) should be
         added to the linear predictor (`X @ coef + intercept`).
 
-    solver : {'auto', 'lbfgs', 'newton-cd', 'newton-cd-gram' 'newton-cg', \
+    solver : {'auto', 'lbfgs', 'newton-cd', 'newton-cd-gram', 'newton-cg', \
             'newton-cholesky'}, default='auto'
         Algorithm to use in the optimization problem:
 
@@ -736,6 +737,7 @@ class PoissonRegressor(_GeneralizedLinearRegressor):
            solver            l1_ratio
            ================= ========================
            'lbfgs'           l1_ratio=0
+           'newton-cd'       0<=l1_ratio<=1
            'newton-cd-gram'  0<=l1_ratio<=1
            'newton-cg'       l1_ratio=0
            'newton-cholesky' l1_ratio=0
@@ -882,7 +884,7 @@ class GammaRegressor(_GeneralizedLinearRegressor):
         Specifies if a constant (a.k.a. bias or intercept) should be
         added to the linear predictor (`X @ coef + intercept`).
 
-    solver : {'auto', 'lbfgs', 'newton-cd', 'newton-cd-gram' 'newton-cg', \
+    solver : {'auto', 'lbfgs', 'newton-cd', 'newton-cd-gram', 'newton-cg', \
             'newton-cholesky'}, default='auto'
         Algorithm to use in the optimization problem:
 
@@ -948,6 +950,7 @@ class GammaRegressor(_GeneralizedLinearRegressor):
            solver            l1_ratio
            ================= ========================
            'lbfgs'           l1_ratio=0
+           'newton-cd'       0<=l1_ratio<=1
            'newton-cd-gram'  0<=l1_ratio<=1
            'newton-cg'       l1_ratio=0
            'newton-cholesky' l1_ratio=0
@@ -1115,7 +1118,7 @@ class TweedieRegressor(_GeneralizedLinearRegressor):
         - 'log' for ``power > 0``, e.g. for Poisson, Gamma and Inverse Gaussian
           distributions
 
-    solver : {'auto', 'lbfgs', 'newton-cd', 'newton-cd-gram' 'newton-cg', \
+    solver : {'auto', 'lbfgs', 'newton-cd', 'newton-cd-gram', 'newton-cg', \
             'newton-cholesky'}, default='auto'
         Algorithm to use in the optimization problem:
 
@@ -1181,6 +1184,7 @@ class TweedieRegressor(_GeneralizedLinearRegressor):
            solver            l1_ratio
            ================= ========================
            'lbfgs'           l1_ratio=0
+           'newton-cd'       0<=l1_ratio<=1
            'newton-cd-gram'  0<=l1_ratio<=1
            'newton-cg'       l1_ratio=0
            'newton-cholesky' l1_ratio=0
