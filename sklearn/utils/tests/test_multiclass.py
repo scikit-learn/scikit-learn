@@ -517,6 +517,15 @@ def test_type_of_target():
             type_of_target(example)
 
 
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+def test_type_of_target_non_finite_only_raises_error(value):
+    """Check that non-finite values raise an error without any additional warning."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="Input contains (NaN|infinity)"):
+            type_of_target([value, 1.0, 2.0])
+
+
 def test_type_of_target_pandas_sparse():
     pd = pytest.importorskip("pandas")
 

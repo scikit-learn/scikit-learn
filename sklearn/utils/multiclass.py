@@ -410,7 +410,9 @@ def type_of_target(y, input_name="", raise_unknown=False):
     if xp.isdtype(y.dtype, "real floating"):
         # [.1, .2, 3] or [[.1, .2, 3]] or [[1., .2]] and not [1., 2., 3.]
         data = y.data if issparse(y) else y
-        integral_data = xp.astype(data, xp.int64)
+        # Non-finite values cannot be cast to integers. They are detected below.
+        with np.errstate(invalid="ignore"):
+            integral_data = xp.astype(data, xp.int64)
         # conversion back to the original float dtype of y is required to
         # satisfy array-api-strict which does not allow a comparison between
         # arrays having different dtypes.
