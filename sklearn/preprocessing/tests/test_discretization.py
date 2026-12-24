@@ -140,6 +140,8 @@ def test_invalid_n_bins_array():
         est.fit_transform(X)
 
 
+# With sample_weight=[0, 1, 3, 1], some bins are removed.
+@pytest.mark.filterwarnings("ignore:Bins whose width are too small")
 @pytest.mark.parametrize(
     "strategy, quantile_method, expected, sample_weight",
     [
@@ -460,6 +462,8 @@ def test_overwrite():
     assert_array_equal(Xinv, np.array([[0.5], [1.5], [2.5], [2.5]]))
 
 
+# KMeans additionally warns about the number of distinct clusters.
+@pytest.mark.filterwarnings("ignore:Number of distinct clusters")
 @pytest.mark.parametrize(
     "strategy, expected_bin_edges, quantile_method",
     [
@@ -600,7 +604,7 @@ def test_kbinsdiscretizer_subsample_default():
     # Since the size of X is small (< 2e5), subsampling will not take place.
     X = np.array([-2, 1.5, -4, -1]).reshape(-1, 1)
     kbd_default = KBinsDiscretizer(
-        n_bins=10,
+        n_bins=4,
         encode="ordinal",
         strategy="quantile",
         quantile_method="averaged_inverted_cdf",
