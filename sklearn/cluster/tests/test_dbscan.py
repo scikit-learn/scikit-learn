@@ -248,6 +248,17 @@ def test_dbscan_metric_params():
     assert_array_equal(labels_1, labels_4)
 
 
+@pytest.mark.parametrize("metric_params", [None, {"p": None}])
+def test_dbscan_minkowski_default_p(metric_params):
+    reference = DBSCAN(metric="euclidean", eps=0.8, min_samples=10).fit(X)
+    model = DBSCAN(
+        metric="minkowski", metric_params=metric_params, eps=0.8, min_samples=10
+    ).fit(X)
+
+    assert_array_equal(model.core_sample_indices_, reference.core_sample_indices_)
+    assert_array_equal(model.labels_, reference.labels_)
+
+
 def test_dbscan_balltree():
     # Tests the DBSCAN algorithm with balltree for neighbor calculation.
     eps = 0.8
