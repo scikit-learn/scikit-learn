@@ -764,7 +764,9 @@ def test_cross_val_score_score_func():
         _score_func_args.append((y_test, y_predict))
         return 1.0
 
-    with warnings.catch_warnings(record=True):
+    with warnings.catch_warnings():
+        # The least populated class in y has only 2 members.
+        warnings.simplefilter("ignore", UserWarning)
         scoring = make_scorer(score_func)
         score = cross_val_score(clf, X, y, scoring=scoring, cv=3)
     assert_array_equal(score, [1.0, 1.0, 1.0])
@@ -815,6 +817,7 @@ def test_cross_val_score_with_score_func_regression():
     assert_array_almost_equal(ev_scores, [0.94, 0.97, 0.97, 0.99, 0.92], 2)
 
 
+@pytest.mark.filterwarnings("ignore:The groups parameter is ignored by StratifiedKFold")
 @pytest.mark.parametrize("coo_container", COO_CONTAINERS)
 def test_permutation_score(coo_container):
     iris = load_iris()
@@ -1082,6 +1085,7 @@ def test_cross_val_predict(coo_container):
         )
 
 
+@pytest.mark.filterwarnings("ignore:Number of classes in training fold")
 @skip_if_use_threading_backend_with_high_parallelism
 def test_cross_val_predict_decision_function_shape():
     X, y = make_classification(n_classes=2, n_samples=50, random_state=0)
@@ -1091,7 +1095,9 @@ def test_cross_val_predict_decision_function_shape():
 
     X, y = load_iris(return_X_y=True)
 
-    preds = cross_val_predict(LogisticRegression(), X, y, method="decision_function")
+    preds = cross_val_predict(
+        LogisticRegression(max_iter=1000), X, y, method="decision_function"
+    )
     assert preds.shape == (150, 3)
 
     # This specifically tests imbalanced splits for binary
@@ -1139,7 +1145,9 @@ def test_cross_val_predict_predict_proba_shape():
 
     X, y = load_iris(return_X_y=True)
 
-    preds = cross_val_predict(LogisticRegression(), X, y, method="predict_proba")
+    preds = cross_val_predict(
+        LogisticRegression(max_iter=1000), X, y, method="predict_proba"
+    )
     assert preds.shape == (150, 3)
 
 
@@ -1151,7 +1159,9 @@ def test_cross_val_predict_predict_log_proba_shape():
 
     X, y = load_iris(return_X_y=True)
 
-    preds = cross_val_predict(LogisticRegression(), X, y, method="predict_log_proba")
+    preds = cross_val_predict(
+        LogisticRegression(max_iter=1000), X, y, method="predict_log_proba"
+    )
     assert preds.shape == (150, 3)
 
 
@@ -1189,13 +1199,13 @@ def test_cross_val_predict_input_types(coo_container):
 
     # test with X and y as list and non empty method
     predictions = cross_val_predict(
-        LogisticRegression(),
+        LogisticRegression(max_iter=1000),
         X.tolist(),
         y.tolist(),
         method="decision_function",
     )
     predictions = cross_val_predict(
-        LogisticRegression(),
+        LogisticRegression(max_iter=1000),
         X,
         y.tolist(),
         method="decision_function",
@@ -1209,6 +1219,9 @@ def test_cross_val_predict_input_types(coo_container):
     assert_array_equal(predictions.shape, (150,))
 
 
+# One class has a single member on purpose.
+@pytest.mark.filterwarnings("ignore:The least populated class in y has only")
+@pytest.mark.filterwarnings("ignore:Number of classes in training fold")
 def test_cross_val_predict_unbalanced():
     X, y = make_classification(
         n_samples=100,
@@ -1931,6 +1944,8 @@ def test_cross_val_predict_with_method():
     check_cross_val_predict_with_method_multiclass(LogisticRegression())
 
 
+# predict_log_proba computes log(0) for classes with zero probability.
+@pytest.mark.filterwarnings("ignore:divide by zero encountered in log:RuntimeWarning")
 def test_cross_val_predict_method_checking():
     # Regression test for issue #9639. Tests that cross_val_predict does not
     # check estimator methods (e.g. predict_proba) before fitting
@@ -1946,7 +1961,7 @@ def test_gridsearchcv_cross_val_predict_with_method():
     iris = load_iris()
     X, y = iris.data, iris.target
     X, y = shuffle(X, y, random_state=0)
-    est = GridSearchCV(LogisticRegression(), {"alpha": [0.1, 1]}, cv=2)
+    est = GridSearchCV(LogisticRegression(max_iter=1000), {"alpha": [0.1, 1]}, cv=2)
     for method in ["decision_function", "predict_proba", "predict_log_proba"]:
         check_cross_val_predict_multiclass(est, X, y, method)
 
@@ -2045,6 +2060,9 @@ def get_expected_predictions(X, y, cv, classes, est, method):
     return expected_predictions
 
 
+# The folds contain only a subset of the classes on purpose.
+@pytest.mark.filterwarnings("ignore:Number of classes in training fold")
+@pytest.mark.filterwarnings("ignore:lbfgs failed to converge")
 def test_cross_val_predict_class_subset():
     X = np.arange(200).reshape(100, 2)
     y = np.array([x // 10 for x in range(100)])
@@ -2147,7 +2165,7 @@ def test_fit_and_score_working():
         estimator=clf,
         X=X,
         y=y,
-        scorer=dict(),
+        scorer=make_scorer(accuracy_score),
         train=train,
         test=test,
         verbose=0,
