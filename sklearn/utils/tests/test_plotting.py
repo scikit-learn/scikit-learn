@@ -179,19 +179,21 @@ def test_validate_from_cv_results_params(pyplot, params, err_msg):
 
 
 @pytest.mark.parametrize(
-    "curve_legend_metric, curve_name, expected_label",
+    "curve_legend_metric, curve_name, std, expected_label",
     [
-        (0.85, None, "AUC = 0.85"),
-        (None, "Model A", "Model A"),
-        (0.95, "Random Forest", "Random Forest (AUC = 0.95)"),
-        (None, None, None),
+        (0.85, None, None, "AUC = 0.85"),
+        (None, "Model A", None, "Model A"),
+        (0.95, "Random Forest", None, "Random Forest (AUC = 0.95)"),
+        (None, None, None, None),
+        (0.8, None, 0.1, "AUC = 0.80 +/- 0.10"),
+        (0.8, "Model A", 0.1, "Model A (AUC = 0.80 +/- 0.10)"),
     ],
 )
-def test_get_legend_label(curve_legend_metric, curve_name, expected_label):
+def test_get_legend_label(curve_legend_metric, curve_name, std, expected_label):
     """Check `_get_legend_label` returns the correct label."""
     legend_metric_name = "AUC"
     label = _BinaryClassifierCurveDisplayMixin._get_legend_label(
-        curve_legend_metric, curve_name, legend_metric_name
+        curve_legend_metric, curve_name, legend_metric_name, std=std
     )
     assert label == expected_label
 
@@ -203,16 +205,16 @@ def test_validate_curve_kwargs_deprecate_kwargs(curve_kwargs, kwargs):
     """Check `_validate_curve_kwargs` deprecates kwargs correctly."""
     n_curves = 1
     name = None
-    legend_metric = {"mean": 0.8, "std": 0.1}
-    legend_metric_name = "AUC"
+    metric = [0.8]
+    metric_name = "AUC"
 
     if curve_kwargs and kwargs:
         with pytest.raises(ValueError, match="Cannot provide both `curve_kwargs`"):
             _BinaryClassifierCurveDisplayMixin._validate_curve_kwargs(
                 n_curves,
                 name,
-                legend_metric,
-                legend_metric_name,
+                metric,
+                metric_name,
                 curve_kwargs,
                 **kwargs,
             )
@@ -221,29 +223,29 @@ def test_validate_curve_kwargs_deprecate_kwargs(curve_kwargs, kwargs):
             _BinaryClassifierCurveDisplayMixin._validate_curve_kwargs(
                 n_curves,
                 name,
-                legend_metric,
-                legend_metric_name,
+                metric,
+                metric_name,
                 curve_kwargs,
                 **kwargs,
             )
     else:
         # No warning or error should be raised
         _BinaryClassifierCurveDisplayMixin._validate_curve_kwargs(
-            n_curves, name, legend_metric, legend_metric_name, curve_kwargs, **kwargs
+            n_curves, name, metric, metric_name, curve_kwargs, **kwargs
         )
 
 
 def test_validate_curve_kwargs_error():
     """Check `_validate_curve_kwargs` performs parameter validation correctly."""
     n_curves = 3
-    legend_metric = {"mean": 0.8, "std": 0.1}
-    legend_metric_name = "AUC"
+    metric = [0.7, 0.8, 0.9]
+    metric_name = "AUC"
     with pytest.raises(ValueError, match="`curve_kwargs` must be None"):
         _BinaryClassifierCurveDisplayMixin._validate_curve_kwargs(
             n_curves=n_curves,
             name=None,
-            legend_metric=legend_metric,
-            legend_metric_name=legend_metric_name,
+            metric=metric,
+            metric_name=metric_name,
             curve_kwargs=[{"alpha": 1.0}],
         )
     with pytest.raises(ValueError, match="To avoid labeling individual curves"):
@@ -251,35 +253,31 @@ def test_validate_curve_kwargs_error():
         _BinaryClassifierCurveDisplayMixin._validate_curve_kwargs(
             n_curves=n_curves,
             name=name,
-            legend_metric=legend_metric,
-            legend_metric_name=legend_metric_name,
+            metric=metric,
+            metric_name=metric_name,
             curve_kwargs=None,
         )
         _BinaryClassifierCurveDisplayMixin._validate_curve_kwargs(
             n_curves=n_curves,
             name=name,
-            legend_metric=legend_metric,
-            legend_metric_name=legend_metric_name,
+            metric=metric,
+            metric_name=metric_name,
             curve_kwargs={"alpha": 1.0},
         )
 
 
 @pytest.mark.parametrize("name", [None, "curve_name", ["curve_name"]])
-@pytest.mark.parametrize(
-    "legend_metric", [{"mean": 0.8, "std": 0.2}, {"mean": None, "std": None}]
-)
-@pytest.mark.parametrize("legend_metric_name", ["AUC", "AP"])
+@pytest.mark.parametrize("metric", [[0.6, 0.8, 1.0], None])
+@pytest.mark.parametrize("metric_name", ["AUC", "AP"])
 @pytest.mark.parametrize("curve_kwargs", [None, {"color": "red"}])
-def test_validate_curve_kwargs_single_legend(
-    name, legend_metric, legend_metric_name, curve_kwargs
-):
+def test_validate_curve_kwargs_single_legend(name, metric, metric_name, curve_kwargs):
     """Check `_validate_curve_kwargs` returns correct kwargs for single legend entry."""
     n_curves = 3
     curve_kwargs_out = _BinaryClassifierCurveDisplayMixin._validate_curve_kwargs(
         n_curves=n_curves,
         name=name,
-        legend_metric=legend_metric,
-        legend_metric_name=legend_metric_name,
+        metric=metric,
+        metric_name=metric_name,
         curve_kwargs=curve_kwargs,
     )
 
@@ -291,11 +289,11 @@ def test_validate_curve_kwargs_single_legend(
         name = name[0]
     if name is not None:
         expected_label = name
-        if legend_metric["mean"] is not None:
-            expected_label = expected_label + f" ({legend_metric_name} = 0.80 +/- 0.20)"
+        if metric is not None:
+            expected_label = expected_label + f" ({metric_name} = 0.80 +/- 0.16)"
     # `name` is None
-    elif legend_metric["mean"] is not None:
-        expected_label = f"{legend_metric_name} = 0.80 +/- 0.20"
+    elif metric is not None:
+        expected_label = f"{metric_name} = 0.80 +/- 0.16"
 
     assert curve_kwargs_out[0]["label"] == expected_label
     # All remaining curves should have None as "label"
@@ -309,19 +307,17 @@ def test_validate_curve_kwargs_single_legend(
 
 
 @pytest.mark.parametrize("name", [None, "curve_name", ["one", "two", "three"]])
-@pytest.mark.parametrize(
-    "legend_metric", [{"metric": [1.0, 1.0, 1.0]}, {"metric": [None, None, None]}]
-)
-@pytest.mark.parametrize("legend_metric_name", ["AUC", "AP"])
-def test_validate_curve_kwargs_multi_legend(name, legend_metric, legend_metric_name):
+@pytest.mark.parametrize("metric", [[1.0, 1.0, 1.0], None])
+@pytest.mark.parametrize("metric_name", ["AUC", "AP"])
+def test_validate_curve_kwargs_multi_legend(name, metric, metric_name):
     """Check `_validate_curve_kwargs` returns correct kwargs for multi legend entry."""
     n_curves = 3
     curve_kwargs = [{"color": "red"}, {"color": "yellow"}, {"color": "blue"}]
     curve_kwargs_out = _BinaryClassifierCurveDisplayMixin._validate_curve_kwargs(
         n_curves=n_curves,
         name=name,
-        legend_metric=legend_metric,
-        legend_metric_name=legend_metric_name,
+        metric=metric,
+        metric_name=metric_name,
         curve_kwargs=curve_kwargs,
     )
 
@@ -331,18 +327,18 @@ def test_validate_curve_kwargs_multi_legend(name, legend_metric, legend_metric_n
     expected_labels = [None, None, None]
     if isinstance(name, str):
         expected_labels = "curve_name"
-        if legend_metric["metric"][0] is not None:
-            expected_labels = expected_labels + f" ({legend_metric_name} = 1.00)"
+        if metric is not None:
+            expected_labels = expected_labels + f" ({metric_name} = 1.00)"
         expected_labels = [expected_labels] * n_curves
-    elif isinstance(name, list) and legend_metric["metric"][0] is None:
+    elif isinstance(name, list) and metric is None:
         expected_labels = name
-    elif isinstance(name, list) and legend_metric["metric"][0] is not None:
+    elif isinstance(name, list) and metric is not None:
         expected_labels = [
-            f"{name_single} ({legend_metric_name} = 1.00)" for name_single in name
+            f"{name_single} ({metric_name} = 1.00)" for name_single in name
         ]
     # `name` is None
-    elif legend_metric["metric"][0] is not None:
-        expected_labels = [f"{legend_metric_name} = 1.00"] * n_curves
+    elif metric is not None:
+        expected_labels = [f"{metric_name} = 1.00"] * n_curves
 
     for idx, expected_label in enumerate(expected_labels):
         assert curve_kwargs_out[idx]["label"] == expected_label
@@ -358,8 +354,8 @@ def test_validate_curve_kwargs_default_kwargs(n_curves, curve_kwargs):
     curve_kwargs_out = _BinaryClassifierCurveDisplayMixin._validate_curve_kwargs(
         n_curves=n_curves,
         name="test",
-        legend_metric={"mean": 0.8, "std": 0.2},
-        legend_metric_name="metric",
+        metric=None,
+        metric_name="metric",
         curve_kwargs=curve_kwargs,
         default_curve_kwargs={"color": "blue"},
         default_multi_curve_kwargs={"alpha": 0.7, "linestyle": "--", "color": "green"},
