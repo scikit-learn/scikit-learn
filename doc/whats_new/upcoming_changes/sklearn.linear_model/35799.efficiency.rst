@@ -1,0 +1,10 @@
+- Coordinate descent with gap safe screening rules now stops as soon as the duality
+  gap, computed at least every 10th iteration, is smaller or equal to `tol`. Before,
+  it additionally required small coefficient updates. This concerns
+  :class:`linear_model.Lasso`, :class:`linear_model.ElasticNet`, their multi-task and
+  CV variants, and the solvers `"newton-cd"` and `"newton-cd-gram"` of
+  :class:`linear_model.LogisticRegression`, :class:`linear_model.PoissonRegressor`,
+  :class:`linear_model.GammaRegressor` and :class:`linear_model.TweedieRegressor`.
+  It mainly speeds up fits on data with many features and sparse solutions. Results
+  can change within the tolerance `tol`.
+  By :user:`Christian Lorentzen <lorentzenchr>`.
