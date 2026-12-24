@@ -147,7 +147,13 @@ def _c_step(
         X_centered = X - location
         dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
         # compute new estimates
-        support_indices = xpx.argpartition(dist, n_support - 1, xp=xp)[:n_support]
+        # TODO: use `xpx.argpartition` for all namespaces once
+        # https://github.com/data-apis/array-api-extra/pull/1162 is released and
+        # the vendored array-api-extra is updated.
+        if _is_numpy_namespace(xp):
+            support_indices = np.argpartition(dist, n_support - 1)[:n_support]
+        else:
+            support_indices = xp.argsort(dist)[:n_support]
 
     X_support = xp.take(X, support_indices, axis=0)
     location = xp.mean(X_support, axis=0)
@@ -172,7 +178,11 @@ def _c_step(
         X_centered = X - location
         dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
         # compute new estimates
-        support_indices = xpx.argpartition(dist, n_support - 1, xp=xp)[:n_support]
+        # TODO: use `xpx.argpartition` for all namespaces, see above.
+        if _is_numpy_namespace(xp):
+            support_indices = np.argpartition(dist, n_support - 1)[:n_support]
+        else:
+            support_indices = xp.argsort(dist)[:n_support]
         X_support = xp.take(X, support_indices, axis=0)
         location = xp.mean(X_support, axis=0)
         covariance = cov_computation_method(X_support)
