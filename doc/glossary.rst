@@ -1951,7 +1951,7 @@ See concept :term:`sample property`.
         `sample_weight` can be both an argument of the estimator's :term:`fit` method
         for model training or a parameter of a :term:`scorer` for model evaluation.
         These callables are said to *consume* the sample weights while other components
-        of scikit-learn can *route*  the weights to the underlying estimators or scorers
+        of scikit-learn can *route* the weights to the underlying estimators or scorers
         (see :ref:`glossary_metadata_routing`). When :ref:`metadata routing
         <metadata_routing>` is enabled, estimators, meta-estimators that also
         consume weights, and scorers that accept `sample_weight`
