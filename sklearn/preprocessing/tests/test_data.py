@@ -2148,6 +2148,21 @@ def test_normalize(csr_container):
         else:
             assert_array_almost_equal(norms, np.array([4.0, 1.0, 3.0]))
 
+
+@pytest.mark.parametrize(
+    "dtype, val",
+    [
+        (np.float32, 1e20),
+        (np.float64, 1e200),
+    ],
+)
+def test_normalize_l2_avoids_overflow(dtype, val):
+    X = np.array([[val, -val]], dtype=dtype)
+    expected = np.array([[1.0 / np.sqrt(2.0), -1.0 / np.sqrt(2.0)]], dtype=dtype)
+    X_norm, norms = normalize(X, norm="l2", return_norm=True)
+    assert_allclose(X_norm, expected, rtol=1e-6)
+    assert_allclose(norms, np.array([val * np.sqrt(2.0)], dtype=dtype), rtol=1e-6)
+
     X_sparse = csr_container(X_dense)
     for norm in ("l1", "l2"):
         with pytest.raises(NotImplementedError):
