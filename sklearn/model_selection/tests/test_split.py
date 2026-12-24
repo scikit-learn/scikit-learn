@@ -25,6 +25,7 @@ from sklearn.model_selection import (
     PredefinedSplit,
     RepeatedKFold,
     RepeatedStratifiedKFold,
+    RollingTimeSeriesSplit,
     ShuffleSplit,
     StratifiedGroupKFold,
     StratifiedKFold,
@@ -232,9 +233,7 @@ def test_2d_y():
             list(_split(splitter, X, y_multilabel, groups=groups))
         except ValueError as e:
             allowed_target_types = ("binary", "multiclass")
-            msg = "Supported target types are: {}. Got 'multilabel".format(
-                allowed_target_types
-            )
+            msg = f"Supported target types are: {allowed_target_types}. Got 'multilabel"
             assert msg in str(e)
 
 
@@ -1217,8 +1216,8 @@ def test_repeated_cv_value_errors():
 def test_repeated_cv_repr(RepeatedCV):
     n_splits, n_repeats = 2, 6
     repeated_cv = RepeatedCV(n_splits=n_splits, n_repeats=n_repeats)
-    repeated_cv_repr = "{}(n_repeats=6, n_splits=2, random_state=None)".format(
-        repeated_cv.__class__.__name__
+    repeated_cv_repr = (
+        f"{repeated_cv.__class__.__name__}(n_repeats=6, n_splits=2, random_state=None)"
     )
     assert repeated_cv_repr == repr(repeated_cv)
 
@@ -2115,3 +2114,193 @@ def test_stratified_splitter_without_y(cv):
     msg = "missing 1 required positional argument: 'y'"
     with pytest.raises(TypeError, match=msg):
         cv.split(X)
+
+
+def test_rolling_time_series_split_basics():
+    """Test standard default behavior of RollingTimeSeriesSplit."""
+    X = np.arange(14)
+
+    # Default step_size=None -> defaults to test_size=1 (disjoint test sets)
+    cv_default = RollingTimeSeriesSplit(train_size=4, test_size=1)
+    splits_default = list(cv_default.split(X))
+    assert cv_default.get_n_splits(X) == len(splits_default) == 10
+    assert_array_equal(
+        np.concatenate([test for _, test in splits_default]),
+        np.arange(4, 14),
+    )
+
+    # Explicit step_size=4 with default align="right" and remainder="drop"
+    cv = RollingTimeSeriesSplit(train_size=4, test_size=1, step_size=4)
+    splits = list(cv.split(X))
+
+    assert len(splits) == 3
+
+    # Split 0: Leftover index 0 is dropped so train_size stays strictly 4
+    assert_array_equal(splits[0][0], [1, 2, 3, 4])
+    assert_array_equal(splits[0][1], [5])
+
+    # Split 1: Disjoint strict
+    assert_array_equal(splits[1][0], [5, 6, 7, 8])
+    assert_array_equal(splits[1][1], [9])
+
+    # Split 2: Anchored to end
+    assert_array_equal(splits[2][0], [9, 10, 11, 12])
+    assert_array_equal(splits[2][1], [13])
+
+
+@pytest.mark.parametrize(
+    "align, remainder, expected_splits",
+    [
+        (
+            "right",
+            "drop",
+            [
+                ([2, 3, 4, 5], [6, 7, 8]),
+                ([5, 6, 7, 8], [9, 10, 11]),
+                ([8, 9, 10, 11], [12, 13, 14]),
+            ],
+        ),
+        (
+            "right",
+            "absorb",
+            [
+                ([0, 1, 2, 3, 4, 5], [6, 7, 8]),
+                ([5, 6, 7, 8], [9, 10, 11]),
+                ([8, 9, 10, 11], [12, 13, 14]),
+            ],
+        ),
+        (
+            "left",
+            "drop",
+            [
+                ([0, 1, 2, 3], [4, 5, 6]),
+                ([3, 4, 5, 6], [7, 8, 9]),
+                ([6, 7, 8, 9], [10, 11, 12]),
+            ],
+        ),
+    ],
+)
+def test_rolling_time_series_split_align_and_remainder(
+    align, remainder, expected_splits
+):
+    """Test align and remainder combinations."""
+    X = np.arange(15)
+    cv = RollingTimeSeriesSplit(
+        train_size=4, test_size=3, step_size=3, align=align, remainder=remainder
+    )
+
+    assert cv.get_n_splits(X) == len(expected_splits)
+    for (train, test), (expected_train, expected_test) in zip(
+        cv.split(X), expected_splits
+    ):
+        assert_array_equal(train, expected_train)
+        assert_array_equal(test, expected_test)
+
+
+@pytest.mark.parametrize("align", ["right", "left"])
+def test_rolling_time_series_split_fixed_sizes_with_drop(align):
+    """Ensure train_size and test_size stay fixed when remainder='drop'."""
+    X = np.arange(15)
+    cv = RollingTimeSeriesSplit(
+        train_size=4, test_size=3, step_size=3, align=align, remainder="drop"
+    )
+
+    for train, test in cv.split(X):
+        assert len(train) == 4
+        assert len(test) == 3
+
+
+def test_rolling_time_series_split_overlap():
+    """Test overlapping windows with explicit step_size."""
+    X = np.arange(10)
+    cv = RollingTimeSeriesSplit(train_size=3, test_size=1, step_size=1)
+    splits = list(cv.split(X))
+
+    assert len(splits) == 7
+
+    # Check last split (Right aligned)
+    assert_array_equal(splits[-1][0], [6, 7, 8])
+    assert_array_equal(splits[-1][1], [9])
+
+    # Check previous split
+    assert_array_equal(splits[-2][0], [5, 6, 7])
+    assert_array_equal(splits[-2][1], [8])
+
+
+def test_rolling_time_series_split_gap():
+    """Test gap parameter with RollingTimeSeriesSplit."""
+    X = np.arange(10)
+    # Train=2, Gap=2, Test=1, Step=2 -> 3 splits
+    cv_drop = RollingTimeSeriesSplit(
+        train_size=2, test_size=1, gap=2, step_size=2, remainder="drop"
+    )
+    splits_drop = list(cv_drop.split(X))
+    assert len(splits_drop) == 3
+    assert_array_equal(splits_drop[0][0], [1, 2])
+    assert_array_equal(splits_drop[0][1], [5])
+    assert_array_equal(splits_drop[-1][0], [5, 6])
+    assert_array_equal(splits_drop[-1][1], [9])
+
+    cv_absorb = RollingTimeSeriesSplit(
+        train_size=2, test_size=1, gap=2, step_size=2, remainder="absorb"
+    )
+    splits_absorb = list(cv_absorb.split(X))
+    assert len(splits_absorb) == 3
+    assert_array_equal(splits_absorb[0][0], [0, 1, 2])
+    assert_array_equal(splits_absorb[0][1], [5])
+    assert_array_equal(splits_absorb[-1][0], [5, 6])
+    assert_array_equal(splits_absorb[-1][1], [9])
+
+
+def test_rolling_time_series_split_left_absorb_warning():
+    """Warn when remainder='absorb' is combined with align='left'."""
+    X = np.arange(15)
+    cv = RollingTimeSeriesSplit(
+        train_size=4, test_size=3, step_size=3, align="left", remainder="absorb"
+    )
+
+    with pytest.warns(UserWarning, match="remainder='absorb' has no effect"):
+        splits = list(cv.split(X))
+
+    assert len(splits) == 3
+    assert_array_equal(splits[0][0], [0, 1, 2, 3])
+    assert_array_equal(splits[0][1], [4, 5, 6])
+
+
+def test_rolling_time_series_split_validation():
+    """Test input validation for RollingTimeSeriesSplit."""
+    X_short = np.arange(5)
+    cv_short = RollingTimeSeriesSplit(train_size=10, test_size=1)
+    assert cv_short.get_n_splits(X_short) == 0
+    with pytest.raises(ValueError, match="too small"):
+        next(cv_short.split(X_short))
+
+    with pytest.raises(ValueError, match="The 'X' parameter is required"):
+        cv_short.get_n_splits()
+
+    X = np.arange(15)
+    cv_bad_align = RollingTimeSeriesSplit(train_size=4, test_size=3, align="center")
+    with pytest.raises(ValueError, match="align must be either 'right' or 'left'"):
+        next(cv_bad_align.split(X))
+
+    cv_bad_remainder = RollingTimeSeriesSplit(
+        train_size=4, test_size=3, remainder="pad"
+    )
+    with pytest.raises(ValueError, match="remainder must be either 'drop' or 'absorb'"):
+        next(cv_bad_remainder.split(X))
+
+
+def test_rolling_time_series_split_compatibility():
+    """Check compatibility with generic scikit-learn utilities."""
+    X = np.random.randn(20, 2)
+    y = np.random.randint(0, 2, 20)
+
+    cv = RollingTimeSeriesSplit(train_size=10, test_size=5)
+
+    # Should work with cross_val_score
+    scores = cross_val_score(DummyClassifier(), X, y, cv=cv)
+    assert len(scores) > 0
+
+    # Should work with check_cv (generic validator)
+    cv_checked = check_cv(cv, y, classifier=True)
+    assert cv_checked is cv
