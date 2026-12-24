@@ -2275,8 +2275,10 @@ def top_k_accuracy_score(
         else:
             hits = np.ones_like(y_score, dtype=np.bool_)
     elif y_type == "multiclass":
-        sorted_pred = np.argsort(y_score, axis=1, kind="mergesort")[:, ::-1]
-        hits = (y_true_encoded == sorted_pred[:, :k].T).any(axis=0)
+        target = np.take_along_axis(y_score, y_true_encoded[:, None], axis=1)
+        higher_index = np.arange(n_classes) > y_true_encoded[:, None]
+        ahead = (y_score > target) | ((y_score == target) & higher_index)
+        hits = np.count_nonzero(ahead, axis=1) < k
 
     if normalize:
         return float(np.average(hits, weights=sample_weight))
