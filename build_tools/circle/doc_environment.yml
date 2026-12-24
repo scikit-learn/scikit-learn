@@ -36,6 +36,7 @@ dependencies:
   - sphinxext-opengraph
   - sphinx-remove-toctrees
   - sphinx-design
+  - intersphinx-registry
   - pydata-sphinx-theme
   - towncrier
   - jupyterlite-sphinx<0.23

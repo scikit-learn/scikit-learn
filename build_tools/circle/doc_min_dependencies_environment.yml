@@ -36,5 +36,6 @@ dependencies:
   - sphinxext-opengraph=0.9.1  # min
   - sphinx-remove-toctrees=1.0.0.post1  # min
   - sphinx-design=0.6.0  # min
+  - intersphinx-registry=0.2612.2  # min
   - pydata-sphinx-theme=0.15.3  # min
   - towncrier=24.8.0  # min
