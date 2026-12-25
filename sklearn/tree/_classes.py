@@ -559,7 +559,16 @@ class BaseDecisionTree(
             numbering.
         """
         check_is_fitted(self)
-        X = self._validate_and_preprocess_input(X, reset=False, check_input=check_input)
+        if check_input and not issparse(X):
+            X = validate_data(
+                self,
+                X,
+                dtype=[np.float64, np.float32],
+                reset=False,
+            )
+        else:
+            X = self._validate_X_predict(X, check_input)
+
         return self.tree_.apply(X)
 
     def decision_path(self, X, check_input=True):
