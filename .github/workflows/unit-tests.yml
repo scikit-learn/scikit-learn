@@ -142,10 +142,10 @@ jobs:
       - name: Select tests
         id: auryn
         if: github.event_name == 'pull_request' && vars.TEST_IMPACT != 'off' && !contains(needs.retrieve-commit-message.outputs.message, '[all tests]')
-        uses: FalkorDB/auryn-test-impact@v1.7.0
+        uses: FalkorDB/auryn-test-impact@v1.9.0
         continue-on-error: true
         with:
-          auryn-version: 1.9.0
+          auryn-version: 1.9.5
           comment: false
 
       # A changed lock file needs every test only in the jobs installing from it:

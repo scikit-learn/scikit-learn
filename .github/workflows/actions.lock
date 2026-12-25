@@ -65,7 +65,7 @@ workflows:
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'conda-incubator/setup-miniconda@v4.1.0'
-        - 'falkordb/auryn-test-impact@v1.7.0'
+        - 'falkordb/auryn-test-impact@v1.9.0'
     '.github/workflows/unit-tests.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -74,7 +74,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'codecov/codecov-action@v7.1.1'
         - 'conda-incubator/setup-miniconda@v4.1.0'
-        - 'falkordb/auryn-test-impact@v1.7.0'
+        - 'falkordb/auryn-test-impact@v1.9.0'
         - 're-actors/alls-green@v1.3.0'
     '.github/workflows/update-lock-files.yml':
         - 'actions/checkout@v7.0.1'
@@ -160,9 +160,9 @@ dependencies:
         commit: 'sha1-be893c923ea9cf1cf7cd510fbdde27c7e18cbdcb'
         owner_id: 68608217
         repo_id: 228279841
-    'falkordb/auryn-test-impact@v1.7.0':
-        ref: 'v1.7.0'
-        commit: 'sha1-b00eb328f309b0054e47594a3e959e8e436e39be'
+    'falkordb/auryn-test-impact@v1.9.0':
+        ref: 'v1.9.0'
+        commit: 'sha1-462a97ae73e6e697cc7a606d201c4cfdad04e4e0'
         owner_id: 140048192
         repo_id: 1496173728
         uses:
