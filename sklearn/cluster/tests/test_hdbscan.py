@@ -63,7 +63,7 @@ def test_outlier_data(outlier_type):
     X_outlier = X.copy()
     X_outlier[0] = [outlier, 1]
     X_outlier[5] = [outlier, outlier]
-    model = HDBSCAN().fit(X_outlier)
+    model = HDBSCAN(store_centers="both").fit(X_outlier)
 
     (missing_labels_idx,) = (model.labels_ == label).nonzero()
     assert_array_equal(missing_labels_idx, [0, 5])
@@ -72,8 +72,11 @@ def test_outlier_data(outlier_type):
     assert_array_equal(missing_probs_idx, [0, 5])
 
     clean_indices = list(range(1, 5)) + list(range(6, 200))
-    clean_model = HDBSCAN().fit(X_outlier[clean_indices])
+    clean_model = HDBSCAN(store_centers="both").fit(X_outlier[clean_indices])
     assert_array_equal(clean_model.labels_, model.labels_[clean_indices])
+    # The centers only depend on the samples without missing or infinite values.
+    assert_allclose(model.centroids_, clean_model.centroids_)
+    assert_allclose(model.medoids_, clean_model.medoids_)
 
 
 def test_hdbscan_distance_matrix():
@@ -83,14 +86,14 @@ def test_hdbscan_distance_matrix():
     """
     D = euclidean_distances(X)
     D_original = D.copy()
-    labels = HDBSCAN(metric="precomputed", copy=True).fit_predict(D)
+    labels = HDBSCAN(metric="precomputed").fit_predict(D)
 
     assert_allclose(D, D_original)
     check_label_quality(labels)
 
     msg = r"The precomputed distance matrix.*has shape"
     with pytest.raises(ValueError, match=msg):
-        HDBSCAN(metric="precomputed", copy=True).fit_predict(X)
+        HDBSCAN(metric="precomputed").fit_predict(X)
 
     msg = r"The precomputed distance matrix.*values"
     # Ensure the matrix is not symmetric
@@ -116,6 +119,35 @@ def test_hdbscan_sparse_distance_matrix(sparse_constructor):
 
     labels = HDBSCAN(metric="precomputed").fit_predict(D)
     check_label_quality(labels)
+
+
+@pytest.mark.parametrize("copy", [True, False])
+@pytest.mark.parametrize("csr_container", [None, *CSR_CONTAINERS])
+def test_hdbscan_precomputed_copy(copy, csr_container):
+    """Check that `copy` controls in-place updates of precomputed distances.
+
+    With `metric="precomputed"`, `copy=True` leaves the array passed to `fit`
+    unchanged, while `copy=False` overwrites it. This applies to a dense array
+    and to a CSR sparse array.
+    """
+    distances = euclidean_distances(X)
+    if csr_container is not None:
+        distances = csr_container(distances)
+    distances_original = distances.copy()
+
+    HDBSCAN(metric="precomputed", algorithm="brute", copy=copy).fit(distances)
+
+    if csr_container is not None:
+        distances_after = distances.toarray()
+        distances_before = distances_original.toarray()
+    else:
+        distances_after = distances
+        distances_before = distances_original
+
+    if copy:
+        assert_allclose(distances_after, distances_before)
+    else:
+        assert not np.allclose(distances_after, distances_before)
 
 
 def test_hdbscan_feature_array():
@@ -274,8 +306,7 @@ def test_hdbscan_sparse(csr_container):
     dense_labels = HDBSCAN().fit(X).labels_
     check_label_quality(dense_labels)
 
-    _X_sparse = csr_container(X)
-    X_sparse = _X_sparse.copy()
+    X_sparse = csr_container(X)
     sparse_labels = HDBSCAN().fit(X_sparse).labels_
     assert_array_equal(dense_labels, sparse_labels)
 
@@ -288,7 +319,6 @@ def test_hdbscan_sparse(csr_container):
         check_label_quality(dense_labels)
         assert dense_labels[0] == _OUTLIER_ENCODING[outlier_type]["label"]
 
-        X_sparse = _X_sparse.copy()
         X_sparse[0, 0] = outlier_val
         sparse_labels = HDBSCAN().fit(X_sparse).labels_
         assert_array_equal(dense_labels, sparse_labels)
@@ -376,7 +406,14 @@ def test_hdbscan_better_than_dbscan():
 @pytest.mark.parametrize(
     "kwargs, X",
     [
-        ({"metric": "precomputed"}, np.array([[1, np.inf], [np.inf, 1]])),
+        pytest.param(
+            {"metric": "precomputed"},
+            np.array([[1, np.inf], [np.inf, 1]]),
+            marks=pytest.mark.filterwarnings(
+                "ignore:The minimum spanning tree contains edge weights with value "
+                "infinity:UserWarning"
+            ),
+        ),
         ({"metric": "precomputed"}, [[1, 2], [2, 1]]),
         ({}, [[1, 2], [3, 4]]),
     ],

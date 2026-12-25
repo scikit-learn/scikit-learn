@@ -6,42 +6,37 @@ from numbers import Integral, Real
 
 import numpy as np
 
-from ..base import (
+from sklearn.base import (
     BaseEstimator,
     ClassifierMixin,
     MetaEstimatorMixin,
     _fit_context,
     clone,
 )
-from ..exceptions import NotFittedError
-from ..metrics import (
-    check_scoring,
-    get_scorer_names,
-)
-from ..metrics._scorer import (
-    _CurveScorer,
-    _threshold_scores_to_class_labels,
-)
-from ..utils import _safe_indexing, get_tags
-from ..utils._param_validation import HasMethods, Interval, RealNotInt, StrOptions
-from ..utils._response import _get_response_values_binary
-from ..utils.metadata_routing import (
+from sklearn.exceptions import NotFittedError
+from sklearn.metrics import check_scoring, get_scorer_names
+from sklearn.metrics._scorer import _CurveScorer, _threshold_scores_to_class_labels
+from sklearn.model_selection._split import StratifiedShuffleSplit, check_cv
+from sklearn.utils import get_tags, safe_indexing
+from sklearn.utils._param_validation import HasMethods, Interval, RealNotInt, StrOptions
+from sklearn.utils._repr_html.estimator import _VisualBlock
+from sklearn.utils._response import _get_response_values_binary
+from sklearn.utils.metadata_routing import (
     MetadataRouter,
     MethodMapping,
     _raise_for_params,
     process_routing,
 )
-from ..utils.metaestimators import available_if
-from ..utils.multiclass import type_of_target
-from ..utils.parallel import Parallel, delayed
-from ..utils.validation import (
+from sklearn.utils.metaestimators import available_if
+from sklearn.utils.multiclass import type_of_target
+from sklearn.utils.parallel import Parallel, delayed
+from sklearn.utils.validation import (
     _check_method_params,
     _estimator_has,
     _num_samples,
     check_is_fitted,
     indexable,
 )
-from ._split import StratifiedShuffleSplit, check_cv
 
 
 def _check_is_fitted(estimator):
@@ -286,7 +281,7 @@ class FixedThresholdClassifier(BaseThresholdClassifier):
     >>> X_train, X_test, y_train, y_test = train_test_split(
     ...     X, y, stratify=y, random_state=42
     ... )
-    >>> classifier = LogisticRegression(random_state=0).fit(X_train, y_train)
+    >>> classifier = LogisticRegression().fit(X_train, y_train)
     >>> print(confusion_matrix(y_test, classifier.predict(X_test)))
     [[217   7]
      [ 19   7]]
@@ -398,7 +393,7 @@ class FixedThresholdClassifier(BaseThresholdClassifier):
             A :class:`~sklearn.utils.metadata_routing.MetadataRouter` encapsulating
             routing information.
         """
-        router = MetadataRouter(owner=self.__class__.__name__).add(
+        router = MetadataRouter(owner=self).add(
             estimator=self.estimator,
             method_mapping=MethodMapping().add(callee="fit", caller="fit"),
         )
@@ -462,8 +457,8 @@ def _fit_and_score_over_thresholds(
     """
 
     if train_idx is not None:
-        X_train, X_val = _safe_indexing(X, train_idx), _safe_indexing(X, val_idx)
-        y_train, y_val = _safe_indexing(y, train_idx), _safe_indexing(y, val_idx)
+        X_train, X_val = safe_indexing(X, train_idx), safe_indexing(X, val_idx)
+        y_train, y_val = safe_indexing(y, train_idx), safe_indexing(y, val_idx)
         fit_params_train = _check_method_params(X, fit_params, indices=train_idx)
         score_params_val = _check_method_params(X, score_params, indices=val_idx)
         classifier.fit(X_train, y_train, **fit_params_train)
@@ -508,9 +503,9 @@ class TunedThresholdClassifierCV(BaseThresholdClassifier):
     used for converting posterior probability estimates (i.e. output of
     `predict_proba`) or decision scores (i.e. output of `decision_function`)
     into a class label. The tuning is done by optimizing a binary metric,
-    potentially constrained by a another metric.
+    potentially constrained by another metric.
 
-    Read more in the :ref:`User Guide <TunedThresholdClassifierCV>`.
+    Read more in the :ref:`User Guide <threshold_tuning>`.
 
     .. versionadded:: 1.5
 
@@ -767,8 +762,8 @@ class TunedThresholdClassifierCV(BaseThresholdClassifier):
             else:
                 # single split cross-validation
                 train_idx, _ = next(cv.split(X, y, **routed_params.splitter.split))
-                X_train = _safe_indexing(X, train_idx)
-                y_train = _safe_indexing(y, train_idx)
+                X_train = safe_indexing(X, train_idx)
+                y_train = safe_indexing(y, train_idx)
                 fit_params_train = _check_method_params(
                     X, routed_params.estimator.fit, indices=train_idx
                 )
@@ -864,7 +859,7 @@ class TunedThresholdClassifierCV(BaseThresholdClassifier):
             routing information.
         """
         router = (
-            MetadataRouter(owner=self.__class__.__name__)
+            MetadataRouter(owner=self)
             .add(
                 estimator=self.estimator,
                 method_mapping=MethodMapping().add(callee="fit", caller="fit"),
@@ -887,3 +882,13 @@ class TunedThresholdClassifierCV(BaseThresholdClassifier):
             scoring, self._get_response_method(), self.thresholds
         )
         return curve_scorer
+
+    def _sk_visual_block_(self):
+        estimator = getattr(self, "estimator_", self.estimator)
+        return _VisualBlock(
+            "serial",
+            [estimator],
+            names=[estimator.__class__.__name__],
+            name_details=[str(estimator)],
+            dash_wrapped=False,
+        )

@@ -31,6 +31,8 @@ from sklearn.utils.fixes import (
     _IS_WASM,
     CSC_CONTAINERS,
     CSR_CONTAINERS,
+    _sparse_diags_array,
+    _sparse_random_array,
 )
 from sklearn.utils.metaestimators import available_if
 
@@ -58,7 +60,7 @@ def test_assert_allclose_dense_sparse(csr_container):
     with pytest.raises(ValueError, match="Can only compare two sparse"):
         assert_allclose_dense_sparse(x, y)
 
-    A = sparse.diags(np.ones(5), offsets=0).tocsr()
+    A = _sparse_diags_array(np.ones(5), offsets=0, format="csr")
     B = csr_container(np.ones((1, 5)))
     with pytest.raises(AssertionError, match="Arrays are not equal"):
         assert_allclose_dense_sparse(B, A)
@@ -1305,7 +1307,7 @@ def test_raises():
             raise ValueError("this will be raised")
     assert not cm.raised_and_matched
 
-    # Bad type, no match, with a err_msg
+    # Bad type, no match, with an err_msg
     with pytest.raises(AssertionError, match="the failure message"):
         with raises(TypeError, err_msg="the failure message") as cm:
             raise ValueError()
@@ -1394,9 +1396,12 @@ def test_assert_run_python_script_without_output():
         assert_run_python_script_without_output(code, pattern="to.+stderr")
 
 
+
 def check_warnings_as_errors(warning_info, warnings_as_errors):
     if warning_info.action == "error" and warnings_as_errors:
-        with pytest.raises(warning_info.category, match=warning_info.message):
+        # An empty message means "match any message": pass None to pytest.raises
+        # because matching against an empty string emits a PytestWarning.
+        with pytest.raises(warning_info.category, match=warning_info.message or None):
             warnings.warn(
                 message=warning_info.message,
                 category=warning_info.category,
@@ -1407,6 +1412,9 @@ def check_warnings_as_errors(warning_info, warnings_as_errors):
             # Special treatment when regex is used
             if "Pyarrow" in message:
                 message = "\nPyarrow will become a required dependency"
+            # Regex in _testing.py; emit the real Python 3.14 deprecation text.
+            elif message == r"codecs\.open\(\) is deprecated":
+                message = "codecs.open() is deprecated. Use open() instead."
 
             warnings.warn(
                 message=message,

@@ -1,7 +1,6 @@
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose
-from scipy.stats.mstats import mquantiles
 
 from sklearn.compose import make_column_transformer
 from sklearn.datasets import (
@@ -36,7 +35,7 @@ def clf_diabetes(diabetes):
 
 def custom_values_helper(feature, grid_resolution):
     return np.linspace(
-        *mquantiles(feature, (0.05, 0.95), axis=0), num=grid_resolution, endpoint=True
+        *np.quantile(feature, (0.05, 0.95), axis=0), num=grid_resolution, endpoint=True
     )
 
 
@@ -97,7 +96,7 @@ def test_plot_partial_dependence(
     for i in [0, 2]:
         assert_allclose(
             disp.deciles[i],
-            mquantiles(diabetes.data[:, i], prob=np.arange(0.1, 1.0, 0.1)),
+            np.quantile(diabetes.data[:, i], np.arange(0.1, 1.0, 0.1)),
         )
 
     single_feature_positions = [(0, (0, 0)), (2, (0, 1))]
@@ -178,17 +177,17 @@ def test_plot_partial_dependence_kind(
 @pytest.mark.parametrize(
     "input_type, feature_names_type",
     [
-        ("dataframe", None),
-        ("dataframe", "list"),
+        ("pandas", None),
+        ("pandas", "list"),
         ("list", "list"),
         ("array", "list"),
-        ("dataframe", "array"),
+        ("pandas", "array"),
         ("list", "array"),
         ("array", "array"),
-        ("dataframe", "series"),
+        ("pandas", "series"),
         ("list", "series"),
         ("array", "series"),
-        ("dataframe", "index"),
+        ("pandas", "index"),
         ("list", "index"),
         ("array", "index"),
     ],
@@ -205,13 +204,9 @@ def test_plot_partial_dependence_str_features(
     age = diabetes.data[:, diabetes.feature_names.index("age")]
     bmi = diabetes.data[:, diabetes.feature_names.index("bmi")]
 
-    if input_type == "dataframe":
-        pd = pytest.importorskip("pandas")
-        X = pd.DataFrame(diabetes.data, columns=diabetes.feature_names)
-    elif input_type == "list":
-        X = diabetes.data.tolist()
-    else:
-        X = diabetes.data
+    X = _convert_container(
+        diabetes.data, input_type, column_names=diabetes.feature_names
+    )
 
     if feature_names_type is None:
         feature_names = None
@@ -383,7 +378,7 @@ def test_plot_partial_dependence_passing_numpy_axes(
 
 @pytest.mark.parametrize("nrows, ncols", [(2, 2), (3, 1)])
 @pytest.mark.parametrize("use_custom_values", [True, False])
-def test_plot_partial_dependence_incorrent_num_axes(
+def test_plot_partial_dependence_incorrect_num_axes(
     pyplot,
     clf_diabetes,
     diabetes,
@@ -803,7 +798,7 @@ def test_plot_partial_dependence_does_not_override_ylabel(
 @pytest.mark.parametrize(
     "categorical_features, array_type",
     [
-        (["col_A", "col_C"], "dataframe"),
+        (["col_A", "col_C"], "pandas"),
         ([0, 2], "array"),
         ([True, False, True], "array"),
     ],
@@ -985,7 +980,7 @@ def test_partial_dependence_overwrite_labels(
 @pytest.mark.parametrize(
     "categorical_features, array_type",
     [
-        (["col_A", "col_C"], "dataframe"),
+        (["col_A", "col_C"], "pandas"),
         ([0, 2], "array"),
         ([True, False, True], "array"),
     ],

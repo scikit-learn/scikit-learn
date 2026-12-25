@@ -30,6 +30,12 @@ ESTIMATORS = [
     ),
 ]
 
+LP_ESTIMATORS = [
+    (klass, params)
+    for (klass, params) in ESTIMATORS
+    if klass == label_propagation.LabelPropagation
+]
+
 
 @pytest.mark.parametrize("Estimator, parameters", ESTIMATORS)
 def test_fit_transduction(global_dtype, Estimator, parameters):
@@ -136,6 +142,33 @@ def test_sparse_input_types(
     labels = [0, 1, -1]
     clf = Estimator(**parameters).fit(X, labels)
     assert_array_equal(clf.predict([[0.5, 2.5]]), np.array([1]))
+
+
+@pytest.mark.parametrize(
+    "sparse_container", [np.array] + CSC_CONTAINERS + CSR_CONTAINERS
+)
+@pytest.mark.parametrize("Estimator, parameters", LP_ESTIMATORS)
+def test_label_propagation_build_graph_normalized(
+    sparse_container, Estimator, parameters
+):
+    # required but unused X and labels values
+    X = np.array([[1.0, 0.0], [1.0, 1.0], [1.0, 3.0]])
+    labels = [0, 1, -1]
+
+    # test normalization of an affinity_matrix
+    aff_matrix = np.array([[1.0, 1.0, 0.0], [2.0, 1.0, 1.0], [0.0, 1.0, 3.0]])
+    expected = np.array([[0.5, 0.5, 0.0], [0.5, 0.25, 0.25], [0.0, 0.25, 0.75]])
+
+    def kernel_affinity_matrix(x, y=None):
+        return sparse_container(aff_matrix)
+
+    clf = Estimator(kernel=kernel_affinity_matrix).fit(X, labels)
+    graph = clf._build_graph()
+    assert_allclose(graph.sum(axis=1), 1)  # normalized rows
+
+    if issparse(graph):
+        graph = graph.toarray()
+    assert_allclose(graph, expected)
 
 
 @pytest.mark.parametrize(

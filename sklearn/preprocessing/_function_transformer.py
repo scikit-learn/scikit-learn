@@ -4,24 +4,21 @@
 import warnings
 from functools import partial
 
+import narwhals.stable.v2 as nw
 import numpy as np
 
-from ..base import BaseEstimator, TransformerMixin, _fit_context
-from ..utils._param_validation import StrOptions
-from ..utils._repr_html.estimator import _VisualBlock
-from ..utils._set_output import (
-    _get_adapter_from_container,
-    _get_output_config,
-)
-from ..utils.metaestimators import available_if
-from ..utils.validation import (
+from sklearn.base import BaseEstimator, TransformerMixin, _fit_context
+from sklearn.utils._array_api import get_namespace, xpx
+from sklearn.utils._dataframe import is_polars_df
+from sklearn.utils._indexing import _safe_indexing
+from sklearn.utils._param_validation import StrOptions
+from sklearn.utils._repr_html.estimator import _VisualBlock
+from sklearn.utils._set_output import _get_adapter_from_container, _get_output_config
+from sklearn.utils.metaestimators import available_if
+from sklearn.utils.validation import (
     _allclose_dense_sparse,
-    _check_feature_names,
     _check_feature_names_in,
-    _check_n_features,
     _get_feature_names,
-    _is_pandas_df,
-    _is_polars_df,
     check_array,
     validate_data,
 )
@@ -42,8 +39,6 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
 
     Note: If a lambda is used as the function, then the resulting
     transformer will not be pickleable.
-
-    .. versionadded:: 0.17
 
     Read more in the :ref:`User Guide <function_transformer>`.
 
@@ -69,9 +64,6 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
           sparse matrix. If the conversion is not possible an exception is
           raised.
 
-        .. versionchanged:: 0.22
-           The default of ``validate`` changed from True to False.
-
     accept_sparse : bool, default=False
         Indicate that func accepts a sparse matrix as input. If validate is
         False, this has no effect. Otherwise, if accept_sparse is false,
@@ -81,8 +73,6 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
        Whether to check that or ``func`` followed by ``inverse_func`` leads to
        the original inputs. It can be used for a sanity check, raising a
        warning when the condition is not fulfilled.
-
-       .. versionadded:: 0.20
 
     feature_names_out : callable, 'one-to-one' or None, default=None
         Determines the list of feature names that will be returned by the
@@ -101,19 +91,13 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
     kw_args : dict, default=None
         Dictionary of additional keyword arguments to pass to func.
 
-        .. versionadded:: 0.18
-
     inv_kw_args : dict, default=None
         Dictionary of additional keyword arguments to pass to inverse_func.
-
-        .. versionadded:: 0.18
 
     Attributes
     ----------
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X` has feature
@@ -178,35 +162,45 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
         self.kw_args = kw_args
         self.inv_kw_args = inv_kw_args
 
-    def _check_input(self, X, *, reset):
-        if self.validate:
-            return validate_data(self, X, accept_sparse=self.accept_sparse, reset=reset)
-        elif reset:
-            # Set feature_names_in_ and n_features_in_ even if validate=False
-            # We run this only when reset==True to store the attributes but not
-            # validate them, because validate=False
-            _check_n_features(self, X, reset=reset)
-            _check_feature_names(self, X, reset=reset)
-        return X
-
     def _check_inverse_transform(self, X):
         """Check that func and inverse_func are the inverse."""
         idx_selected = slice(None, None, max(1, X.shape[0] // 100))
-        X_round_trip = self.inverse_transform(self.transform(X[idx_selected]))
+        X_selected = _safe_indexing(X, idx_selected)
+        X_round_trip = self.inverse_transform(self.transform(X_selected))
 
-        if hasattr(X, "dtype"):
-            dtypes = [X.dtype]
-        elif hasattr(X, "dtypes"):
-            # Dataframes can have multiple dtypes
-            dtypes = X.dtypes
+        xp, is_array_api = get_namespace(X)
+        if is_array_api:
+            all_numeric = xp.isdtype(X.dtype, "numeric")
+        else:
+            # Inputs that are not array API compatible under the current config:
+            # NumPy arrays when `array_api_dispatch` is disabled, SciPy sparse
+            # matrices and DataFrames. These are checked dtype by dtype and compared
+            # with a sparse-aware allclose.
+            if hasattr(X, "dtype"):
+                dtypes = [X.dtype]
+            elif hasattr(X, "dtypes"):
+                # Dataframes can have multiple dtypes
+                dtypes = X.dtypes
 
-        if not all(np.issubdtype(d, np.number) for d in dtypes):
+            # Not all dtypes are numpy dtypes, they can be pandas dtypes as well
+            all_numeric = all(
+                isinstance(d, np.dtype) and np.issubdtype(d, np.number) for d in dtypes
+            )
+
+        if not all_numeric:
             raise ValueError(
                 "'check_inverse' is only supported when all the elements in `X` is"
                 " numerical."
             )
 
-        if not _allclose_dense_sparse(X[idx_selected], X_round_trip):
+        if is_array_api:
+            inverse_ok = bool(
+                xp.all(xpx.isclose(X_selected, X_round_trip, rtol=1e-7, atol=1e-9))
+            )
+        else:
+            inverse_ok = _allclose_dense_sparse(X_selected, X_round_trip)
+
+        if not inverse_ok:
             warnings.warn(
                 (
                     "The provided functions are not strictly"
@@ -237,7 +231,13 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
         self : object
             FunctionTransformer class instance.
         """
-        X = self._check_input(X, reset=True)
+        X = validate_data(
+            self,
+            X,
+            reset=True,
+            accept_sparse=self.accept_sparse,
+            skip_check_array=not self.validate,
+        )
         if self.check_inverse and not (self.func is None or self.inverse_func is None):
             self._check_inverse_transform(X)
         return self
@@ -256,7 +256,9 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
         X_out : array-like, shape (n_samples, n_features)
             Transformed input.
         """
-        X = self._check_input(X, reset=False)
+        if self.validate:
+            X = validate_data(self, X, reset=False, accept_sparse=self.accept_sparse)
+
         out = self._transform(X, func=self.func, kw_args=self.kw_args)
         output_config = _get_output_config("transform", self)["dense"]
 
@@ -307,9 +309,11 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
                 "a {0} DataFrame to follow the `set_output` API  or `feature_names_out`"
                 " should be defined."
             )
-            if output_config == "pandas" and not _is_pandas_df(out):
+            if output_config == "pandas" and not nw.dependencies.is_pandas_dataframe(
+                out
+            ):
                 warnings.warn(warn_msg.format("pandas"))
-            elif output_config == "polars" and not _is_polars_df(out):
+            elif output_config == "polars" and not is_polars_df(out):
                 warnings.warn(warn_msg.format("polars"))
 
         return out
@@ -387,12 +391,13 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
         return func(X, **(kw_args if kw_args else {}))
 
     def __sklearn_is_fitted__(self):
-        """Return True since FunctionTransfomer is stateless."""
+        """Return True since FunctionTransformer is stateless."""
         return True
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
         tags.no_validation = not self.validate
+        tags.array_api_support = True
         tags.requires_fit = False
         tags.input_tags.sparse = not self.validate or self.accept_sparse
         return tags
@@ -400,8 +405,9 @@ class FunctionTransformer(TransformerMixin, BaseEstimator):
     def set_output(self, *, transform=None):
         """Set output container.
 
-        See :ref:`sphx_glr_auto_examples_miscellaneous_plot_set_output.py`
-        for an example on how to use the API.
+        Refer to the :ref:`user guide <df_output_transform>` for more details
+        and :ref:`sphx_glr_auto_examples_miscellaneous_plot_set_output.py` for an
+        example on how to use the API.
 
         Parameters
         ----------

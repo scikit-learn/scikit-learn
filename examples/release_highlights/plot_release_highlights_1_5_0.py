@@ -37,7 +37,7 @@ from sklearn.model_selection import train_test_split
 X, y = make_classification(n_samples=10_000, weights=[0.9, 0.1], random_state=0)
 X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=0)
 
-classifier_05 = LogisticRegression(C=1e6, random_state=0).fit(X_train, y_train)
+classifier_05 = LogisticRegression().fit(X_train, y_train)
 _ = ConfusionMatrixDisplay.from_estimator(classifier_05, X_test, y_test)
 
 # %%
@@ -137,9 +137,11 @@ print(f"Explained variance: {pca.explained_variance_ratio_.sum():.2f}")
 
 # %%
 # The new solver also accepts sparse input data:
-from scipy.sparse import random
+import numpy as np
+from scipy.sparse import csr_matrix
 
-X = random(10_000, 100, format="csr", random_state=0)
+rng = np.random.default_rng(0)
+X = csr_matrix(rng.random((10_000, 100)) * (rng.random((10_000, 100)) < 0.01))
 
 pca = PCA(n_components=10, svd_solver="covariance_eigh").fit(X)
 print(f"Explained variance: {pca.explained_variance_ratio_.sum():.2f}")

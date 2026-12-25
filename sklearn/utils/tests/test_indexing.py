@@ -5,13 +5,15 @@ from unittest import SkipTest
 
 import numpy as np
 import pytest
+from narwhals.exceptions import DuplicateError
 from scipy.stats import kstest
 
 import sklearn
 from sklearn.externals._packaging.version import parse as parse_version
-from sklearn.utils import _safe_indexing, resample, shuffle
+from sklearn.utils import resample, safe_indexing, shuffle
 from sklearn.utils._array_api import (
-    _get_namespace_device_dtype_ids,
+    array_device,
+    move_to,
     yield_namespace_device_dtype_combinations,
 )
 from sklearn.utils._indexing import (
@@ -23,6 +25,7 @@ from sklearn.utils._mocking import MockDataFrame
 from sklearn.utils._testing import (
     _array_api_for_tests,
     _convert_container,
+    assert_allclose,
     assert_allclose_dense_sparse,
     assert_array_equal,
     skip_if_array_api_compat_not_configured,
@@ -96,8 +99,8 @@ def _convert_container_kwargs(
 
 
 def test_polars_indexing():
-    """Check _safe_indexing for polars as expected."""
-    pl = pytest.importorskip("polars", minversion="0.18.2")
+    """Check safe_indexing for polars as expected."""
+    pl = pytest.importorskip("polars")
     df = pl.DataFrame(
         {"a": [1, 2, 3, 4], "b": [4, 5, 6, 8], "c": [1, 4, 1, 10]}, orient="row"
     )
@@ -107,24 +110,24 @@ def test_polars_indexing():
     str_keys = [["b"], ["a", "b"], ["b", "a", "c"], ["c"], ["a"]]
 
     for key in str_keys:
-        out = _safe_indexing(df, key, axis=1)
+        out = safe_indexing(df, key, axis=1)
         assert_frame_equal(df[key], out)
 
     bool_keys = [([True, False, True], ["a", "c"]), ([False, False, True], ["c"])]
 
     for bool_key, str_key in bool_keys:
-        out = _safe_indexing(df, bool_key, axis=1)
+        out = safe_indexing(df, bool_key, axis=1)
         assert_frame_equal(df[:, str_key], out)
 
     int_keys = [([0, 1], ["a", "b"]), ([2], ["c"])]
 
     for int_key, str_key in int_keys:
-        out = _safe_indexing(df, int_key, axis=1)
+        out = safe_indexing(df, int_key, axis=1)
         assert_frame_equal(df[:, str_key], out)
 
     axis_0_keys = [[0, 1], [1, 3], [3, 2]]
     for key in axis_0_keys:
-        out = _safe_indexing(df, key, axis=0)
+        out = safe_indexing(df, key, axis=0)
         assert_frame_equal(df[key], out)
 
 
@@ -171,22 +174,21 @@ def test_determine_key_type_slice_error():
 
 @skip_if_array_api_compat_not_configured
 @pytest.mark.parametrize(
-    "array_namespace, device, dtype_name",
+    "array_namespace, device_name, dtype_name",
     yield_namespace_device_dtype_combinations(),
-    ids=_get_namespace_device_dtype_ids,
 )
-def test_determine_key_type_array_api(array_namespace, device, dtype_name):
-    xp = _array_api_for_tests(array_namespace, device)
+def test_determine_key_type_array_api(array_namespace, device_name, dtype_name):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
 
     with sklearn.config_context(array_api_dispatch=True):
-        int_array_key = xp.asarray([1, 2, 3])
+        int_array_key = xp.asarray([1, 2, 3], device=device)
         assert _determine_key_type(int_array_key) == "int"
 
-        bool_array_key = xp.asarray([True, False, True])
+        bool_array_key = xp.asarray([True, False, True], device=device)
         assert _determine_key_type(bool_array_key) == "bool"
 
         try:
-            complex_array_key = xp.asarray([1 + 1j, 2 + 2j, 3 + 3j])
+            complex_array_key = xp.asarray([1 + 1j, 2 + 2j, 3 + 3j], device=device)
         except TypeError:
             # Complex numbers are not supported by all Array API libraries.
             complex_array_key = None
@@ -194,6 +196,42 @@ def test_determine_key_type_array_api(array_namespace, device, dtype_name):
         if complex_array_key is not None:
             with pytest.raises(ValueError, match="No valid specification of the"):
                 _determine_key_type(complex_array_key)
+
+
+@skip_if_array_api_compat_not_configured
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize(
+    "indexing_key",
+    (
+        0,
+        -1,
+        [1, 3],
+        np.array([1, 3]),
+        slice(1, 2),
+        [True, False, True, True],
+        np.asarray([False, False, False, False]),
+    ),
+)
+@pytest.mark.parametrize("axis", [0, 1])
+def test_safe_indexing_array_api_support(
+    array_namespace, device_name, dtype_name, indexing_key, axis
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    array_to_index_np = np.arange(16).reshape(4, 4)
+    with sklearn.config_context(array_api_dispatch=False):
+        expected_result = safe_indexing(array_to_index_np, indexing_key, axis=axis)
+    array_to_index_xp = move_to(array_to_index_np, xp=xp, device=device)
+
+    with sklearn.config_context(array_api_dispatch=True):
+        indexed_array_xp = safe_indexing(array_to_index_xp, indexing_key, axis=axis)
+        assert array_device(indexed_array_xp) == array_device(array_to_index_xp)
+        assert indexed_array_xp.dtype == array_to_index_xp.dtype
+
+    assert_allclose(move_to(indexed_array_xp, xp=np, device="cpu"), expected_result)
 
 
 @pytest.mark.parametrize(
@@ -212,7 +250,7 @@ def test_safe_indexing_2d_container_axis_0(array_kwargs, indices_kwargs):
         indices[1] += 1
     array = _convert_container([[1, 2, 3], [4, 5, 6], [7, 8, 9]], **array_kwargs)
     indices = _convert_container(indices, **indices_kwargs)
-    subset = _safe_indexing(array, indices, axis=0)
+    subset = safe_indexing(array, indices, axis=0)
     assert_allclose_dense_sparse(
         subset, _convert_container([[4, 5, 6], [7, 8, 9]], **array_kwargs)
     )
@@ -233,7 +271,7 @@ def test_safe_indexing_1d_container(array_kwargs, indices_kwargs):
         indices[1] += 1
     array = _convert_container([1, 2, 3, 4, 5, 6, 7, 8, 9], **array_kwargs)
     indices = _convert_container(indices, **indices_kwargs)
-    subset = _safe_indexing(array, indices, axis=0)
+    subset = safe_indexing(array, indices, axis=0)
     assert_allclose_dense_sparse(subset, _convert_container([2, 3], **array_kwargs))
 
 
@@ -266,9 +304,9 @@ def test_safe_indexing_2d_container_axis_1(array_kwargs, indices_kwargs, indices
             "Specifying the columns using strings is only supported for dataframes"
         )
         with pytest.raises(ValueError, match=err_msg):
-            _safe_indexing(array, indices_converted, axis=1)
+            safe_indexing(array, indices_converted, axis=1)
     else:
-        subset = _safe_indexing(array, indices_converted, axis=1)
+        subset = safe_indexing(array, indices_converted, axis=1)
         assert_allclose_dense_sparse(
             subset, _convert_container([[2, 3], [5, 6], [8, 9]], **array_kwargs)
         )
@@ -302,7 +340,7 @@ def test_safe_indexing_2d_read_only_axis_1(
     if indices_read_only:
         indices.setflags(write=False)
     indices = _convert_container(indices, **indices_kwargs)
-    subset = _safe_indexing(array, indices, axis=axis)
+    subset = safe_indexing(array, indices, axis=axis)
     assert_allclose_dense_sparse(
         subset, _convert_container(expected_array, **array_kwargs)
     )
@@ -321,7 +359,7 @@ def test_safe_indexing_1d_container_mask(array_kwargs, indices_kwargs):
     indices = [False] + [True] * 2 + [False] * 6
     array = _convert_container([1, 2, 3, 4, 5, 6, 7, 8, 9], **array_kwargs)
     indices = _convert_container(indices, **indices_kwargs)
-    subset = _safe_indexing(array, indices, axis=0)
+    subset = safe_indexing(array, indices, axis=0)
     assert_allclose_dense_sparse(subset, _convert_container([2, 3], **array_kwargs))
 
 
@@ -347,7 +385,7 @@ def test_safe_indexing_2d_mask(array_kwargs, indices_kwargs, axis, expected_subs
     indices = [False, True, True]
     indices = _convert_container(indices, **indices_kwargs)
 
-    subset = _safe_indexing(array, indices, axis=axis)
+    subset = safe_indexing(array, indices, axis=axis)
     assert_allclose_dense_sparse(
         subset, _convert_container(expected_subset, **array_kwargs)
     )
@@ -363,7 +401,7 @@ def test_safe_indexing_2d_mask(array_kwargs, indices_kwargs, axis, expected_subs
 def test_safe_indexing_2d_scalar_axis_0(array_kwargs, expected_output_kwargs):
     array = _convert_container([[1, 2, 3], [4, 5, 6], [7, 8, 9]], **array_kwargs)
     indices = 2
-    subset = _safe_indexing(array, indices, axis=0)
+    subset = safe_indexing(array, indices, axis=0)
     expected_array = _convert_container([7, 8, 9], **expected_output_kwargs)
     assert_allclose_dense_sparse(subset, expected_array)
 
@@ -374,7 +412,7 @@ def test_safe_indexing_2d_scalar_axis_0(array_kwargs, expected_output_kwargs):
 def test_safe_indexing_1d_scalar(array_kwargs):
     array = _convert_container([1, 2, 3, 4, 5, 6, 7, 8, 9], **array_kwargs)
     indices = 2
-    subset = _safe_indexing(array, indices, axis=0)
+    subset = safe_indexing(array, indices, axis=0)
     assert subset == 3
 
 
@@ -398,9 +436,9 @@ def test_safe_indexing_2d_scalar_axis_1(array_kwargs, expected_output_kwargs, in
             "Specifying the columns using strings is only supported for dataframes"
         )
         with pytest.raises(ValueError, match=err_msg):
-            _safe_indexing(array, indices, axis=1)
+            safe_indexing(array, indices, axis=1)
     else:
-        subset = _safe_indexing(array, indices, axis=1)
+        subset = safe_indexing(array, indices, axis=1)
         expected_output = [3, 6, 9]
         if expected_output_kwargs.get("sparse_container") is not None:
             # sparse matrix are keeping the 2D shape
@@ -414,7 +452,7 @@ def test_safe_indexing_2d_scalar_axis_1(array_kwargs, expected_output_kwargs, in
 )
 def test_safe_indexing_None_axis_0(array_kwargs):
     X = _convert_container([[1, 2, 3], [4, 5, 6], [7, 8, 9]], **array_kwargs)
-    X_subset = _safe_indexing(X, None, axis=0)
+    X_subset = safe_indexing(X, None, axis=0)
     assert_allclose_dense_sparse(X_subset, X)
 
 
@@ -423,13 +461,13 @@ def test_safe_indexing_pandas_no_matching_cols_error():
     err_msg = "No valid specification of the columns."
     X = pd.DataFrame(X_toy)
     with pytest.raises(ValueError, match=err_msg):
-        _safe_indexing(X, [1.0], axis=1)
+        safe_indexing(X, [1.0], axis=1)
 
 
 @pytest.mark.parametrize("axis", [None, 3])
 def test_safe_indexing_error_axis(axis):
     with pytest.raises(ValueError, match="'axis' should be either 0"):
-        _safe_indexing(X_toy, [0, 1], axis=axis)
+        safe_indexing(X_toy, [0, 1], axis=axis)
 
 
 @pytest.mark.parametrize(
@@ -453,7 +491,7 @@ def test_safe_indexing_1d_array_error(X_constructor):
 
     err_msg = "'X' should be a 2D NumPy array, 2D sparse matrix or dataframe"
     with pytest.raises(ValueError, match=err_msg):
-        _safe_indexing(X_constructor, [0, 1], axis=1)
+        safe_indexing(X_constructor, [0, 1], axis=1)
 
 
 def test_safe_indexing_container_axis_0_unsupported_type():
@@ -461,7 +499,7 @@ def test_safe_indexing_container_axis_0_unsupported_type():
     array = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
     err_msg = r"String indexing.*is not supported with 'axis=0'"
     with pytest.raises(ValueError, match=err_msg):
-        _safe_indexing(array, indices, axis=0)
+        safe_indexing(array, indices, axis=0)
 
 
 def test_safe_indexing_pandas_no_settingwithcopy_warning():
@@ -476,14 +514,9 @@ def test_safe_indexing_pandas_no_settingwithcopy_warning():
         raise SkipTest("SettingWithCopyWarning has been removed in pandas 3.0.0.dev")
 
     X = pd.DataFrame({"a": [1, 2, 3], "b": [3, 4, 5]})
-    subset = _safe_indexing(X, [0, 1], axis=0)
-    if hasattr(pd.errors, "SettingWithCopyWarning"):
-        SettingWithCopyWarning = pd.errors.SettingWithCopyWarning
-    else:
-        # backward compatibility for pandas < 1.5
-        SettingWithCopyWarning = pd.core.common.SettingWithCopyWarning
+    subset = safe_indexing(X, [0, 1], axis=0)
     with warnings.catch_warnings():
-        warnings.simplefilter("error", SettingWithCopyWarning)
+        warnings.simplefilter("error", pd.errors.SettingWithCopyWarning)
         subset.iloc[0, 0] = 10
     # The original dataframe is unaffected by the assignment on the subset:
     assert X.iloc[0, 0] == 1
@@ -495,7 +528,14 @@ def test_safe_indexing_list_axis_1_unsupported(indices):
     X = [[1, 2], [4, 5], [7, 8]]
     err_msg = "axis=1 is not supported for lists"
     with pytest.raises(ValueError, match=err_msg):
-        _safe_indexing(X, indices, axis=1)
+        safe_indexing(X, indices, axis=1)
+
+
+def test_safe_indexing_private_alias():
+    """Check that `_safe_indexing` can still be imported from `sklearn.utils`."""
+    from sklearn.utils import _safe_indexing
+
+    assert _safe_indexing is safe_indexing
 
 
 @pytest.mark.parametrize(
@@ -514,7 +554,7 @@ def test_safe_assign(array_kwargs):
     X = _convert_container(X_array, **array_kwargs)
     _safe_assign(X, values, row_indexer=row_indexer)
 
-    assigned_portion = _safe_indexing(X, row_indexer, axis=0)
+    assigned_portion = safe_indexing(X, row_indexer, axis=0)
     assert_allclose_dense_sparse(
         assigned_portion, _convert_container(values, **array_kwargs)
     )
@@ -524,7 +564,7 @@ def test_safe_assign(array_kwargs):
     X = _convert_container(X_array, **array_kwargs)
     _safe_assign(X, values, column_indexer=column_indexer)
 
-    assigned_portion = _safe_indexing(X, column_indexer, axis=1)
+    assigned_portion = safe_indexing(X, column_indexer, axis=1)
     assert_allclose_dense_sparse(
         assigned_portion, _convert_container(values, **array_kwargs)
     )
@@ -541,7 +581,10 @@ def test_safe_assign(array_kwargs):
     "key, err_msg",
     [
         (10, r"all features must be in \[0, 2\]"),
-        ("whatever", "A given column is not a column of the dataframe"),
+        (
+            "whatever",
+            r"Some column names are not columns of the dataframe: \{'whatever'\}",
+        ),
         (object(), "No valid specification of the columns"),
     ],
 )
@@ -562,40 +605,47 @@ def test_get_column_indices_pandas_nonunique_columns_error(key):
     columns = ["col1", "col1", "col2", "col3", "col2"]
     X = pd.DataFrame(toy, columns=columns)
 
-    err_msg = "Selected columns, {}, are not unique in dataframe".format(key)
-    with pytest.raises(ValueError) as exc_info:
+    err_msg = "Expected unique column names, got.*"
+    with pytest.raises(DuplicateError, match=err_msg):
         _get_column_indices(X, key)
-    assert str(exc_info.value) == err_msg
 
 
-def test_get_column_indices_interchange():
-    """Check _get_column_indices for edge cases with the interchange"""
-    pl = pytest.importorskip("polars")
-
-    # Polars dataframes go down the interchange path.
-    df = pl.DataFrame([[1, 2, 3], [4, 5, 6]], schema=["a", "b", "c"])
+@pytest.mark.parametrize(
+    "constructor_name", ["array", "sparse", "pandas", "pyarrow", "polars"]
+)
+def test_get_column_indices_dataframes(constructor_name):
+    """Check _get_column_indices for edge cases with 2d input X."""
+    df = _convert_container(
+        [[1, 2, 3], [4, 5, 6]], constructor_name, column_names=["a", "b", "c"]
+    )
 
     key_results = [
-        (slice(1, None), [1, 2]),
-        (slice(None, 2), [0, 1]),
-        (slice(1, 2), [1]),
-        (["b", "c"], [1, 2]),
-        (slice("a", "b"), [0, 1]),
-        (slice("a", None), [0, 1, 2]),
-        (slice(None, "a"), [0]),
-        (["c", "a"], [2, 0]),
-        ([], []),
+        (slice(1, None), [1, 2], False),
+        (slice(None, 2), [0, 1], False),
+        (slice(1, 2), [1], False),
+        (["b", "c"], [1, 2], True),
+        (slice("a", "b"), [0, 1], True),
+        (slice("a", None), [0, 1, 2], True),
+        (slice(None, "a"), [0], True),
+        (["c", "a"], [2, 0], True),
+        ([], [], False),
     ]
-    for key, result in key_results:
-        assert _get_column_indices(df, key) == result
+    msg = "Specifying the columns using strings is only supported for dataframes"
+    for key, result, use_names in key_results:
+        if constructor_name in ("array", "sparse") and use_names:
+            with pytest.raises(ValueError, match=msg):
+                _get_column_indices(df, key)
+        else:
+            assert _get_column_indices(df, key) == result
 
-    msg = "A given column is not a column of the dataframe"
-    with pytest.raises(ValueError, match=msg):
-        _get_column_indices(df, ["not_a_column"])
+    if constructor_name not in ("array", "sparse"):
+        msg = r"Some column names are not columns of the dataframe: \{'not_a_column'\}"
+        with pytest.raises(ValueError, match=msg):
+            _get_column_indices(df, ["not_a_column"])
 
-    msg = "key.step must be 1 or None"
-    with pytest.raises(NotImplementedError, match=msg):
-        _get_column_indices(df, slice("a", None, 2))
+        msg = "key.step must be 1 or None"
+        with pytest.raises(NotImplementedError, match=msg):
+            _get_column_indices(df, slice("a", None, 2))
 
 
 def test_resample():
