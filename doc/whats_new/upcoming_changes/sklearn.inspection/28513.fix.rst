@@ -1,0 +1,5 @@
+- :func:`inspection.permutation_importance` now preserves narwhals-compliant
+  dataframes (such as Polars DataFrames and PyArrow Tables) instead of converting
+  them to NumPy arrays, avoiding spurious feature-name warnings and errors when
+  used with :class:`compose.ColumnTransformer`.
+  By :user:`Yao Xiao <Charlie-XIAO>`.

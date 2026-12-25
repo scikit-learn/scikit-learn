@@ -1,3 +1,6 @@
+import warnings
+
+import narwhals.stable.v2 as nw
 import numpy as np
 import pytest
 from joblib import parallel_backend
@@ -67,13 +70,13 @@ def test_permutation_importance_correlated_feature_regression(
 
 @pytest.mark.parametrize("n_jobs", [1, 2])
 @pytest.mark.parametrize("max_samples", [0.5, 1.0])
-def test_permutation_importance_correlated_feature_regression_pandas(
-    n_jobs, max_samples
+@pytest.mark.parametrize("dataframe_lib", ["pandas", "polars", "pyarrow"])
+def test_permutation_importance_correlated_feature_regression_dataframe(
+    n_jobs, max_samples, dataframe_lib
 ):
-    pd = pytest.importorskip("pandas")
-
     # Make sure that feature highly correlated to the target have a higher
-    # importance
+    # importance, and that no feature-name warning is raised for dataframes
+    # (non-regression test for #28488).
     rng = np.random.RandomState(42)
     n_repeats = 5
 
@@ -82,21 +85,27 @@ def test_permutation_importance_correlated_feature_regression_pandas(
     y_with_little_noise = (y + rng.normal(scale=0.001, size=y.shape[0])).reshape(-1, 1)
 
     # Adds feature correlated with y as the last column
-    X = pd.DataFrame(X, columns=dataset.feature_names)
-    X["correlated_feature"] = y_with_little_noise
+    X = np.hstack([X, y_with_little_noise])
+    X = _convert_container(
+        X,
+        dataframe_lib,
+        column_names=[*dataset.feature_names, "correlated_feature"],
+    )
 
     clf = RandomForestClassifier(n_estimators=10, random_state=42)
     clf.fit(X, y)
 
-    result = permutation_importance(
-        clf,
-        X,
-        y,
-        n_repeats=n_repeats,
-        random_state=rng,
-        n_jobs=n_jobs,
-        max_samples=max_samples,
-    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = permutation_importance(
+            clf,
+            X,
+            y,
+            n_repeats=n_repeats,
+            random_state=rng,
+            n_jobs=n_jobs,
+            max_samples=max_samples,
+        )
 
     assert result.importances.shape == (X.shape[1], n_repeats)
 
@@ -216,13 +225,22 @@ def test_permutation_importance_mixed_types():
     assert np.all(result2.importances_mean[-1] > result2.importances_mean[:-1])
 
 
-def test_permutation_importance_mixed_types_pandas():
-    pd = pytest.importorskip("pandas")
+@pytest.mark.parametrize("dataframe_lib", ["pandas", "polars", "pyarrow"])
+def test_permutation_importance_mixed_types_dataframe(dataframe_lib):
     rng = np.random.RandomState(42)
     n_repeats = 5
 
     # Last column is correlated with y
-    X = pd.DataFrame({"col1": [1.0, 2.0, 3.0, np.nan], "col2": ["a", "b", "a", "b"]})
+    data = {"col1": [1.0, 2.0, 3.0, np.nan], "col2": ["a", "b", "a", "b"]}
+    if dataframe_lib == "pandas":
+        pd = pytest.importorskip("pandas")
+        X = pd.DataFrame(data)
+    elif dataframe_lib == "polars":
+        pl = pytest.importorskip("polars")
+        X = pl.DataFrame(data)
+    else:
+        pa = pytest.importorskip("pyarrow")
+        X = pa.Table.from_pydict(data)
     y = np.array([0, 1, 0, 1])
 
     num_preprocess = make_pipeline(SimpleImputer(), StandardScaler())
@@ -232,7 +250,11 @@ def test_permutation_importance_mixed_types_pandas():
     clf = make_pipeline(preprocess, LogisticRegression(solver="lbfgs"))
     clf.fit(X, y)
 
-    result = permutation_importance(clf, X, y, n_repeats=n_repeats, random_state=rng)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = permutation_importance(
+            clf, X, y, n_repeats=n_repeats, random_state=rng
+        )
 
     assert result.importances.shape == (X.shape[1], n_repeats)
     # the correlated feature with y is the last column and should
@@ -301,15 +323,13 @@ def test_permutation_importance_equivalence_sequential_parallel(max_samples):
 
 @pytest.mark.parametrize("n_jobs", [None, 1, 2])
 @pytest.mark.parametrize("max_samples", [0.5, 1.0])
-def test_permutation_importance_equivalence_array_dataframe(n_jobs, max_samples):
+@pytest.mark.parametrize("dataframe_lib", ["pandas", "polars", "pyarrow"])
+def test_permutation_importance_equivalence_array_dataframe(
+    n_jobs, max_samples, dataframe_lib
+):
     # This test checks that the column shuffling logic has the same behavior
-    # both a dataframe and a simple numpy array.
-    pd = pytest.importorskip("pandas")
-
-    # regression test to make sure that sequential and parallel calls will
-    # output the same results.
+    # for both a dataframe and a simple numpy array.
     X, y = make_regression(n_samples=100, n_features=5, random_state=0)
-    X_df = pd.DataFrame(X)
 
     # Add a categorical feature that is statistically linked to y:
     binner = KBinsDiscretizer(
@@ -324,17 +344,36 @@ def test_permutation_importance_equivalence_array_dataframe(n_jobs, max_samples)
     X = np.hstack([X, cat_column])
     assert X.dtype.kind == "f"
 
-    # Insert extra column as a non-numpy-native dtype:
-    cat_column = pd.Categorical(cat_column.ravel())
-    new_col_idx = len(X_df.columns)
-    X_df[new_col_idx] = cat_column
-    assert X_df[new_col_idx].dtype == cat_column.dtype
-
-    # Stitch an arbitrary index to the dataframe:
-    X_df.index = np.arange(len(X_df)).astype(str)
+    # Build a dataframe with the extra column as a non-numpy-native categorical dtype.
+    # For pandas, also test integer column names and an arbitrary non-RangeIndex.
+    if dataframe_lib == "pandas":
+        pd = pytest.importorskip("pandas")
+        X_df = pd.DataFrame(X[:, :-1])
+        cat_series = pd.Categorical(cat_column.ravel())
+        new_col_idx = len(X_df.columns)
+        X_df[new_col_idx] = cat_series
+        assert X_df[new_col_idx].dtype == cat_series.dtype
+        X_df.index = np.arange(len(X_df)).astype(str)
+    else:
+        column_names = [f"col_{i}" for i in range(X.shape[1])]
+        X_with_str_cat = np.hstack([X[:, :-1], cat_column.astype(str)])
+        X_df = _convert_container(
+            X_with_str_cat,
+            dataframe_lib,
+            column_names=column_names,
+            categorical_feature_names=[column_names[-1]],
+        )
+        # Cast numeric columns back to float64 after hstack with strings
+        X_df_nw = nw.from_native(X_df)
+        X_df = X_df_nw.with_columns(
+            nw.col(col).cast(nw.Float64) for col in column_names[:-1]
+        ).to_native()
 
     rf = RandomForestRegressor(n_estimators=5, max_depth=3, random_state=0)
     rf.fit(X, y)
+
+    rf_df = RandomForestRegressor(n_estimators=5, max_depth=3, random_state=0)
+    rf_df.fit(X_df, y)
 
     n_repeats = 3
     importance_array = permutation_importance(
@@ -355,21 +394,23 @@ def test_permutation_importance_equivalence_array_dataframe(n_jobs, max_samples)
 
     # Now check that importances computed on dataframe match the values
     # of those computed on the array with the same data.
-    importance_dataframe = permutation_importance(
-        rf,
-        X_df,
-        y,
-        n_repeats=n_repeats,
-        random_state=0,
-        n_jobs=n_jobs,
-        max_samples=max_samples,
-    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        importance_dataframe = permutation_importance(
+            rf_df,
+            X_df,
+            y,
+            n_repeats=n_repeats,
+            random_state=0,
+            n_jobs=n_jobs,
+            max_samples=max_samples,
+        )
     assert_allclose(
         importance_array["importances"], importance_dataframe["importances"]
     )
 
 
-@pytest.mark.parametrize("input_type", ["array", "pandas"])
+@pytest.mark.parametrize("input_type", ["array", "pandas", "polars", "pyarrow"])
 def test_permutation_importance_large_memmaped_data(input_type):
     # Smoke, non-regression test for:
     # https://github.com/scikit-learn/scikit-learn/issues/15810
@@ -548,3 +589,67 @@ def test_permutation_importance_array_function_not_called():
     estimator = LogisticRegression()
     estimator.fit(X, y)
     permutation_importance(estimator, X, y, n_repeats=2, random_state=0)
+
+
+@pytest.mark.parametrize("max_samples", [0.5, 1.0])
+def test_permutation_importance_polars_column_transformer(max_samples):
+    """Check permutation_importance with polars DataFrame, Series target, and
+    ColumnTransformer using string feature names and polars output.
+
+    Non-regression test for https://github.com/scikit-learn/scikit-learn/issues/32167.
+    """
+    pl = pytest.importorskip("polars")
+
+    X, y = make_classification(n_samples=100, n_features=5, random_state=42)
+    feature_names = [f"feature_{i}" for i in range(X.shape[1])]
+    X_df = pl.DataFrame(X, schema=feature_names, orient="row")
+    y_series = pl.Series("target", y)
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X_df, y_series, test_size=0.2, random_state=42
+    )
+    preprocessor = ColumnTransformer(
+        transformers=[("scaler", StandardScaler(), feature_names)]
+    ).set_output(transform="polars")
+    clf = make_pipeline(preprocessor, LogisticRegression())
+    clf.fit(X_train, y_train)
+
+    X_test_orig = X_test.clone()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = permutation_importance(
+            clf,
+            X_test,
+            y_test,
+            n_repeats=3,
+            max_samples=max_samples,
+            random_state=0,
+        )
+
+    assert result.importances.shape == (X_test.shape[1], 3)
+    assert X_test.equals(X_test_orig)
+
+
+@pytest.mark.parametrize("dataframe_lib", ["pandas", "polars", "pyarrow"])
+def test_permutation_importance_narwhals_dataframe(dataframe_lib):
+    """Check that narwhals-wrapped DataFrames match native DataFrame results and
+    do not mutate the input under threading parallelism.
+    """
+    X, y = make_regression(n_samples=60, n_features=4, random_state=0)
+    column_names = [f"f_{i}" for i in range(X.shape[1])]
+    X_native = _convert_container(X, dataframe_lib, column_names=column_names)
+    X_nw = nw.from_native(X_native)
+    X_snapshot = nw.from_native(X_native).clone().to_numpy()
+
+    estimator = LinearRegression().fit(X_native, y)
+    result_native = permutation_importance(
+        estimator, X_native, y, n_repeats=3, random_state=0
+    )
+
+    with parallel_backend("threading"):
+        result_nw = permutation_importance(
+            estimator, X_nw, y, n_repeats=3, n_jobs=2, random_state=0
+        )
+
+    assert_allclose(result_nw.importances, result_native.importances)
+    assert_allclose(nw.from_native(X_native).to_numpy(), X_snapshot)
