@@ -1011,20 +1011,20 @@ def vstacked_matrices(request):
     """Returns equivalent tuple[sp.linalg.LinearOperator, np.ndarray]."""
     sparse_container = request.param
 
-    random_state = np.random.default_rng(42)
+    rng = np.random.default_rng(42)
 
-    A = sparse_container(
-        sp.random(100, 50, density=0.2, format="csr", random_state=random_state)
+    A = rng.standard_normal((100, 50))
+    B_sparse = sparse_container(
+        _sparse_random_array((399, 50), density=0.2, format="csr", rng=rng)
     )
-    B = sparse_container(
-        sp.random(399, 50, density=0.2, format="csr", random_state=random_state)
-    )
+    mu = np.asarray(B_sparse.mean(axis=0)).ravel()
+    B = _implicit_column_offset(B_sparse, mu)
     C = sparse_container(
-        sp.random(1, 50, density=0.2, format="csr", random_state=random_state)
+        _sparse_random_array((1, 50), density=0.2, format="csr", rng=rng)
     )
 
     X_sparse_vstacked = _implicit_vstack((A, B, C))
-    X_dense_vstacked = np.vstack((A.toarray(), B.toarray(), C.toarray()))
+    X_dense_vstacked = np.vstack((A, B_sparse.toarray() - mu, C.toarray()))
 
     return X_sparse_vstacked, X_dense_vstacked
 
@@ -1033,7 +1033,6 @@ def test_implicit_vstack_matmat(global_random_seed, vstacked_matrices):
     X_sparse_vstacked, X_dense_vstacked = vstacked_matrices
     rng = np.random.default_rng(global_random_seed)
     Y = rng.standard_normal((X_dense_vstacked.shape[1], 50))
-    print(X_dense_vstacked.shape, X_sparse_vstacked.shape, Y.shape)
     assert_allclose(X_dense_vstacked @ Y, X_sparse_vstacked.matmat(Y))
     assert_allclose(X_dense_vstacked @ Y, X_sparse_vstacked @ Y)
 
@@ -1054,7 +1053,7 @@ def test_implicit_vstack_rmatmat(global_random_seed, vstacked_matrices):
     assert_allclose(X_dense_vstacked.T @ Y, X_sparse_vstacked.T @ Y)
 
 
-def test_implit_vstack_rmatvec(global_random_seed, vstacked_matrices):
+def test_implicit_vstack_rmatvec(global_random_seed, vstacked_matrices):
     X_sparse_vstacked, X_dense_vstacked = vstacked_matrices
     rng = np.random.default_rng(global_random_seed)
     y = rng.standard_normal(X_dense_vstacked.shape[0])

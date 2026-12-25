@@ -759,26 +759,46 @@ def _implicit_vstack(blocks):
     """
     dtypes = [block.dtype for block in blocks]
     ms = [block.shape[0] for block in blocks]
-    m = np.sum(ms)
+    m = sum(ms)
     n = blocks[0].shape[1]
     boundaries = np.insert(np.cumsum(ms), 0, 0)
     dtype = np.result_type(*dtypes)
 
     def matvec(x):
-        y = np.zeros(m, dtype=dtype)
-        for i, block in enumerate(blocks):
-            y[boundaries[i] : boundaries[i + 1]] = (block @ x).squeeze()
+        x = np.asarray(x).ravel()
+        out_dtype = np.result_type(dtype, x.dtype)
+        y = np.empty(m, dtype=out_dtype)
+        for start, end, block in zip(boundaries[:-1], boundaries[1:], blocks):
+            y[start:end] = (block @ x).ravel()
         return y
 
+    def matmat(X):
+        out_dtype = np.result_type(dtype, X.dtype)
+        Y = np.empty((m, X.shape[1]), dtype=out_dtype)
+        for start, end, block in zip(boundaries[:-1], boundaries[1:], blocks):
+            Y[start:end] = block @ X
+        return Y
+
     def rmatvec(x):
-        y = np.zeros(n, dtype=dtype)
-        for i, block in enumerate(blocks):
-            y += (block.T @ (x[boundaries[i] : boundaries[i + 1]])).squeeze()
+        x = np.asarray(x).ravel()
+        out_dtype = np.result_type(dtype, x.dtype)
+        y = np.zeros(n, dtype=out_dtype)
+        for start, end, block in zip(boundaries[:-1], boundaries[1:], blocks):
+            y += (block.T @ x[start:end]).ravel()
         return y
+
+    def rmatmat(X):
+        out_dtype = np.result_type(dtype, X.dtype)
+        Y = np.zeros((n, X.shape[1]), dtype=out_dtype)
+        for start, end, block in zip(boundaries[:-1], boundaries[1:], blocks):
+            Y += block.T @ X[start:end]
+        return Y
 
     return LinearOperator(
         matvec=matvec,
+        matmat=matmat,
         rmatvec=rmatvec,
+        rmatmat=rmatmat,
         dtype=dtype,
         shape=(m, n),
     )

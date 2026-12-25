@@ -15,6 +15,7 @@ from sklearn.utils import gen_batches, metadata_routing
 from sklearn.utils._arpack import _init_arpack_v0
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.extmath import _incremental_mean_and_var, svd_flip
+from sklearn.utils.fixes import _scipy_rng_kwarg
 from sklearn.utils.sparsefuncs import _implicit_column_offset, _implicit_vstack
 from sklearn.utils.sparsefuncs import (
     incr_mean_variance_axis as _sparse_incremental_mean_and_var,
@@ -77,7 +78,7 @@ class IncrementalPCA(_BasePCA):
           `0 < n_components < min(X.shape)`. This solver is recommended for sparse
           inputs to avoid densifying the input data.
 
-        .. versionadded:: 1.8
+        .. versionadded:: 1.11
 
     copy : bool, default=True
         If False, X will be overwritten. ``copy=False`` can be used to
@@ -93,7 +94,7 @@ class IncrementalPCA(_BasePCA):
         Used when the `"arpack"` solver is used. Pass an int for reproducible results
         across multiple function calls. See :term:`Glossary <random_state>`.
 
-        .. versionadded:: 1.8
+        .. versionadded:: 1.11
 
     Attributes
     ----------
@@ -266,6 +267,8 @@ class IncrementalPCA(_BasePCA):
             copy=self.copy,
             dtype=[np.float64, np.float32],
             force_writeable=True,
+            ensure_min_samples=2 if self.svd_solver == "arpack" else 1,
+            ensure_min_features=2 if self.svd_solver == "arpack" else 1,
         )
         n_samples, n_features = X.shape
 
@@ -290,9 +293,10 @@ class IncrementalPCA(_BasePCA):
 
         Parameters
         ----------
-        X : array-like of shape (n_samples, n_features)
+        X : {array-like, sparse matrix} of shape (n_samples, n_features)
             Training data, where `n_samples` is the number of samples and
-            `n_features` is the number of features.
+            `n_features` is the number of features. Sparse matrices are only
+            supported when `svd_solver="arpack"`.
 
         y : Ignored
             Not used, present for API consistency by convention.
@@ -315,6 +319,12 @@ class IncrementalPCA(_BasePCA):
                 copy=self.copy,
                 dtype=[np.float64, np.float32],
                 force_writeable=True,
+                ensure_min_samples=(
+                    2 if self.svd_solver == "arpack" and first_pass else 1
+                ),
+                ensure_min_features=(
+                    2 if self.svd_solver == "arpack" and first_pass else 1
+                ),
                 reset=first_pass,
             )
         n_samples, n_features = X.shape
@@ -322,7 +332,7 @@ class IncrementalPCA(_BasePCA):
 
         if X_is_sparse and self.svd_solver != "arpack":
             raise TypeError(
-                "IncrementalPCA.partial_fit only support sparse inputs with the "
+                "IncrementalPCA.partial_fit only supports sparse inputs with the "
                 f'"arpack" solver, while "{self.svd_solver}" was passed. You may '
                 'consider using the "arpack" solver, or converting data to dense, '
                 "or using IncrementalPCA.fit to densify data in batches."
@@ -334,6 +344,11 @@ class IncrementalPCA(_BasePCA):
         if self.n_components is None:
             if self.components_ is None:
                 if self.svd_solver == "arpack":
+                    if n_samples < 2:
+                        raise ValueError(
+                            f"n_samples={n_samples} must be at least 2 for the first "
+                            'batch with the "arpack" solver.'
+                        )
                     self.n_components_ = min(n_samples, n_features) - 1
                 else:
                     self.n_components_ = min(n_samples, n_features)
@@ -351,13 +366,20 @@ class IncrementalPCA(_BasePCA):
                 f"the batch number of samples {n_samples} for the first "
                 "partial_fit call."
             )
-        elif self.svd_solver == "arpack" and self.n_components == min(
-            n_samples, n_features
+        elif self.svd_solver == "arpack" and (
+            self.n_components == n_features
+            or (self.components_ is None and self.n_components >= n_samples)
         ):
-            raise ValueError(
-                f"n_components={self.n_components} must be strictly less than "
-                f'{min(n_samples, n_features)=} with the "arpack" solver.'
-            )
+            if self.components_ is None:
+                raise ValueError(
+                    f"n_components={self.n_components} must be strictly less than "
+                    f'{min(n_samples, n_features)=} with the "arpack" solver.'
+                )
+            else:
+                raise ValueError(
+                    f"n_components={self.n_components} must be strictly less than "
+                    f'{n_features=} with the "arpack" solver.'
+                )
         else:
             self.n_components_ = self.n_components
 
@@ -416,7 +438,7 @@ class IncrementalPCA(_BasePCA):
             else:
                 X -= col_mean
         else:
-            col_batch_mean = np.asarray(np.mean(X, axis=0))
+            col_batch_mean = np.asarray(np.mean(X, axis=0)).ravel()
             if X_is_sparse:
                 # Avoid densifying sparse data
                 X = _implicit_column_offset(X, col_batch_mean)
@@ -440,7 +462,14 @@ class IncrementalPCA(_BasePCA):
         if self.svd_solver == "arpack":
             random_state = check_random_state(self.random_state)
             v0 = _init_arpack_v0(min(X.shape), random_state=random_state)
-            U, S, Vt = svds(X, k=self.n_components_, v0=v0)
+            # `rng` is not used by svds since `v0` is given; passing it
+            # explicitly avoids a SciPy warning.
+            U, S, Vt = svds(
+                X,
+                k=self.n_components_,
+                v0=v0,
+                **_scipy_rng_kwarg(None),
+            )
             S = S[::-1]
             _, Vt = svd_flip(U[:, ::-1], Vt[::-1], u_based_decision=False)
         else:  # self.svd_solver == "full"
@@ -459,6 +488,16 @@ class IncrementalPCA(_BasePCA):
             self.singular_values_ = S
             self.explained_variance_ = explained_variance
             self.explained_variance_ratio_ = explained_variance_ratio
+            if self.n_components_ < min(n_features, n_total_samples):
+                total_var = (
+                    self.var_.sum() * n_total_samples / (n_total_samples - 1)
+                )  # ddof=1
+                self.noise_variance_ = total_var - np.sum(self.explained_variance_)
+                self.noise_variance_ /= (
+                    min(n_features, n_total_samples) - self.n_components_
+                )
+            else:
+                self.noise_variance_ = 0.0
         else:
             self.components_ = Vt[: self.n_components_]
             self.singular_values_ = S[: self.n_components_]
@@ -466,61 +505,16 @@ class IncrementalPCA(_BasePCA):
             self.explained_variance_ratio_ = explained_variance_ratio[
                 : self.n_components_
             ]
-
-        if self.n_components_ < min(n_features, n_samples):
-            if self.svd_solver == "arpack":
-                total_var = self.var_.sum() * n_samples / (n_samples - 1)  # ddof=1
-                self.noise_variance_ = total_var - np.sum(self.explained_variance_)
-                self.noise_variance_ /= min(n_features, n_samples) - self.n_components_
-            else:
+            # we already checked `self.n_components <= n_samples` above
+            if self.n_components_ not in (n_samples, n_features):
                 self.noise_variance_ = explained_variance[self.n_components_ :].mean()
-        else:
-            self.noise_variance_ = 0.0
+            else:
+                self.noise_variance_ = 0.0
         return self
-
-    def transform(self, X):
-        """Apply dimensionality reduction to X.
-
-        X is projected on the first principal components previously extracted
-        from a training set, using minibatches of size batch_size if X is
-        sparse.
-
-        Parameters
-        ----------
-        X : {array-like, sparse matrix} of shape (n_samples, n_features)
-            New data, where `n_samples` is the number of samples
-            and `n_features` is the number of features.
-
-        Returns
-        -------
-        X_new : ndarray of shape (n_samples, n_components)
-            Projection of X in the first principal components.
-
-        Examples
-        --------
-
-        >>> import numpy as np
-        >>> from sklearn.decomposition import IncrementalPCA
-        >>> X = np.array([[-1, -1], [-2, -1], [-3, -2],
-        ...               [1, 1], [2, 1], [3, 2]])
-        >>> ipca = IncrementalPCA(n_components=2, batch_size=3)
-        >>> ipca.fit(X)
-        IncrementalPCA(batch_size=3, n_components=2)
-        >>> ipca.transform(X) # doctest: +SKIP
-        """
-        if sparse.issparse(X):
-            n_samples = X.shape[0]
-            output = []
-            for batch in gen_batches(
-                n_samples, self.batch_size_, min_batch_size=self.n_components or 0
-            ):
-                output.append(super().transform(X[batch].toarray()))
-            return np.vstack(output)
-        else:
-            return super().transform(X)
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
-        # Beware that fit accepts sparse data but partial_fit doesn't
+        # Beware that fit accepts sparse data, while partial_fit only accepts
+        # sparse data with svd_solver="arpack"
         tags.input_tags.sparse = True
         return tags

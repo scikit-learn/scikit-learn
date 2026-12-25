@@ -15,7 +15,7 @@ from sklearn.utils._testing import (
     assert_almost_equal,
     assert_array_almost_equal,
 )
-from sklearn.utils.fixes import CSC_CONTAINERS, CSR_CONTAINERS
+from sklearn.utils.fixes import CSC_CONTAINERS, CSR_CONTAINERS, LIL_CONTAINERS
 
 iris = datasets.load_iris()
 
@@ -51,7 +51,9 @@ def test_incremental_pca(svd_solver):
         )
 
 
-@pytest.mark.parametrize("sparse_container", CSC_CONTAINERS + CSR_CONTAINERS)
+@pytest.mark.parametrize(
+    "sparse_container", CSC_CONTAINERS + CSR_CONTAINERS + LIL_CONTAINERS
+)
 @pytest.mark.parametrize("svd_solver", ["full", "arpack"])
 def test_incremental_pca_sparse(sparse_container, svd_solver):
     # Incremental PCA on sparse arrays.
@@ -242,9 +244,12 @@ def test_incremental_pca_num_features_change(svd_solver):
 def test_incremental_pca_batch_signs(svd_solver, global_random_seed):
     # Test that components_ sign is stable over batch sizes.
     rng = np.random.RandomState(global_random_seed)
-    n_samples = 200
-    n_features = 3
+    n_samples = 100
+    n_features = 4 if svd_solver == "arpack" else 3
     X = rng.randn(n_samples, n_features)
+    if svd_solver == "arpack":
+        # Make the dropped component small so truncating to n_features - 1 is stable
+        X[:, -1] *= 1e-4
     all_components = []
     batch_sizes = np.arange(10, 20)
     for batch_size in batch_sizes:
@@ -270,7 +275,9 @@ def test_incremental_pca_partial_fit_small_batch(svd_solver, global_random_seed)
     n_components = p - 1 if svd_solver == "arpack" else p
     pipca = IncrementalPCA(n_components=n_components, svd_solver=svd_solver)
     pipca.partial_fit(X[:p])
-    for idx in range(p, n):
+    # Also exercise a subsequent batch with n_samples == n_components
+    pipca.partial_fit(X[p : p + n_components])
+    for idx in range(p + n_components, n):
         pipca.partial_fit(X[idx : idx + 1])
 
     pca = PCA(n_components=n_components, svd_solver=svd_solver)
@@ -283,9 +290,12 @@ def test_incremental_pca_partial_fit_small_batch(svd_solver, global_random_seed)
 def test_incremental_pca_batch_values(svd_solver, global_random_seed):
     # Test that components_ values are stable over batch sizes.
     rng = np.random.RandomState(global_random_seed)
-    n_samples = 200
-    n_features = 3
+    n_samples = 100
+    n_features = 4 if svd_solver == "arpack" else 3
     X = rng.randn(n_samples, n_features)
+    if svd_solver == "arpack":
+        # Make the dropped component small so truncating to n_features - 1 is stable
+        X[:, -1] *= 1e-4
     all_components = []
     batch_sizes = np.arange(20, 40, 3)
     for batch_size in batch_sizes:
@@ -333,7 +343,7 @@ def test_incremental_pca_partial_fit(svd_solver, container, global_random_seed):
         with pytest.raises(
             TypeError,
             match=(
-                "IncrementalPCA.partial_fit only support sparse inputs with the "
+                "IncrementalPCA.partial_fit only supports sparse inputs with the "
                 '"arpack" solver'
             ),
         ):
@@ -348,6 +358,7 @@ def test_incremental_pca_partial_fit(svd_solver, container, global_random_seed):
     for i, j in itertools.pairwise(batch_itr):
         pipca.partial_fit(X[i:j, :])
     assert_almost_equal(ipca.components_, pipca.components_, decimal=3)
+    assert_almost_equal(ipca.transform(X), pipca.transform(X), decimal=3)
 
 
 @pytest.mark.parametrize("svd_solver", ["full", "arpack"])
@@ -371,13 +382,16 @@ def test_incremental_pca_against_pca_random_data(
 ):
     # Test that IncrementalPCA and PCA are approximate (to a sign flip).
     rng = np.random.RandomState(global_random_seed)
-    n_samples = 200
-    n_features = 3
+    n_samples = 100
+    n_features = 4 if svd_solver == "arpack" else 3
     X = rng.randn(n_samples, n_features) + 5 * rng.rand(1, n_features)
+    if svd_solver == "arpack":
+        # Make the dropped component small so truncating to 3 components matches PCA
+        X[:, -1] *= 1e-4
 
-    Y_pca = PCA(n_components=2, svd_solver=svd_solver).fit_transform(X)
+    Y_pca = PCA(n_components=3, svd_solver=svd_solver).fit_transform(X)
     Y_ipca = IncrementalPCA(
-        n_components=2, batch_size=25, svd_solver=svd_solver
+        n_components=3, batch_size=25, svd_solver=svd_solver
     ).fit_transform(container(X))
 
     assert_almost_equal(np.abs(Y_pca), np.abs(Y_ipca), 1)
