@@ -1,3 +1,4 @@
+import math
 from itertools import product
 
 import numpy as np
@@ -5,9 +6,12 @@ import pytest
 from numpy.testing import assert_allclose
 from scipy import optimize
 from scipy.special import factorial, xlogy
+from scipy.stats import norm
 
 from sklearn.dummy import DummyRegressor
 from sklearn.exceptions import UndefinedMetricWarning
+from sklearn.gaussian_process import GaussianProcessRegressor
+from sklearn.gaussian_process.kernels import RBF, WhiteKernel
 from sklearn.metrics import (
     d2_absolute_error_score,
     d2_pinball_score,
@@ -17,6 +21,7 @@ from sklearn.metrics import (
     max_error,
     mean_absolute_error,
     mean_absolute_percentage_error,
+    mean_gaussian_log_loss,
     mean_pinball_loss,
     mean_squared_error,
     mean_squared_log_error,
@@ -642,3 +647,168 @@ def test_pinball_loss_relation_with_mae(global_random_seed):
         mean_absolute_error(y_true, y_pred)
         == mean_pinball_loss(y_true, y_pred, alpha=0.5) * 2
     )
+
+
+def _gaussian_log_loss_data(seed, n_outputs):
+    rng = np.random.RandomState(seed)
+    shape = (20,) if n_outputs is None else (20, n_outputs)
+    y_true = rng.normal(size=shape)
+    y_pred = rng.normal(size=shape)
+    y_std = rng.uniform(0.5, 2.0, size=shape)
+    return y_true, y_pred, y_std
+
+
+def test_mean_gaussian_log_loss_hand_computed():
+    half_log_2pi = 0.5 * math.log(2 * math.pi)
+    loss = mean_gaussian_log_loss([1.0], [0.0], [2.0])
+    assert loss == pytest.approx(half_log_2pi + math.log(2) + 1 / 8, rel=1e-12)
+
+    loss = mean_gaussian_log_loss([1.0, 5.0], [0.0, 5.0], [1.0, math.e])
+    assert loss == pytest.approx(half_log_2pi + 0.75, rel=1e-12)
+
+
+@pytest.mark.parametrize("n_outputs", [None, 1, 3])
+def test_mean_gaussian_log_loss_matches_scipy(global_random_seed, n_outputs):
+    y_true, y_pred, y_std = _gaussian_log_loss_data(global_random_seed, n_outputs)
+    expected = -norm.logpdf(y_true, loc=y_pred, scale=y_std).mean()
+    loss = mean_gaussian_log_loss(y_true, y_pred, y_std)
+    assert loss == pytest.approx(expected, rel=1e-12)
+
+
+def test_mean_gaussian_log_loss_sample_weight(global_random_seed):
+    y_true, y_pred, y_std = _gaussian_log_loss_data(global_random_seed, None)
+    rng = np.random.RandomState(global_random_seed)
+    per_sample = -norm.logpdf(y_true, loc=y_pred, scale=y_std)
+
+    # Integer weights are equivalent to repeating the samples.
+    repeats = rng.randint(0, 4, size=y_true.shape[0])
+    repeats[0] = 1
+    loss = mean_gaussian_log_loss(y_true, y_pred, y_std, sample_weight=repeats)
+    loss_repeated = mean_gaussian_log_loss(
+        np.repeat(y_true, repeats),
+        np.repeat(y_pred, repeats),
+        np.repeat(y_std, repeats),
+    )
+    assert loss == pytest.approx(loss_repeated, rel=1e-12)
+
+    # A zero weight is equivalent to removing the sample.
+    weights = np.ones(y_true.shape[0])
+    weights[3] = 0.0
+    loss = mean_gaussian_log_loss(y_true, y_pred, y_std, sample_weight=weights)
+    keep = weights > 0
+    loss_removed = mean_gaussian_log_loss(y_true[keep], y_pred[keep], y_std[keep])
+    assert loss == pytest.approx(loss_removed, rel=1e-12)
+
+    weights = rng.uniform(0.1, 2.0, size=y_true.shape[0])
+    loss = mean_gaussian_log_loss(y_true, y_pred, y_std, sample_weight=weights)
+    assert loss == pytest.approx(np.average(per_sample, weights=weights), rel=1e-12)
+
+
+def test_mean_gaussian_log_loss_multioutput(global_random_seed):
+    y_true, y_pred, y_std = _gaussian_log_loss_data(global_random_seed, 3)
+    rng = np.random.RandomState(global_random_seed)
+    raw_expected = -norm.logpdf(y_true, loc=y_pred, scale=y_std).mean(axis=0)
+
+    raw = mean_gaussian_log_loss(y_true, y_pred, y_std, multioutput="raw_values")
+    assert_allclose(raw, raw_expected, rtol=1e-12)
+
+    uniform = mean_gaussian_log_loss(y_true, y_pred, y_std)
+    assert uniform == pytest.approx(raw.mean(), rel=1e-12)
+
+    output_weights = np.array([0.2, 0.3, 0.5])
+    weighted = mean_gaussian_log_loss(y_true, y_pred, y_std, multioutput=output_weights)
+    assert weighted == pytest.approx(
+        np.average(raw_expected, weights=output_weights), rel=1e-12
+    )
+
+    sample_weight = rng.uniform(0.1, 2.0, size=y_true.shape[0])
+    raw = mean_gaussian_log_loss(
+        y_true, y_pred, y_std, sample_weight=sample_weight, multioutput="raw_values"
+    )
+    expected = np.average(
+        -norm.logpdf(y_true, loc=y_pred, scale=y_std), weights=sample_weight, axis=0
+    )
+    assert_allclose(raw, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("bad_std", [0.0, -1.0])
+def test_mean_gaussian_log_loss_invalid_y_std(bad_std):
+    with pytest.raises(ValueError, match="strictly positive y_std"):
+        mean_gaussian_log_loss([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [1.0, bad_std, 1.0])
+
+
+def test_mean_gaussian_log_loss_inconsistent_y_std():
+    y_true = [1.0, 2.0, 3.0]
+    y_pred = [1.0, 2.0, 3.0]
+    with pytest.raises(ValueError, match="inconsistent numbers of samples"):
+        mean_gaussian_log_loss(y_true, y_pred, [1.0, 1.0])
+
+    with pytest.raises(ValueError, match="different number of output"):
+        mean_gaussian_log_loss(y_true, y_pred, [[1.0, 1.0]] * 3)
+
+    with pytest.raises(ValueError, match="Input y_std contains NaN"):
+        mean_gaussian_log_loss(y_true, y_pred, [1.0, np.nan, 1.0])
+
+    with pytest.raises(ValueError, match="Input y_std contains infinity"):
+        mean_gaussian_log_loss(y_true, y_pred, [1.0, np.inf, 1.0])
+
+
+def test_mean_gaussian_log_loss_shift_and_scale(global_random_seed):
+    y_true, y_pred, y_std = _gaussian_log_loss_data(global_random_seed, None)
+    loss = mean_gaussian_log_loss(y_true, y_pred, y_std)
+
+    shifted = mean_gaussian_log_loss(y_true + 10.0, y_pred + 10.0, y_std)
+    assert shifted == pytest.approx(loss, rel=1e-10)
+
+    # Rescaling the target by a adds log(a).
+    a = 3.0
+    scaled = mean_gaussian_log_loss(a * y_true, a * y_pred, a * y_std)
+    assert scaled == pytest.approx(loss + math.log(a), rel=1e-10)
+
+
+def test_mean_gaussian_log_loss_optimal_constant_std(global_random_seed):
+    # For fixed y_true and y_pred, y_std = sqrt(MSE) minimises the loss.
+    y_true, y_pred, _ = _gaussian_log_loss_data(global_random_seed, None)
+    mse = mean_squared_error(y_true, y_pred)
+    best_std = np.full_like(y_true, math.sqrt(mse))
+    best = mean_gaussian_log_loss(y_true, y_pred, best_std)
+    assert best == pytest.approx(0.5 * (math.log(2 * math.pi * mse) + 1), rel=1e-12)
+
+    for factor in [0.1, 0.5, 0.9, 1.1, 2, 10]:
+        assert mean_gaussian_log_loss(y_true, y_pred, factor * best_std) > best
+
+
+def test_mean_gaussian_log_loss_y_std_dtype(global_random_seed):
+    # y_std is cast to the dtype of y_pred, so that a float64 or integer y_std does
+    # not upcast the result.
+    y_true, y_pred, y_std = _gaussian_log_loss_data(global_random_seed, 2)
+    y_true = y_true.astype(np.float32)
+    y_pred = y_pred.astype(np.float32)
+    raw = mean_gaussian_log_loss(y_true, y_pred, y_std, multioutput="raw_values")
+    assert raw.dtype == np.float32
+
+    y_std_int = np.array([[1, 2], [2, 1], [3, 1]])
+    raw_int = mean_gaussian_log_loss(
+        y_true[:3], y_pred[:3], y_std_int, multioutput="raw_values"
+    )
+    raw_float = mean_gaussian_log_loss(
+        y_true[:3], y_pred[:3], y_std_int.astype(np.float32), multioutput="raw_values"
+    )
+    assert raw_int.dtype == np.float32
+    assert_allclose(raw_int, raw_float)
+
+
+def test_mean_gaussian_log_loss_gaussian_process_regressor():
+    # Score the output of predict(X, return_std=True) of a model with noisy targets.
+    rng = np.random.RandomState(0)
+    X = rng.uniform(0, 5, size=(40, 1))
+    y = np.sin(X).ravel() + rng.normal(scale=0.3, size=40)
+    gpr = GaussianProcessRegressor(kernel=RBF() + WhiteKernel(), random_state=0)
+    gpr.fit(X[:30], y[:30])
+    y_pred, y_std = gpr.predict(X[30:], return_std=True)
+
+    loss = mean_gaussian_log_loss(y[30:], y_pred, y_std)
+    expected = -norm.logpdf(y[30:], loc=y_pred, scale=y_std).mean()
+    assert loss == pytest.approx(expected, rel=1e-12)
+    assert loss < mean_gaussian_log_loss(y[30:], y_pred, 0.1 * y_std)
+    assert loss < mean_gaussian_log_loss(y[30:], y_pred, 10 * y_std)
