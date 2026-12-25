@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 from numpy.testing import assert_allclose
-from scipy.optimize import check_grad
+from scipy.optimize import approx_fprime
 from scipy.spatial.distance import pdist, squareform
 
 from sklearn import config_context
@@ -234,7 +234,10 @@ def test_gradient():
     def grad(params):
         return _kl_divergence(params, P, alpha, n_samples, n_components)[1]
 
-    assert_almost_equal(check_grad(fun, grad, X_embedded.ravel()), 0.0, decimal=5)
+    diff = np.linalg.norm(
+        grad(X_embedded.ravel()) - approx_fprime(X_embedded.ravel(), fun)
+    )
+    assert_almost_equal(diff, 0.0, decimal=5)
 
 
 def test_trustworthiness():

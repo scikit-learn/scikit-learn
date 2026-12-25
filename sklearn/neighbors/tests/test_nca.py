@@ -10,7 +10,7 @@ import re
 import numpy as np
 import pytest
 from numpy.testing import assert_array_almost_equal, assert_array_equal
-from scipy.optimize import check_grad
+from scipy.optimize import approx_fprime
 
 from sklearn import clone
 from sklearn.datasets import load_iris, make_blobs, make_classification
@@ -116,7 +116,7 @@ def test_finite_differences(global_random_seed):
         return nca._loss_grad_lbfgs(M, X, mask)[1]
 
     # compare the gradient to a finite difference approximation
-    diff = check_grad(fun, grad, M.ravel())
+    diff = np.linalg.norm(grad(M.ravel()) - approx_fprime(M.ravel(), fun))
     assert diff == pytest.approx(0.0, abs=1e-4)
 
 
