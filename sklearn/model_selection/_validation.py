@@ -12,6 +12,7 @@ import warnings
 from collections import Counter
 from contextlib import suppress
 from functools import partial
+from itertools import chain
 from numbers import Real
 from traceback import format_exc
 
@@ -551,6 +552,7 @@ def cross_val_score(
           See :ref:`scoring_callable` for details.
         - `None`: the `estimator`'s
           :ref:`default evaluation criterion <scoring_api_overview>` is used.
+
         Similar to the use of `scoring` in :func:`cross_validate` but only a
         single metric is permitted.
 
@@ -2068,27 +2070,10 @@ def learning_curve(
             )
             for train, test in cv_iter
         )
-        if isinstance(out[0][0][0], dict):
-            incremental_results = out
-            train_scores = {
-                name: np.asarray(
-                    [[score[name] for score in fold[0]] for fold in out]
-                ).T
-                for name in out[0][0][0]
-            }
-            test_scores = {
-                name: np.asarray(
-                    [[score[name] for score in fold[1]] for fold in out]
-                ).T
-                for name in out[0][0][0]
-            }
-            out = [train_scores, test_scores]
-            if return_times:
-                fit_times = np.asarray([fold[2] for fold in incremental_results]).T
-                score_times = np.asarray([fold[3] for fold in incremental_results]).T
-                out.extend([fit_times, score_times])
-        else:
-            out = np.asarray(out).transpose((2, 1, 0))
+        # Match the fold-major order of the non-incremental results.
+        train_scores, test_scores, *times = [
+            list(chain.from_iterable(column)) for column in zip(*out)
+        ]
     else:
         train_test_proportions = []
         for train, test in cv_iter:
@@ -2115,35 +2100,33 @@ def learning_curve(
         )
         _warn_or_raise_about_fit_failures(results, error_score)
         results = _aggregate_score_dicts(results)
-        if isinstance(results["train_scores"][0], dict):
-            train_scores = {
-                name: np.asarray([score[name] for score in results["train_scores"]])
-                .reshape(-1, n_unique_ticks)
-                .T
-                for name in results["train_scores"][0]
-            }
-            test_scores = {
-                name: np.asarray([score[name] for score in results["test_scores"]])
-                .reshape(-1, n_unique_ticks)
-                .T
-                for name in results["test_scores"][0]
-            }
-        else:
-            train_scores = results["train_scores"].reshape(-1, n_unique_ticks).T
-            test_scores = results["test_scores"].reshape(-1, n_unique_ticks).T
-        out = [train_scores, test_scores]
+        train_scores = results["train_scores"]
+        test_scores = results["test_scores"]
+        times = [results["fit_time"], results["score_time"]] if return_times else []
 
-        if return_times:
-            fit_times = results["fit_time"].reshape(-1, n_unique_ticks).T
-            score_times = results["score_time"].reshape(-1, n_unique_ticks).T
-            out.extend([fit_times, score_times])
+    def reshape(values):
+        return np.asarray(values).reshape(-1, n_unique_ticks).T
 
-    ret = train_sizes_abs, out[0], out[1]
+    # Failed fits or scores can produce a scalar error_score even when the
+    # scorer returns a dictionary. Infer the metric names from a successful score.
+    metrics = next(
+        (s for s in chain(train_scores, test_scores) if isinstance(s, dict)), None
+    )
 
-    if return_times:
-        ret = ret + (out[2], out[3])
+    def reshape_scores(scores):
+        if metrics is None:
+            return reshape(scores)
+        return {
+            name: reshape([s[name] if isinstance(s, dict) else s for s in scores])
+            for name in metrics
+        }
 
-    return ret
+    return (
+        train_sizes_abs,
+        reshape_scores(train_scores),
+        reshape_scores(test_scores),
+        *(reshape(t) for t in times),
+    )
 
 
 def _translate_train_sizes(train_sizes, n_max_training_samples):
