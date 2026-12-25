@@ -716,13 +716,13 @@ def csc_median_axis_0(X):
 def _implicit_column_offset(X, offset):
     """Create an implicitly offset linear operator.
 
-    This is used by PCA on sparse data to avoid densifying the whole data
-    matrix.
+    This is used by PCA and IncrementalPCA on sparse data to avoid densifying the whole
+    data matrix.
 
-    Params
-    ------
-        X : sparse matrix of shape (n_samples, n_features)
-        offset : ndarray of shape (n_features,)
+    Parameters
+    ----------
+    X : sparse matrix of shape (n_samples, n_features)
+    offset : ndarray of shape (n_features,)
 
     Returns
     -------
@@ -737,6 +737,70 @@ def _implicit_column_offset(X, offset):
         rmatmat=lambda x: XT @ x - offset.T @ x.sum(axis=0)[None, :],
         dtype=X.dtype,
         shape=X.shape,
+    )
+
+
+def _implicit_vstack(blocks):
+    """Create an implicitly vertically stacked linear operator.
+
+    This is used by IncrementalPCA on sparse data to avoid densifying the whole data
+    matrix. The reason is that `scipy.sparse.vstack` does not handle LinearOperator.
+
+    Parameters
+    ----------
+    blocks : sequence of arrays
+        The blocks to stack vertically. They can be dense/sparse arrays or
+        LinearOperators. All blocks must be 2-dimensional with the same number of
+        columns.
+
+    Returns
+    -------
+    vstacked : LinearOperator
+    """
+    dtypes = [block.dtype for block in blocks]
+    ms = [block.shape[0] for block in blocks]
+    m = sum(ms)
+    n = blocks[0].shape[1]
+    boundaries = np.insert(np.cumsum(ms), 0, 0)
+    dtype = np.result_type(*dtypes)
+
+    def matvec(x):
+        x = np.asarray(x).ravel()
+        out_dtype = np.result_type(dtype, x.dtype)
+        y = np.empty(m, dtype=out_dtype)
+        for start, end, block in zip(boundaries[:-1], boundaries[1:], blocks):
+            y[start:end] = (block @ x).ravel()
+        return y
+
+    def matmat(X):
+        out_dtype = np.result_type(dtype, X.dtype)
+        Y = np.empty((m, X.shape[1]), dtype=out_dtype)
+        for start, end, block in zip(boundaries[:-1], boundaries[1:], blocks):
+            Y[start:end] = block @ X
+        return Y
+
+    def rmatvec(x):
+        x = np.asarray(x).ravel()
+        out_dtype = np.result_type(dtype, x.dtype)
+        y = np.zeros(n, dtype=out_dtype)
+        for start, end, block in zip(boundaries[:-1], boundaries[1:], blocks):
+            y += (block.T @ x[start:end]).ravel()
+        return y
+
+    def rmatmat(X):
+        out_dtype = np.result_type(dtype, X.dtype)
+        Y = np.zeros((n, X.shape[1]), dtype=out_dtype)
+        for start, end, block in zip(boundaries[:-1], boundaries[1:], blocks):
+            Y += block.T @ X[start:end]
+        return Y
+
+    return LinearOperator(
+        matvec=matvec,
+        matmat=matmat,
+        rmatvec=rmatvec,
+        rmatmat=rmatmat,
+        dtype=dtype,
+        shape=(m, n),
     )
 
 
