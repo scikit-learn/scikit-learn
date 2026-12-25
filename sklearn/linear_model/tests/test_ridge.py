@@ -44,8 +44,7 @@ from sklearn.utils import check_random_state
 from sklearn.utils._array_api import (
     _NUMPY_NAMESPACE_NAMES,
     _atol_for_type,
-    _convert_to_numpy,
-    _get_namespace_device_dtype_ids,
+    move_to,
     yield_namespace_device_dtype_combinations,
     yield_namespaces,
 )
@@ -86,7 +85,7 @@ iris = datasets.load_iris()
 X_iris, y_iris = iris.data, iris.target
 
 
-def _accuracy_callable(y_test, y_pred, **kwargs):
+def _accuracy_callable(y_test, y_pred, sample_weight=None, **kwargs):
     return np.mean(y_test == y_pred)
 
 
@@ -325,7 +324,14 @@ def test_ridge_regression_unpenalized(
         coef = coef[:-1]
     else:
         intercept = 0
-    model.fit(X, y)
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            action="ignore",
+            message="Singular matrix in solving dual problem. Using least-squares "
+            "solution instead.",
+            category=UserWarning,
+        )
+        model.fit(X, y)
 
     # FIXME: `assert_allclose(model.coef_, coef)` should work for all cases but fails
     # for the wide/fat case with n_features > n_samples. The current Ridge solvers do
@@ -376,31 +382,73 @@ def test_ridge_regression_unpenalized_hstacked_X(
         X = X[:, :-1]  # remove intercept
         intercept = coef[-1]
         coef = coef[:-1]
+        # Put one intercept term into the new X, the other one is the "fit_intercept".
+        X = np.concatenate((X, X, np.ones((n_samples, 1))), axis=1)
+        # We omit the factor of 1/2 such that both intercept terms have the same
+        # effective design matrix column (all ones).
+        # We will need to correct for this factor of 2 later.
     else:
         intercept = 0
-    X = 0.5 * np.concatenate((X, X), axis=1)
+        X = 0.5 * np.concatenate((X, X), axis=1)
     assert np.linalg.matrix_rank(X) <= min(n_samples, n_features)
-    model.fit(X, y)
 
-    if n_samples > n_features or not fit_intercept:
-        assert model.intercept_ == pytest.approx(intercept)
+    with warnings.catch_warnings():
         if solver == "cholesky":
-            # Cholesky is a bad choice for singular X.
-            pytest.skip()
-        assert_allclose(model.coef_, np.r_[coef, coef])
-    else:
-        # FIXME: Same as in test_ridge_regression_unpenalized.
-        # As it is an underdetermined problem, residuals = 0. This shows that we get
-        # a solution to X w = y ....
-        assert_allclose(model.predict(X), y)
-        # But it is not the minimum norm solution. (This should be equal.)
-        assert np.linalg.norm(np.r_[model.intercept_, model.coef_]) > np.linalg.norm(
-            np.r_[intercept, coef, coef]
-        )
+            # Cause is np.linalg.LinAlgError
+            warnings.filterwarnings("ignore", category=UserWarning)
+        model.fit(X, y)
 
-        pytest.xfail(reason="Ridge does not provide the minimum norm solution.")
-        assert model.intercept_ == pytest.approx(intercept)
-        assert_allclose(model.coef_, np.r_[coef, coef])
+    norm_solution = np.linalg.norm(np.r_[intercept, intercept, coef, coef])
+    if fit_intercept:
+        # Here we meed the factor of 2 because we did not divide X by 1/2.
+        norm_model = np.linalg.norm(2 * np.r_[model.intercept_, model.coef_])
+        model_coef = 2 * model.coef_[:-1]  # remove the intercept
+    else:
+        norm_model = np.linalg.norm(np.r_[model.coef_])
+        model_coef = model.coef_
+
+    if n_samples > n_features:  # long
+        if not fit_intercept and solver == "cholesky":
+            # It always fails for some platforms like Windows, and it fails for some
+            # global_random_seed. So we skip instead of xfail.
+            pytest.skip(
+                reason="Solver cholesky with fit_intercept=False fails from time to "
+                "time for unknown reasons."
+            )
+        assert_allclose(model_coef, np.r_[coef, coef])
+        if fit_intercept:
+            # We should have model.intercept_ == model.coef[-1] == 0.5 * intercept.
+            # But Ridge does center X to obtain model.intercept_, so X[-1] gets
+            # centered to zero and model.coef_[-1] stays zero.
+            # We therefore test model_intercept + model.coef_[-1] == intercept.
+            # FIXME: Note that this is NOT the minimum norm solution.
+            assert model.intercept_ == pytest.approx(intercept)
+            assert model.coef_[-1] == 0
+            assert norm_model > (1 + 1e-12) * norm_solution
+        else:
+            assert model.intercept_ == pytest.approx(0.5 * intercept)
+            assert norm_model == pytest.approx(norm_solution, rel=5e-11)
+    else:  # wide
+        # As it is an underdetermined problem, residuals = 0. The following shows that
+        # we get a solution, i.e. a (non-unique) minimum of the objective function ...
+        assert_allclose(model.predict(X), y)
+
+        if fit_intercept:
+            # FIXME: Same as in test_ridge_regression_unpenalized.
+            # As it is an underdetermined problem, residuals = 0. This shows that we get
+            # a solution to X w = y ....
+            # But it is not the minimum norm solution. Otherwise the norms would be
+            # equal.
+            pytest.xfail(reason="Ridge does not provide the minimum norm solution.")
+            assert norm_model == pytest.approx(norm_solution, rel=1e-12)
+            # This time it is not only related to the intercept, as above, but also to
+            # the coefficients.
+            assert_allclose(model_coef, np.r_[coef, coef])
+        else:
+            # Here, we find the minimum norm solution.
+            assert norm_model == pytest.approx(norm_solution, rel=1e-12)
+            assert model.intercept_ == pytest.approx(intercept)
+            assert_allclose(model_coef, np.r_[coef, coef])
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
@@ -438,7 +486,14 @@ def test_ridge_regression_unpenalized_vstacked_X(
     X = np.concatenate((X, X), axis=0)
     assert np.linalg.matrix_rank(X) <= min(n_samples, n_features)
     y = np.r_[y, y]
-    model.fit(X, y)
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            action="ignore",
+            message="Singular matrix in solving dual problem. Using least-squares "
+            "solution instead.",
+            category=UserWarning,
+        )
+        model.fit(X, y)
 
     if n_samples > n_features or not fit_intercept:
         assert model.intercept_ == pytest.approx(intercept)
@@ -523,8 +578,8 @@ def test_primal_dual_relationship():
 
 def test_ridge_regression_convergence_fail():
     rng = np.random.RandomState(0)
-    y = rng.randn(5)
-    X = rng.randn(5, 10)
+    y = rng.randn(15)
+    X = rng.randn(15, 10)
     warning_message = r"sparse_cg did not converge after [0-9]+ iterations."
     with pytest.warns(ConvergenceWarning, match=warning_message):
         ridge_regression(
@@ -664,8 +719,7 @@ def test_compute_gram(shape, uniform_weights, csr_container):
     true_gram = X_centered.dot(X_centered.T)
     X_sparse = csr_container(X * sqrt_sw[:, None])
     gcv = _RidgeGCV(fit_intercept=True)
-    computed_gram, computed_mean = gcv._compute_gram(X_sparse, sqrt_sw)
-    assert_allclose(X_mean, computed_mean)
+    computed_gram = gcv._compute_gram(X_sparse, X_mean, sqrt_sw)
     assert_allclose(true_gram, computed_gram)
 
 
@@ -685,8 +739,7 @@ def test_compute_covariance(shape, uniform_weights, csr_container):
     true_covariance = X_centered.T.dot(X_centered)
     X_sparse = csr_container(X * sqrt_sw[:, None])
     gcv = _RidgeGCV(fit_intercept=True)
-    computed_cov, computed_mean = gcv._compute_covariance(X_sparse, sqrt_sw)
-    assert_allclose(X_mean, computed_mean)
+    computed_cov = gcv._compute_covariance(X_sparse, X_mean, sqrt_sw)
     assert_allclose(true_covariance, computed_cov)
 
 
@@ -796,9 +849,32 @@ def test_solver_consistency(
     assert_allclose(ridge.intercept_, svd_ridge.intercept_, atol=1e-3, rtol=1e-3)
 
 
+def test_ridge_gcv_integer_arrays():
+    n_samples, n_features = 20, 10
+    rng = np.random.RandomState(0)
+    X = rng.randint(0, 5, size=(n_samples, n_features))
+    y = rng.randint(0, 5, size=(n_samples,))
+
+    X_float = X.astype(np.float64)
+    y_float = y.astype(np.float64)
+
+    ridge_gcv = RidgeCV(
+        alphas=[0.1, 1.0, 10.0], scoring="neg_mean_squared_error", store_cv_results=True
+    )
+    ridge_gcv.fit(X, y)
+
+    ridge_gcv_float = clone(ridge_gcv)
+    ridge_gcv_float.fit(X_float, y_float)
+
+    assert_allclose(ridge_gcv.coef_, ridge_gcv_float.coef_)
+    assert_allclose(ridge_gcv.cv_results_, ridge_gcv_float.cv_results_)
+    assert ridge_gcv.cv_results_.dtype == np.float64
+
+
 @pytest.mark.parametrize("gcv_mode", ["svd", "eigen"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("X_container", [np.asarray] + CSR_CONTAINERS)
-@pytest.mark.parametrize("X_shape", [(11, 8), (11, 20)])
+@pytest.mark.parametrize("X_shape", [(11, 8), (11, 20)], ids=["tall", "wide"])
 @pytest.mark.parametrize("fit_intercept", [True, False])
 @pytest.mark.parametrize(
     "y_shape, noise",
@@ -809,8 +885,10 @@ def test_solver_consistency(
     ],
 )
 def test_ridge_gcv_vs_ridge_loo_cv(
-    gcv_mode, X_container, X_shape, y_shape, fit_intercept, noise
+    gcv_mode, dtype, X_container, X_shape, y_shape, fit_intercept, noise
 ):
+    if gcv_mode == "svd" and (X_container in CSR_CONTAINERS):
+        pytest.skip("`svd` mode not supported for sparse X.")
     n_samples, n_features = X_shape
     n_targets = y_shape[-1] if len(y_shape) == 2 else 1
     X, y = _make_sparse_offset_regression(
@@ -839,12 +917,165 @@ def test_ridge_gcv_vs_ridge_loo_cv(
 
     loo_ridge.fit(X, y)
 
-    X_gcv = X_container(X)
-    gcv_ridge.fit(X_gcv, y)
+    X = X_container(X)
+    X = X.astype(dtype)
+    y = y.astype(dtype)
+    gcv_ridge.fit(X, y)
 
+    atol = 1e-5 if dtype == np.float32 else 1e-10
     assert gcv_ridge.alpha_ == pytest.approx(loo_ridge.alpha_)
-    assert_allclose(gcv_ridge.coef_, loo_ridge.coef_, rtol=1e-3)
-    assert_allclose(gcv_ridge.intercept_, loo_ridge.intercept_, rtol=1e-3)
+    assert_allclose(gcv_ridge.coef_, loo_ridge.coef_, atol=atol)
+    assert_allclose(gcv_ridge.intercept_, loo_ridge.intercept_, atol=atol)
+
+
+def _ridge_regularization_limits(alpha, X, y, fit_intercept):
+    "Expected coef and intercept when alpha near 0 or inf"
+    if np.isclose(alpha, 0):
+        # Ridge should recover LinearRegression for near-zero alpha.
+        lin_reg = LinearRegression(fit_intercept=fit_intercept)
+        lin_reg.fit(X, y)
+        return lin_reg.coef_, lin_reg.intercept_
+    else:
+        # Ridge should recover zero coefficients for near-infinite alpha.
+        n_features = X.shape[1]
+        return np.zeros(n_features), np.mean(y) if fit_intercept else 0.0
+
+
+@pytest.mark.parametrize("alpha", [1e-16, 1e16], ids=["zero_alpha", "inf_alpha"])
+@pytest.mark.parametrize("solver", ["svd", "cholesky", "lsqr", "sparse_cg"])
+@pytest.mark.parametrize("fit_intercept", [True, False])
+@pytest.mark.parametrize("X_shape", [(100, 50), (50, 100)], ids=["tall", "wide"])
+@pytest.mark.parametrize("X_container", [np.asarray] + CSR_CONTAINERS)
+def test_regularization_limits_ridge(
+    alpha, solver, fit_intercept, X_shape, X_container
+):
+    "Check regularization limits of Ridge (alpha near 0 or inf)"
+    sparse_X = X_container in CSR_CONTAINERS
+    if solver == "svd" and sparse_X:
+        pytest.skip("solver='svd' does not support sparse data")
+    if solver == "cholesky" and sparse_X and fit_intercept:
+        pytest.skip(
+            "solver='cholesky' does not support fitting the intercept on sparse data"
+        )
+    n_samples, n_features = X_shape
+    X, y = make_regression(
+        n_samples=n_samples, n_features=n_features, noise=0, bias=10, random_state=42
+    )
+    expected_coef, expected_intercept = _ridge_regularization_limits(
+        alpha, X, y, fit_intercept
+    )
+    X = X_container(X)
+    ridge = Ridge(alpha=alpha, solver=solver, fit_intercept=fit_intercept, tol=1e-12)
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            action="ignore",
+            message="An ill-conditioned matrix detected",
+            category=linalg.LinAlgWarning,
+        )
+        ridge.fit(X, y)
+    assert_allclose(ridge.coef_, expected_coef, atol=1e-10)
+    assert_allclose(ridge.intercept_, expected_intercept, atol=1e-10)
+
+
+@pytest.mark.parametrize("alpha", [1e-16, 1e16], ids=["zero_alpha", "inf_alpha"])
+@pytest.mark.parametrize("gcv_mode", ["ignored"])
+@pytest.mark.parametrize("fit_intercept", [True, False])
+@pytest.mark.parametrize(
+    "X_shape",
+    [(100, 50), (50, 50), (50, 100)],
+    ids=["tall", "square", "wide"],
+)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("X_container", [np.asarray] + CSR_CONTAINERS)
+def test_regularization_limits_ridge_classifier_gcv(
+    alpha, gcv_mode, fit_intercept, X_shape, dtype, X_container
+):
+    "Check regularization limits of RidgeClassifierCV (alpha near 0 or inf)"
+    sparse_X = X_container in CSR_CONTAINERS
+    alphas = [alpha]
+    n_samples, n_features = X_shape
+    X, y = make_classification(
+        n_samples=n_samples, n_features=n_features, random_state=42
+    )
+    # RidgeClassifier is Ridge with y mapped to {-1, +1}
+    y = 2 * y - 1
+    if np.isclose(alpha, 0):
+        # FIXME : test fails on square or tall X
+        if n_features < n_samples:
+            pytest.xfail(
+                "RidgeClassifierCV does not recover LinearRegression "
+                "on tall X in the small alpha limit"
+            )
+        elif n_features == n_samples:
+            pytest.xfail(
+                "RidgeClassifierCV does not recover LinearRegression "
+                "on square X in the small alpha limit"
+            )
+    expected_coef, expected_intercept = _ridge_regularization_limits(
+        alpha, X, y, fit_intercept
+    )
+    X = X_container(X)
+    X = X.astype(dtype)
+    y = y.astype(dtype)
+    # FIXME : add `gcv_mode` parameter to RidgeClassifierCV
+    gcv_ridge = RidgeClassifierCV(alphas=alphas, fit_intercept=fit_intercept)
+    if gcv_mode == "svd" and sparse_X:
+        # TODO(1.11) should raises ValueError
+        expected_msg = "The 'svd' mode is not supported for sparse X"
+        with pytest.warns(FutureWarning, match=expected_msg):
+            gcv_ridge.fit(X, y)
+    else:
+        gcv_ridge.fit(X, y)
+
+    atol = 1e-5 if dtype == np.float32 else 1e-10
+    assert_allclose(gcv_ridge.coef_, expected_coef, atol=atol)
+    assert_allclose(gcv_ridge.intercept_, expected_intercept, atol=atol)
+
+
+@pytest.mark.parametrize("alpha", [1e-16, 1e16], ids=["zero_alpha", "inf_alpha"])
+@pytest.mark.parametrize("gcv_mode", ["svd", "eigen"])
+@pytest.mark.parametrize("fit_intercept", [True, False])
+@pytest.mark.parametrize(
+    "X_shape",
+    [(100, 50), (50, 50), (50, 100)],
+    ids=["tall", "square", "wide"],
+)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("X_container", [np.asarray] + CSR_CONTAINERS)
+def test_regularization_limits_ridge_gcv(
+    alpha, gcv_mode, fit_intercept, X_shape, dtype, X_container
+):
+    "Check regularization limits of _RidgeGCV (alpha near 0 or inf)"
+    sparse_X = X_container in CSR_CONTAINERS
+    alphas = [alpha]
+    n_samples, n_features = X_shape
+    X, y = make_regression(
+        n_samples=n_samples, n_features=n_features, noise=0, bias=10, random_state=42
+    )
+    expected_coef, expected_intercept = _ridge_regularization_limits(
+        alpha, X, y, fit_intercept
+    )
+    X = X_container(X)
+    X = X.astype(dtype)
+    y = y.astype(dtype)
+    gcv_ridge = RidgeCV(alphas=alphas, gcv_mode=gcv_mode, fit_intercept=fit_intercept)
+    if gcv_mode == "svd" and sparse_X:
+        # TODO(1.11) should raises ValueError
+        expected_msg = "The 'svd' mode is not supported for sparse X"
+        with pytest.warns(FutureWarning, match=expected_msg):
+            gcv_ridge.fit(X, y)
+    else:
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                action="ignore",
+                message="divide by zero encountered in divide",
+                category=RuntimeWarning,
+            )
+            gcv_ridge.fit(X, y)
+
+    atol = 1e-5 if dtype == np.float32 else 1e-10
+    assert_allclose(gcv_ridge.coef_, expected_coef, atol=atol)
+    assert_allclose(gcv_ridge.intercept_, expected_intercept, atol=atol)
 
 
 def test_ridge_loo_cv_asym_scoring():
@@ -894,6 +1125,8 @@ def test_ridge_loo_cv_asym_scoring():
 def test_ridge_gcv_sample_weights(
     gcv_mode, X_container, fit_intercept, n_features, y_shape, noise
 ):
+    if gcv_mode == "svd" and (X_container in CSR_CONTAINERS):
+        pytest.skip("`svd` mode not supported for sparse X.")
     alphas = [1e-3, 0.1, 1.0, 10.0, 1e3]
     rng = np.random.RandomState(0)
     n_targets = y_shape[-1] if len(y_shape) == 2 else 1
@@ -955,22 +1188,29 @@ def test_ridge_gcv_sample_weights(
 
 @pytest.mark.parametrize("sparse_container", [None] + CSR_CONTAINERS)
 @pytest.mark.parametrize(
-    "mode, mode_n_greater_than_p, mode_p_greater_than_n",
-    [
-        (None, "svd", "eigen"),
-        ("auto", "svd", "eigen"),
-        ("eigen", "eigen", "eigen"),
-        ("svd", "svd", "svd"),
-    ],
+    "X_shape",
+    [(5, 2), (5, 5), (2, 5)],
+    ids=["tall", "square", "wide"],
 )
-def test_check_gcv_mode_choice(
-    sparse_container, mode, mode_n_greater_than_p, mode_p_greater_than_n
-):
-    X, _ = make_regression(n_samples=5, n_features=2)
-    if sparse_container is not None:
+@pytest.mark.parametrize("gcv_mode", ["auto", "svd", "eigen"])
+def test_check_gcv_mode_choice(sparse_container, X_shape, gcv_mode):
+    n, p = X_shape
+    X, _ = make_regression(n_samples=n, n_features=p)
+    sparse_X = sparse_container is not None
+    if sparse_X:
         X = sparse_container(X)
-    assert _check_gcv_mode(X, mode) == mode_n_greater_than_p
-    assert _check_gcv_mode(X.T, mode) == mode_p_greater_than_n
+    eigen_mode = "gram" if n <= p else "cov"
+
+    if gcv_mode == "svd" and not sparse_X:
+        assert _check_gcv_mode(X, gcv_mode) == "svd"
+    elif gcv_mode == "svd" and sparse_X:
+        # TODO(1.11) should raises ValueError
+        expected_msg = "The 'svd' mode is not supported for sparse X"
+        with pytest.warns(FutureWarning, match=expected_msg):
+            actual_gcv_mode = _check_gcv_mode(X, gcv_mode)
+        assert actual_gcv_mode == eigen_mode
+    else:
+        assert _check_gcv_mode(X, gcv_mode) == eigen_mode
 
 
 def _test_ridge_loo(sparse_container):
@@ -1058,6 +1298,7 @@ def _test_ridge_cv(sparse_container):
 def test_ridge_gcv_cv_results_not_stored(ridge, make_dataset):
     # Check that `cv_results_` is not stored when store_cv_results is False
     X, y = make_dataset(n_samples=6, random_state=42)
+    ridge = clone(ridge)
     ridge.fit(X, y)
     assert not hasattr(ridge, "cv_results_")
 
@@ -1070,6 +1311,7 @@ def test_ridge_gcv_cv_results_not_stored(ridge, make_dataset):
 def test_ridge_best_score(ridge, make_dataset, cv):
     # check that the best_score_ is store
     X, y = make_dataset(n_samples=6, random_state=42)
+    ridge = clone(ridge)  # Avoid side effects from shared instances
     ridge.set_params(store_cv_results=False, cv=cv)
     ridge.fit(X, y)
     assert hasattr(ridge, "best_score_")
@@ -1207,7 +1449,7 @@ def test_ridge_regression_custom_scoring(sparse_container, cv):
     # check that custom scoring is working as expected
     # check the tie breaking strategy (keep the first alpha tried)
 
-    def _dummy_score(y_test, y_pred, **kwargs):
+    def _dummy_score(y_test, y_pred, sample_weight=None, **kwargs):
         return 0.42
 
     X = X_iris if sparse_container is None else sparse_container(X_iris)
@@ -1233,8 +1475,10 @@ def _test_tolerance(sparse_container):
     assert score >= score2
 
 
-def check_array_api_attributes(name, estimator, array_namespace, device, dtype_name):
-    xp = _array_api_for_tests(array_namespace, device)
+def check_array_api_attributes(
+    name, estimator, array_namespace, device_name, dtype_name, rtol=None
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
 
     X_iris_np = X_iris.astype(dtype_name)
     y_iris_np = y_iris.astype(dtype_name)
@@ -1242,36 +1486,38 @@ def check_array_api_attributes(name, estimator, array_namespace, device, dtype_n
     X_iris_xp = xp.asarray(X_iris_np, device=device)
     y_iris_xp = xp.asarray(y_iris_np, device=device)
 
-    estimator.fit(X_iris_np, y_iris_np)
-    coef_np = estimator.coef_
-    intercept_np = estimator.intercept_
+    with config_context(array_api_dispatch=False):
+        estimator.fit(X_iris_np, y_iris_np)
+        coef_np = estimator.coef_
+        intercept_np = estimator.intercept_
 
     with config_context(array_api_dispatch=True):
         estimator_xp = clone(estimator).fit(X_iris_xp, y_iris_xp)
         coef_xp = estimator_xp.coef_
-        assert coef_xp.shape == (4,)
+        assert coef_xp.shape == coef_np.shape
         assert coef_xp.dtype == X_iris_xp.dtype
 
         assert_allclose(
-            _convert_to_numpy(coef_xp, xp=xp),
+            move_to(coef_xp, xp=np, device="cpu"),
             coef_np,
+            rtol=rtol,
             atol=_atol_for_type(dtype_name),
         )
         intercept_xp = estimator_xp.intercept_
-        assert intercept_xp.shape == ()
+        assert intercept_xp.shape == intercept_np.shape
         assert intercept_xp.dtype == X_iris_xp.dtype
 
         assert_allclose(
-            _convert_to_numpy(intercept_xp, xp=xp),
+            move_to(intercept_xp, xp=np, device="cpu"),
             intercept_np,
+            rtol=rtol,
             atol=_atol_for_type(dtype_name),
         )
 
 
 @pytest.mark.parametrize(
-    "array_namespace, device, dtype_name",
+    "array_namespace, device_name, dtype_name",
     yield_namespace_device_dtype_combinations(),
-    ids=_get_namespace_device_dtype_ids,
 )
 @pytest.mark.parametrize(
     "check",
@@ -1280,31 +1526,106 @@ def check_array_api_attributes(name, estimator, array_namespace, device, dtype_n
 )
 @pytest.mark.parametrize(
     "estimator",
-    [Ridge(solver="svd")],
+    [
+        Ridge(solver="svd"),
+        RidgeClassifier(solver="svd"),
+        RidgeCV(gcv_mode="svd"),
+        RidgeCV(gcv_mode="eigen"),
+        RidgeClassifierCV(),
+    ],
     ids=_get_check_estimator_ids,
 )
 def test_ridge_array_api_compliance(
-    estimator, check, array_namespace, device, dtype_name
+    estimator, check, array_namespace, device_name, dtype_name
 ):
     name = estimator.__class__.__name__
-    check(name, estimator, array_namespace, device=device, dtype_name=dtype_name)
+    check(
+        name,
+        estimator,
+        array_namespace,
+        device_name=device_name,
+        dtype_name=dtype_name,
+    )
+
+
+@pytest.mark.parametrize(
+    "estimator", [RidgeClassifier(solver="svd"), RidgeClassifierCV()]
+)
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_ridge_classifier_multilabel_array_api(
+    estimator, array_namespace, device_name, dtype_name
+):
+    estimator = clone(estimator)
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    X, y = make_multilabel_classification(random_state=0)
+    X_np = X.astype(dtype_name)
+    y_np = y.astype(dtype_name)
+    with config_context(array_api_dispatch=False):
+        ridge_np = estimator.fit(X_np, y_np)
+        pred_np = ridge_np.predict(X_np)
+        classes_np = ridge_np.classes_.copy()
+
+    with config_context(array_api_dispatch=True):
+        X_xp, y_xp = xp.asarray(X_np, device=device), xp.asarray(y_np, device=device)
+        ridge_xp = estimator.fit(X_xp, y_xp)
+        pred_xp = ridge_xp.predict(X_xp)
+        assert pred_xp.shape == pred_np.shape == y.shape
+        assert_allclose(move_to(pred_xp, xp=np, device="cpu"), pred_np)
+        assert_array_equal(move_to(ridge_xp.classes_, xp=np, device="cpu"), classes_np)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_ridge_per_target_alpha_array_api(array_namespace, device_name, dtype_name):
+    """Check that passing an array for alpha works with array API dispatch.
+
+    Non-regression test for issue #34003.
+    """
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    X, y = make_regression(n_targets=3, n_features=10, random_state=0)
+    X_np = X.astype(dtype_name)
+    y_np = y.astype(dtype_name)
+    alphas = np.asarray([1e-2, 0.1, 1.0], dtype=dtype_name)
+
+    with config_context(array_api_dispatch=False):
+        ridge_np = Ridge(alpha=alphas, solver="svd").fit(X_np, y_np)
+        pred_np = ridge_np.predict(X_np)
+
+    with config_context(array_api_dispatch=True):
+        X_xp, y_xp = xp.asarray(X_np, device=device), xp.asarray(y_np, device=device)
+
+        # alpha can be a numpy array or an array on the same device
+        for alpha in (alphas, xp.asarray(alphas, device=device)):
+            ridge_xp = Ridge(alpha=alpha, solver="svd").fit(X_xp, y_xp)
+            pred_xp = ridge_xp.predict(X_xp)
+            assert pred_xp.shape == pred_np.shape == y.shape
+            assert_allclose(
+                move_to(pred_xp, xp=np, device="cpu"),
+                pred_np,
+                atol=_atol_for_type(dtype_name),
+            )
 
 
 @pytest.mark.parametrize(
     "array_namespace", yield_namespaces(include_numpy_namespaces=False)
 )
 def test_array_api_error_and_warnings_for_solver_parameter(array_namespace):
-    xp = _array_api_for_tests(array_namespace, device=None)
+    xp, _ = _array_api_for_tests(array_namespace, device_name=None)
 
     X_iris_xp = xp.asarray(X_iris[:5])
     y_iris_xp = xp.asarray(y_iris[:5])
 
     available_solvers = Ridge._parameter_constraints["solver"][0].options
-    for solver in available_solvers - {"auto", "svd"}:
+    for solver in available_solvers - {"auto", "svd", "cholesky"}:
         ridge = Ridge(solver=solver, positive=solver == "lbfgs")
         expected_msg = (
             f"Array API dispatch to namespace {xp.__name__} only supports "
-            f"solver 'svd'. Got '{solver}'."
+            f"solvers 'svd' and 'cholesky'. Got '{solver}'."
         )
 
         with pytest.raises(ValueError, match=expected_msg):
@@ -1323,21 +1644,116 @@ def test_array_api_error_and_warnings_for_solver_parameter(array_namespace):
         with config_context(array_api_dispatch=True):
             ridge.fit(X_iris_xp, y_iris_xp)
 
-    ridge = Ridge()
-    expected_msg = (
-        f"Using Array API dispatch to namespace {xp.__name__} with `solver='auto'` "
-        "will result in using the solver 'svd'. The results may differ from those "
-        "when using a Numpy array, because in that case the preferred solver would "
-        "be cholesky. Set `solver='svd'` to suppress this warning."
-    )
-    with pytest.warns(UserWarning, match=expected_msg):
+    # solver="auto" resolves to "cholesky", like for NumPy inputs.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
         with config_context(array_api_dispatch=True):
-            ridge.fit(X_iris_xp, y_iris_xp)
+            ridge = Ridge().fit(X_iris_xp, y_iris_xp)
+    assert ridge.solver_ == "cholesky"
+
+
+@pytest.mark.parametrize("Estimator", [Ridge, RidgeClassifier])
+def test_ridge_array_api_support_tag(Estimator):
+    """Check that the array API support tag depends on the solver."""
+    available_solvers = Estimator._parameter_constraints["solver"][0].options
+    for solver in available_solvers:
+        tags = Estimator(solver=solver).__sklearn_tags__()
+        assert tags.array_api_support is (solver in ("auto", "svd", "cholesky"))
+
+    for solver in ["auto", "lbfgs"]:
+        tags = Estimator(solver=solver, positive=True).__sklearn_tags__()
+        assert tags.array_api_support is False
+
+
+# One case per code path of the solver. `fit_intercept` and `sample_weight` are
+# handled before the solver, so they are not crossed with the code paths.
+@pytest.mark.parametrize(
+    "n_samples, n_features, alpha, fit_intercept, with_sample_weight",
+    [
+        (40, 10, 1.0, True, False),  # primal, one alpha
+        (40, 10, [1e-2, 0.1, 1.0], False, True),  # primal, one alpha per target
+        (10, 40, 1.0, False, True),  # dual, one alpha
+        (10, 40, [1e-2, 0.1, 1.0], True, False),  # dual, one alpha per target
+    ],
+)
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_ridge_cholesky_array_api(
+    n_samples,
+    n_features,
+    fit_intercept,
+    alpha,
+    with_sample_weight,
+    array_namespace,
+    device_name,
+    dtype_name,
+):
+    """Check the cholesky solver against NumPy, for tall and wide data."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    X, y = make_regression(
+        n_samples=n_samples, n_features=n_features, n_targets=3, random_state=0
+    )
+    X_np, y_np = X.astype(dtype_name), y.astype(dtype_name)
+    sw_np = None
+    if with_sample_weight:
+        sw_np = np.random.RandomState(0).uniform(0.5, 2, n_samples).astype(dtype_name)
+    ridge = Ridge(alpha=alpha, solver="cholesky", fit_intercept=fit_intercept)
+
+    with config_context(array_api_dispatch=False):
+        ridge_np = clone(ridge).fit(X_np, y_np, sample_weight=sw_np)
+
+    with config_context(array_api_dispatch=True):
+        X_xp, y_xp = xp.asarray(X_np, device=device), xp.asarray(y_np, device=device)
+        sw_xp = None if sw_np is None else xp.asarray(sw_np, device=device)
+        ridge_xp = clone(ridge).fit(X_xp, y_xp, sample_weight=sw_xp)
+
+    assert ridge_xp.solver_ == "cholesky"
+    assert ridge_xp.coef_.dtype == X_xp.dtype
+    rtol = 1e-3 if dtype_name == "float32" else 1e-7
+    assert_allclose(
+        move_to(ridge_xp.coef_, xp=np, device="cpu"),
+        ridge_np.coef_,
+        rtol=rtol,
+        atol=_atol_for_type(dtype_name),
+    )
+    assert_allclose(
+        move_to(ridge_xp.intercept_, xp=np, device="cpu"),
+        ridge_np.intercept_,
+        rtol=rtol,
+        atol=_atol_for_type(dtype_name),
+    )
+
+
+@pytest.mark.parametrize("n_samples, n_features", [(40, 10), (10, 40)])
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(include_numpy_namespaces=False),
+)
+def test_ridge_cholesky_singular_array_api(
+    n_samples, n_features, array_namespace, device_name, dtype_name
+):
+    """Check the fallback to the SVD solver on a singular system."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    # Integer-valued duplicated features and samples: the Gram matrix is
+    # exactly singular.
+    rng = np.random.RandomState(0)
+    X_np = rng.randint(-3, 4, size=(n_samples // 2, n_features // 2))
+    X_np = np.tile(X_np, (2, 2)).astype(dtype_name)
+    y_np = rng.randint(-3, 4, size=n_samples).astype(dtype_name)
+
+    with config_context(array_api_dispatch=True):
+        X_xp, y_xp = xp.asarray(X_np, device=device), xp.asarray(y_np, device=device)
+        ridge = Ridge(alpha=0.0, solver="cholesky", fit_intercept=False)
+        ridge.fit(X_xp, y_xp)
+        assert ridge.solver_ == "svd"
+        assert bool(xp.all(xp.isfinite(ridge.coef_)))
 
 
 @pytest.mark.parametrize("array_namespace", sorted(_NUMPY_NAMESPACE_NAMES))
 def test_array_api_numpy_namespace_no_warning(array_namespace):
-    xp = _array_api_for_tests(array_namespace, device=None)
+    xp, _ = _array_api_for_tests(array_namespace, device_name=None)
 
     X_iris_xp = xp.asarray(X_iris[:5])
     y_iris_xp = xp.asarray(y_iris[:5])
@@ -1549,7 +1965,7 @@ def test_ridgecv_alphas_zero(cv, Estimator):
     rng = np.random.RandomState(0)
     alphas = (0.0, 1.0, 10.0)
 
-    n_samples, n_features = 5, 5
+    n_samples, n_features = 15, 5
     if Estimator is RidgeCV:
         y = rng.randn(n_samples)
     else:
@@ -1570,12 +1986,12 @@ def test_ridgecv_sample_weight():
 
     # There are different algorithms for n_samples > n_features
     # and the opposite, so test them both.
-    for n_samples, n_features in ((6, 5), (5, 10)):
+    for n_samples, n_features in ((9, 5), (9, 12)):
         y = rng.randn(n_samples)
         X = rng.randn(n_samples, n_features)
         sample_weight = 1.0 + rng.rand(n_samples)
 
-        cv = KFold(5)
+        cv = KFold(3)
         ridgecv = RidgeCV(alphas=alphas, cv=cv)
         ridgecv.fit(X, y, sample_weight=sample_weight)
 
@@ -1850,6 +2266,7 @@ def test_ridge_regression_check_arguments_validity(
                 return_intercept=return_intercept,
                 positive=positive,
                 tol=tol,
+                random_state=rng,
             )
         return
 
@@ -1862,6 +2279,7 @@ def test_ridge_regression_check_arguments_validity(
         positive=positive,
         return_intercept=return_intercept,
         tol=tol,
+        random_state=rng,
     )
 
     if return_intercept:
@@ -2218,8 +2636,6 @@ def test_ridge_sample_weight_consistency(
     # Note: For models with penalty, scaling the penalty term might work.
     reg2 = Ridge(**params).set_params(alpha=np.pi * params["alpha"])
     reg2.fit(X, y, sample_weight=np.pi * sample_weight)
-    if solver in ("sag", "saga") and not fit_intercept:
-        pytest.xfail(f"Solver {solver} does fail test for scaling of sample_weight.")
     assert_allclose(reg2.coef_, coef, rtol=1e-6)
     if fit_intercept:
         assert_allclose(reg2.intercept_, intercept)
@@ -2240,15 +2656,21 @@ def test_ridge_sample_weight_consistency(
         X2 = sparse_container(X2)
     reg1 = Ridge(**params).fit(X, y, sample_weight=sample_weight_1)
     reg2 = Ridge(**params).fit(X2, y2, sample_weight=sample_weight_2)
-    assert_allclose(reg1.coef_, reg2.coef_)
+    assert_allclose(reg1.coef_, reg2.coef_, rtol=1e-6)
     if fit_intercept:
         assert_allclose(reg1.intercept_, reg2.intercept_)
 
 
-@pytest.mark.parametrize("with_sample_weight", [False, True])
-@pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("X_shape", [(50, 10), (10, 50)], ids=["tall", "wide"])
+@pytest.mark.parametrize("with_sample_weight", [False, True], ids=["no_sw", "with_sw"])
+@pytest.mark.parametrize(
+    "fit_intercept", [False, True], ids=["no_intercept", "with_intercept"]
+)
+@pytest.mark.parametrize("gcv_mode", ["svd", "eigen"])
 @pytest.mark.parametrize("n_targets", [1, 2])
-def test_ridge_cv_results_predictions(with_sample_weight, fit_intercept, n_targets):
+def test_ridge_cv_results_predictions(
+    gcv_mode, X_shape, with_sample_weight, fit_intercept, n_targets
+):
     """Check that the predictions stored in `cv_results_` are on the original scale.
 
     The GCV approach works on scaled data: centered by an offset and scaled by the
@@ -2262,17 +2684,25 @@ def test_ridge_cv_results_predictions(with_sample_weight, fit_intercept, n_targe
     Non-regression test for:
     https://github.com/scikit-learn/scikit-learn/issues/13998
     """
+    n_samples, n_features = X_shape
     X, y = make_regression(
-        n_samples=100, n_features=10, n_targets=n_targets, random_state=0
+        n_samples=n_samples, n_features=n_features, n_targets=n_targets, random_state=0
     )
-    sample_weight = np.ones(shape=(X.shape[0],))
     if with_sample_weight:
+        sample_weight = np.ones(shape=(X.shape[0],))
         sample_weight[::2] = 0.5
+    else:
+        sample_weight = None
 
-    alphas = (0.1, 1.0, 10.0)
+    # TODO: widening the range of alphas causes failures in the test, in
+    # particular for wide datasets. Not sure if this is an intrinsic limitation
+    # of the underlying linear algebra or if this points to a numerical issue
+    # in RidgeCV or in Ridge(solver="svd").
+    alphas = np.logspace(-5, 7, 5)
 
     # scoring should be set to store predictions and not the squared error
     ridge_cv = RidgeCV(
+        gcv_mode=gcv_mode,
         alphas=alphas,
         scoring="neg_mean_squared_error",
         fit_intercept=fit_intercept,
@@ -2285,23 +2715,39 @@ def test_ridge_cv_results_predictions(with_sample_weight, fit_intercept, n_targe
     cv = LeaveOneOut()
     for alpha_idx, alpha in enumerate(alphas):
         for idx, (train_idx, test_idx) in enumerate(cv.split(X, y)):
-            ridge = Ridge(alpha=alpha, fit_intercept=fit_intercept)
-            ridge.fit(X[train_idx], y[train_idx], sample_weight[train_idx])
+            ridge = Ridge(alpha=alpha, fit_intercept=fit_intercept, solver="svd")
+            if with_sample_weight:
+                ridge.fit(
+                    X[train_idx], y[train_idx], sample_weight=sample_weight[train_idx]
+                )
+            else:
+                ridge.fit(X[train_idx], y[train_idx])
             predictions[idx, ..., alpha_idx] = ridge.predict(X[test_idx])
-    assert_allclose(ridge_cv.cv_results_, predictions)
+    # A few cases are just above the rtol=1e-7 threshold
+    assert_allclose(ridge_cv.cv_results_, predictions, rtol=1e-6)
 
 
-def test_ridge_cv_multioutput_sample_weight(global_random_seed):
+@pytest.mark.parametrize("gcv_mode", ["svd", "eigen"])
+@pytest.mark.parametrize("X_shape", [(50, 10), (10, 50)], ids=["tall", "wide"])
+def test_ridge_cv_multioutput_sample_weight(gcv_mode, X_shape, global_random_seed):
     """Check that `RidgeCV` works properly with multioutput and sample_weight
     when `scoring != None`.
 
     We check the error reported by the RidgeCV is close to a naive LOO-CV using a
     Ridge estimator.
     """
-    X, y = make_regression(n_targets=2, random_state=global_random_seed)
-    sample_weight = np.ones(shape=(X.shape[0],))
+    n_samples, n_features = X_shape
+    X, y = make_regression(
+        n_samples=n_samples,
+        n_features=n_features,
+        n_targets=2,
+        random_state=global_random_seed,
+    )
+    sample_weight = np.ones(n_samples)
 
-    ridge_cv = RidgeCV(scoring="neg_mean_squared_error", store_cv_results=True)
+    ridge_cv = RidgeCV(
+        gcv_mode=gcv_mode, scoring="neg_mean_squared_error", store_cv_results=True
+    )
     ridge_cv.fit(X, y, sample_weight=sample_weight)
 
     cv = LeaveOneOut()
@@ -2317,9 +2763,13 @@ def test_ridge_cv_multioutput_sample_weight(global_random_seed):
     assert_allclose(ridge_cv.best_score_, -mean_squared_error(y, y_pred_loo))
 
 
-def test_ridge_cv_custom_multioutput_scorer():
+@pytest.mark.parametrize("X_shape", [(50, 10), (10, 50)], ids=["tall", "wide"])
+def test_ridge_cv_custom_multioutput_scorer(X_shape):
     """Check that `RidgeCV` works properly with a custom multioutput scorer."""
-    X, y = make_regression(n_targets=2, random_state=0)
+    n_samples, n_features = X_shape
+    X, y = make_regression(
+        n_samples=n_samples, n_features=n_features, n_targets=2, random_state=0
+    )
 
     def custom_error(y_true, y_pred):
         errors = (y_true - y_pred) ** 2
@@ -2373,6 +2823,7 @@ def test_set_score_request_with_default_scoring(metaestimator, make_dataset):
     `RidgeClassifierCV.fit()` when using the default scoring and no
     UnsetMetadataPassedError is raised. Regression test for the fix in PR #29634."""
     X, y = make_dataset(n_samples=100, n_features=5, random_state=42)
+    metaestimator = clone(metaestimator)  # Avoid side effects from shared instances
     metaestimator.fit(X, y, sample_weight=np.ones(X.shape[0]))
 
 

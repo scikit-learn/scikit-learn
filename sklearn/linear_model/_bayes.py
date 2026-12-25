@@ -12,12 +12,12 @@ import numpy as np
 from scipy import linalg
 from scipy.linalg import pinvh
 
-from ..base import RegressorMixin, _fit_context
-from ..utils import _safe_indexing
-from ..utils._param_validation import Interval
-from ..utils.extmath import fast_logdet
-from ..utils.validation import _check_sample_weight, validate_data
-from ._base import LinearModel, _preprocess_data, _rescale_data
+from sklearn.base import RegressorMixin, _fit_context
+from sklearn.linear_model._base import LinearModel, _preprocess_data
+from sklearn.utils import safe_indexing
+from sklearn.utils._param_validation import Interval
+from sklearn.utils.extmath import fast_logdet
+from sklearn.utils.validation import _check_sample_weight, validate_data
 
 ###############################################################################
 # BayesianRidge regression
@@ -66,13 +66,9 @@ class BayesianRidge(RegressorMixin, LinearModel):
         Initial value for alpha (precision of the noise).
         If not set, alpha_init is 1/Var(y).
 
-        .. versionadded:: 0.22
-
     lambda_init : float, default=None
         Initial value for lambda (precision of the weights).
         If not set, lambda_init is 1.
-
-        .. versionadded:: 0.22
 
     compute_score : bool, default=False
         If True, compute the log marginal likelihood at each iteration of the
@@ -128,8 +124,6 @@ class BayesianRidge(RegressorMixin, LinearModel):
 
     n_features_in_ : int
         Number of features seen during :term:`fit`.
-
-        .. versionadded:: 0.24
 
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
@@ -227,9 +221,6 @@ class BayesianRidge(RegressorMixin, LinearModel):
         sample_weight : ndarray of shape (n_samples,), default=None
             Individual weights for each sample.
 
-            .. versionadded:: 0.20
-               parameter *sample_weight* support to BayesianRidge.
-
         Returns
         -------
         self : object
@@ -254,17 +245,15 @@ class BayesianRidge(RegressorMixin, LinearModel):
             y_mean = np.average(y, weights=sample_weight)
             y_var = np.average((y - y_mean) ** 2, weights=sample_weight)
 
-        X, y, X_offset_, y_offset_, X_scale_ = _preprocess_data(
+        X, y, X_offset_, y_offset_, X_scale_, _ = _preprocess_data(
             X,
             y,
             fit_intercept=self.fit_intercept,
             copy=self.copy_X,
             sample_weight=sample_weight,
-        )
-
-        if sample_weight is not None:
             # Sample weight can be implemented via a simple rescaling.
-            X, y, _ = _rescale_data(X, y, sample_weight)
+            rescale_with_sw=True,
+        )
 
         self.X_offset_ = X_offset_
         self.X_scale_ = X_scale_
@@ -293,19 +282,8 @@ class BayesianRidge(RegressorMixin, LinearModel):
         coef_old_ = None
 
         XT_y = np.dot(X.T, y)
-        # Let M, N = n_samples, n_features and K = min(M, N).
-        # The posterior covariance matrix needs Vh_full: (N, N).
-        # The full SVD is only required when n_samples < n_features.
-        # When n_samples < n_features, K=M and full_matrices=True
-        # U: (M, M), S: M, Vh_full: (N, N), Vh: (M, N)
-        # When n_samples > n_features, K=N and full_matrices=False
-        # U: (M, N), S: N, Vh_full: (N, N), Vh: (N, N)
-        U, S, Vh_full = linalg.svd(X, full_matrices=(n_samples < n_features))
-        K = len(S)
+        U, S, Vh = linalg.svd(X, full_matrices=False)
         eigen_vals_ = S**2
-        eigen_vals_full = np.zeros(n_features, dtype=dtype)
-        eigen_vals_full[0:K] = eigen_vals_
-        Vh = Vh_full[0:K, :]
 
         # Convergence loop of the bayesian ridge regression
         for iter_ in range(self.max_iter):
@@ -365,9 +343,24 @@ class BayesianRidge(RegressorMixin, LinearModel):
             self.scores_ = np.array(self.scores_)
 
         # posterior covariance
-        self.sigma_ = np.dot(
-            Vh_full.T, Vh_full / (alpha_ * eigen_vals_full + lambda_)[:, np.newaxis]
-        )
+        # sigma_ = (lambda_ * I + alpha_ * Vh.T @ diag(eigen_vals_) @ Vh)^-1
+        if n_samples >= n_features:
+            # Vh.T @ Vh = I
+            # sigma_ = Vh.T @ (lambda_ * I + alpha_ * diag(eigen_vals_))^-1 @ Vh
+            #        = Vh.T @ diag(1 / (alpha_ * eigen_vals_ + lambda_)) @ Vh
+            self.sigma_ = Vh.T / (alpha_ * eigen_vals_ + lambda_) @ Vh
+        else:
+            # Vh.T @ Vh != I since we set full_matrices=False for SVD
+            # however, Vh @ Vh.T = I, apply the Woodbury matrix identity
+            # sigma_ = (lambda_ * I + Vh.T @ diag(alpha_ * eigen_vals_) @ Vh)^-1
+            #        = 1 / lambda_ * I - Vh.T @ D @ Vh, D is a diagonal matrix
+            # D = diag(alpha_*eigen_vals_ / (lambda_*(lambda_+alpha_*eigen_vals_)))
+            self.sigma_ = (
+                -Vh.T
+                * (alpha_ * eigen_vals_ / (lambda_ * (lambda_ + alpha_ * eigen_vals_)))
+                @ Vh
+            )
+            self.sigma_[np.diag_indices(n_features)] += 1.0 / lambda_
 
         self._set_intercept(X_offset_, y_offset_, X_scale_)
 
@@ -399,6 +392,7 @@ class BayesianRidge(RegressorMixin, LinearModel):
         if not return_std:
             return y_mean
         else:
+            X = X - self.X_offset_
             sigmas_squared_data = (np.dot(X, self.sigma_) * X).sum(axis=1)
             y_std = np.sqrt(sigmas_squared_data + (1.0 / self.alpha_))
             return y_mean, y_std
@@ -556,8 +550,6 @@ class ARDRegression(RegressorMixin, LinearModel):
     n_features_in_ : int
         Number of features seen during :term:`fit`.
 
-        .. versionadded:: 0.24
-
     feature_names_in_ : ndarray of shape (`n_features_in_`,)
         Names of features seen during :term:`fit`. Defined only when `X`
         has feature names that are all strings.
@@ -671,7 +663,7 @@ class ARDRegression(RegressorMixin, LinearModel):
         n_samples, n_features = X.shape
         coef_ = np.zeros(n_features, dtype=dtype)
 
-        X, y, X_offset_, y_offset_, X_scale_ = _preprocess_data(
+        X, y, X_offset_, y_offset_, X_scale_, _ = _preprocess_data(
             X, y, fit_intercept=self.fit_intercept, copy=self.copy_X
         )
 
@@ -820,7 +812,8 @@ class ARDRegression(RegressorMixin, LinearModel):
             return y_mean
         else:
             col_index = self.lambda_ < self.threshold_lambda
-            X = _safe_indexing(X, indices=col_index, axis=1)
+            X = X - self.X_offset_
+            X = safe_indexing(X, indices=col_index, axis=1)
             sigmas_squared_data = (np.dot(X, self.sigma_) * X).sum(axis=1)
             y_std = np.sqrt(sigmas_squared_data + (1.0 / self.alpha_))
             return y_mean, y_std
