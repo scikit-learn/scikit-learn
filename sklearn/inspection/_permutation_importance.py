@@ -43,9 +43,8 @@ def _calculate_permutation_scores(
     """Calculate score when `col_idx` is permuted."""
     random_state = check_random_state(random_state)
 
-    is_dataframe = nw.dependencies.is_into_dataframe(X)
-    is_nw_df = isinstance(X, nw.DataFrame)
-    n_samples = nw.from_native(X).shape[0] if is_dataframe else X.shape[0]
+    X_nw = nw.from_native(X) if nw.dependencies.is_into_dataframe(X) else None
+    n_samples = X_nw.shape[0] if X_nw is not None else X.shape[0]
 
     # Work on a copy of X to ensure thread-safety in case of threading based
     # parallelism. Furthermore, making a copy is also useful when the joblib
@@ -64,22 +63,22 @@ def _calculate_permutation_scores(
         y = safe_indexing(y, row_indices, axis=0)
         if sample_weight is not None:
             sample_weight = safe_indexing(sample_weight, row_indices, axis=0)
-    elif is_dataframe:
-        X_permuted = nw.from_native(X).clone()
+        if X_nw is not None:
+            X_nw = nw.from_native(X_permuted)
+    elif X_nw is not None:
+        X_nw = X_nw.clone()
     else:
         X_permuted = X.copy()
 
     scores = []
-    if is_dataframe:
-        X_nw = nw.from_native(X_permuted)
+    if X_nw is not None:
         shuffling_idx = np.arange(X_nw.shape[0])
         col_name = X_nw.columns[col_idx]
         for _ in range(n_repeats):
             random_state.shuffle(shuffling_idx)
             X_nw = X_nw.with_columns(X_nw.get_column(col_name)[shuffling_idx.tolist()])
-            X_to_score = X_nw if is_nw_df else X_nw.to_native()
             scores.append(
-                _weights_scorer(scorer, estimator, X_to_score, y, sample_weight)
+                _weights_scorer(scorer, estimator, X_nw.to_native(), y, sample_weight)
             )
     else:
         shuffling_idx = np.arange(X_permuted.shape[0])
