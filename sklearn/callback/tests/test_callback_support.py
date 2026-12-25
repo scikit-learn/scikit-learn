@@ -14,6 +14,7 @@ from sklearn.callback._testing.callbacks import (
     RecordingCallback,
 )
 from sklearn.callback._testing.estimators import MaxIterEstimator
+from sklearn.utils.fixes import _IS_WASM
 from sklearn.utils.parallel import Parallel, delayed
 
 
@@ -120,7 +121,16 @@ def test_multiple_teardown_errors_are_grouped():
     assert callback_2.count_hooks("teardown") == 1
 
 
-@pytest.mark.parametrize("n_jobs", [1, 2])
+@pytest.mark.parametrize(
+    "n_jobs",
+    [
+        1,
+        pytest.param(
+            2,
+            marks=pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded"),
+        ),
+    ],
+)
 @pytest.mark.parametrize("prefer", ["threads", "processes"])
 @pytest.mark.parametrize(
     "Callback", [RecordingCallback, RecordingAutoPropagatedCallback]
