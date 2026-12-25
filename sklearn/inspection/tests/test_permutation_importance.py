@@ -75,8 +75,8 @@ def test_permutation_importance_correlated_feature_regression_dataframe(
     n_jobs, max_samples, dataframe_lib
 ):
     # Make sure that feature highly correlated to the target have a higher
-    # importance, and that no feature-name warning is raised for dataframes
-    # (non-regression test for #28488).
+    # importance, and that no feature-name warning is raised for dataframes.
+    # Non-regression test for #28488.
     rng = np.random.RandomState(42)
     n_repeats = 5
 
@@ -587,11 +587,9 @@ def test_permutation_importance_array_function_not_called():
 
 @pytest.mark.parametrize("max_samples", [0.5, 1.0])
 def test_permutation_importance_polars_column_transformer(max_samples):
-    """Check permutation_importance with polars DataFrame, Series target, and
-    ColumnTransformer using string feature names and polars output.
-
-    Non-regression test for https://github.com/scikit-learn/scikit-learn/issues/32167.
-    """
+    # Check permutation_importance with polars DataFrame, Series target, and
+    # ColumnTransformer using string feature names and polars output.
+    # Non-regression test for #32167.
     pl = pytest.importorskip("polars")
 
     X, y = make_classification(n_samples=100, n_features=5, random_state=42)
@@ -624,9 +622,8 @@ def test_permutation_importance_polars_column_transformer(max_samples):
 
 @pytest.mark.parametrize("dataframe_lib", ["pandas", "polars", "pyarrow"])
 def test_permutation_importance_narwhals_dataframe(dataframe_lib):
-    """Check that narwhals-wrapped DataFrames match native DataFrame results and
-    do not mutate the input under threading parallelism.
-    """
+    # Check that narwhals-wrapped DataFrames match native DataFrame results and
+    # do not mutate the input under threading parallelism.
     X, y = make_regression(n_samples=60, n_features=4, random_state=0)
     column_names = [f"f_{i}" for i in range(X.shape[1])]
     X_native = _convert_container(X, dataframe_lib, column_names=column_names)
