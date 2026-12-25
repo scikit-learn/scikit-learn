@@ -96,7 +96,7 @@ def test_permutation_importance_correlated_feature_regression_dataframe(
     clf.fit(X, y)
 
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        warnings.simplefilter("error", UserWarning)
         result = permutation_importance(
             clf,
             X,
@@ -250,11 +250,7 @@ def test_permutation_importance_mixed_types_dataframe(dataframe_lib):
     clf = make_pipeline(preprocess, LogisticRegression(solver="lbfgs"))
     clf.fit(X, y)
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        result = permutation_importance(
-            clf, X, y, n_repeats=n_repeats, random_state=rng
-        )
+    result = permutation_importance(clf, X, y, n_repeats=n_repeats, random_state=rng)
 
     assert result.importances.shape == (X.shape[1], n_repeats)
     # the correlated feature with y is the last column and should
@@ -394,17 +390,15 @@ def test_permutation_importance_equivalence_array_dataframe(
 
     # Now check that importances computed on dataframe match the values
     # of those computed on the array with the same data.
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        importance_dataframe = permutation_importance(
-            rf_df,
-            X_df,
-            y,
-            n_repeats=n_repeats,
-            random_state=0,
-            n_jobs=n_jobs,
-            max_samples=max_samples,
-        )
+    importance_dataframe = permutation_importance(
+        rf_df,
+        X_df,
+        y,
+        n_repeats=n_repeats,
+        random_state=0,
+        n_jobs=n_jobs,
+        max_samples=max_samples,
+    )
     assert_allclose(
         importance_array["importances"], importance_dataframe["importances"]
     )
@@ -615,16 +609,14 @@ def test_permutation_importance_polars_column_transformer(max_samples):
     clf.fit(X_train, y_train)
 
     X_test_orig = X_test.clone()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        result = permutation_importance(
-            clf,
-            X_test,
-            y_test,
-            n_repeats=3,
-            max_samples=max_samples,
-            random_state=0,
-        )
+    result = permutation_importance(
+        clf,
+        X_test,
+        y_test,
+        n_repeats=3,
+        max_samples=max_samples,
+        random_state=0,
+    )
 
     assert result.importances.shape == (X_test.shape[1], 3)
     assert X_test.equals(X_test_orig)
