@@ -1315,6 +1315,83 @@ def test_learning_curve():
         assert_array_almost_equal(test_scores2, test_scores)
 
 
+def test_learning_curve_multioutput_scorer():
+    X, y = make_regression(
+        n_samples=30, n_features=4, n_targets=2, noise=0.1, random_state=0
+    )
+
+    def scorer(estimator, X, y):
+        errors = mean_squared_error(y, estimator.predict(X), multioutput="raw_values")
+        return {"output_0": -errors[0], "output_1": -errors[1]}
+
+    train_sizes, train_scores, test_scores = learning_curve(
+        Ridge(), X, y, cv=3, train_sizes=[0.5, 1.0], scoring=scorer
+    )
+
+    assert_array_equal(train_sizes, [10, 20])
+    assert set(train_scores) == {"output_0", "output_1"}
+    assert set(test_scores) == {"output_0", "output_1"}
+    for name in train_scores:
+        assert train_scores[name].shape == (2, 3)
+        assert test_scores[name].shape == (2, 3)
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+@pytest.mark.parametrize("return_times", [False, True])
+@pytest.mark.parametrize("multi", [False, True])
+def test_learning_curve_score_layout(incremental, return_times, multi):
+    X = np.arange(30).reshape(-1, 1)
+
+    def scorer(estimator, X):
+        if multi:
+            return {"seen": estimator.train_sizes, "size": len(X)}
+        return estimator.train_sizes
+
+    sizes, train, test, *times = learning_curve(
+        MockIncrementalImprovingEstimator(20),
+        X,
+        y=None,
+        cv=3,
+        train_sizes=[0.25, 1.0],
+        exploit_incremental_learning=incremental,
+        return_times=return_times,
+        scoring=scorer,
+    )
+    expected = np.tile(sizes[:, None], (1, 3))
+    if multi:
+        assert_array_equal(train["size"], expected)
+        assert_array_equal(test["size"], np.full((2, 3), 10))
+        train, test = train["seen"], test["seen"]
+    assert_array_equal(train, expected)
+    assert_array_equal(test, expected)
+    assert len(times) == (2 if return_times else 0)
+    for timing in times:
+        assert timing.shape == (2, 3)
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+def test_learning_curve_dict_scorer_error_score(incremental):
+    def scorer(estimator, X):
+        if estimator.train_sizes == 5:
+            raise ValueError("not enough samples")
+        return {"size": len(X), "seen": estimator.train_sizes}
+
+    with pytest.warns(UserWarning, match="Scoring failed"):
+        _, train, test = learning_curve(
+            MockIncrementalImprovingEstimator(20),
+            np.arange(30).reshape(-1, 1),
+            y=None,
+            cv=3,
+            train_sizes=[0.25, 1.0],
+            exploit_incremental_learning=incremental,
+            scoring=scorer,
+            error_score=-1,
+        )
+    for scores in (train, test):
+        assert_array_equal(scores["seen"], [[-1] * 3, [20] * 3])
+        assert_array_equal(scores["size"][0], [-1] * 3)
+
+
 def test_learning_curve_unsupervised():
     X, _ = make_classification(
         n_samples=30,

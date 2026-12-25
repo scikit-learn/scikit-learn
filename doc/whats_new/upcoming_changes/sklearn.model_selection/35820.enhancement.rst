@@ -1,0 +1,3 @@
+- :func:`model_selection.learning_curve` now accepts a callable scorer that
+  returns a dictionary and reports a separate learning curve for each metric.
+  By :user:`lv-xiaoke`.

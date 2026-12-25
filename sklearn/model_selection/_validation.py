@@ -12,6 +12,7 @@ import warnings
 from collections import Counter
 from contextlib import suppress
 from functools import partial
+from itertools import chain
 from numbers import Real
 from traceback import format_exc
 
@@ -1866,7 +1867,8 @@ def learning_curve(
         cross-validation strategies that can be used here.
 
     scoring : str or callable, default=None
-        Scoring method to use to evaluate the training and test sets.
+        Scoring method to use to evaluate the training and test sets. A callable
+        may return a dictionary to produce separate curves for each score.
 
         - str: see :ref:`scoring_string_names` for options.
         - callable: a scorer callable object (e.g., function) with signature
@@ -1929,10 +1931,10 @@ def learning_curve(
         learning curve. Note that the number of ticks might be less
         than n_ticks because duplicate entries will be removed.
 
-    train_scores : array of shape (n_ticks, n_cv_folds)
+    train_scores : array of shape (n_ticks, n_cv_folds) or dict of such arrays
         Scores on training sets.
 
-    test_scores : array of shape (n_ticks, n_cv_folds)
+    test_scores : array of shape (n_ticks, n_cv_folds) or dict of such arrays
         Scores on test set.
 
     fit_times : array of shape (n_ticks, n_cv_folds)
@@ -2068,7 +2070,10 @@ def learning_curve(
             )
             for train, test in cv_iter
         )
-        out = np.asarray(out).transpose((2, 1, 0))
+        # Match the fold-major order of the non-incremental results.
+        train_scores, test_scores, *times = [
+            list(chain.from_iterable(column)) for column in zip(*out)
+        ]
     else:
         train_test_proportions = []
         for train, test in cv_iter:
@@ -2095,21 +2100,33 @@ def learning_curve(
         )
         _warn_or_raise_about_fit_failures(results, error_score)
         results = _aggregate_score_dicts(results)
-        train_scores = results["train_scores"].reshape(-1, n_unique_ticks).T
-        test_scores = results["test_scores"].reshape(-1, n_unique_ticks).T
-        out = [train_scores, test_scores]
+        train_scores = results["train_scores"]
+        test_scores = results["test_scores"]
+        times = [results["fit_time"], results["score_time"]] if return_times else []
 
-        if return_times:
-            fit_times = results["fit_time"].reshape(-1, n_unique_ticks).T
-            score_times = results["score_time"].reshape(-1, n_unique_ticks).T
-            out.extend([fit_times, score_times])
+    def reshape(values):
+        return np.asarray(values).reshape(-1, n_unique_ticks).T
 
-    ret = train_sizes_abs, out[0], out[1]
+    # Failed fits or scores can produce a scalar error_score even when the
+    # scorer returns a dictionary. Infer the metric names from a successful score.
+    metrics = next(
+        (s for s in chain(train_scores, test_scores) if isinstance(s, dict)), None
+    )
 
-    if return_times:
-        ret = ret + (out[2], out[3])
+    def reshape_scores(scores):
+        if metrics is None:
+            return reshape(scores)
+        return {
+            name: reshape([s[name] if isinstance(s, dict) else s for s in scores])
+            for name in metrics
+        }
 
-    return ret
+    return (
+        train_sizes_abs,
+        reshape_scores(train_scores),
+        reshape_scores(test_scores),
+        *(reshape(t) for t in times),
+    )
 
 
 def _translate_train_sizes(train_sizes, n_max_training_samples):
@@ -2260,7 +2277,7 @@ def _incremental_fit_estimator(
         else (train_scores, test_scores)
     )
 
-    return np.array(ret).T
+    return ret
 
 
 @validate_params(
