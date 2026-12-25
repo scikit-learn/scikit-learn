@@ -226,6 +226,45 @@ def test_toy_ard_object():
     assert_array_almost_equal(clf.predict(test), [1, 3, 4], 2)
 
 
+def test_ard_regression_scores():
+    """Check ARDRegression scores_ consistency with fitted parameters (gh-35049)."""
+    rng = np.random.default_rng(4)
+    X = rng.normal(size=(12, 4))
+    y = X @ np.array([1.2, -0.5, 0.0, 0.8]) + rng.normal(scale=0.3, size=12)
+
+    reg = ARDRegression(
+        max_iter=1,
+        compute_score=True,
+        fit_intercept=False,
+        threshold_lambda=1e12,
+        alpha_1=0.2,
+        alpha_2=0.3,
+        lambda_1=0.7,
+        lambda_2=1.2,
+    ).fit(X, y)
+
+    assert len(reg.scores_) == reg.n_iter_ + 1
+
+    alpha, lam = reg.alpha_, reg.lambda_
+    A = np.diag(lam) + alpha * (X.T @ X)
+    mu = alpha * np.linalg.solve(A, X.T @ y)
+    sse = np.sum((y - X @ mu) ** 2)
+    score_at_fitted = (
+        (reg.lambda_1 * np.log(lam) - reg.lambda_2 * lam).sum()
+        + reg.alpha_1 * np.log(alpha)
+        - reg.alpha_2 * alpha
+        + 0.5
+        * (
+            -np.linalg.slogdet(A)[1]
+            + X.shape[0] * np.log(alpha)
+            + np.log(lam).sum()
+            - alpha * sse
+            - np.sum(lam * mu**2)
+        )
+    )
+    assert_allclose(reg.scores_[-1], score_at_fitted)
+
+
 @pytest.mark.parametrize("n_samples, n_features", ((10, 100), (100, 10)))
 def test_ard_accuracy_on_easy_problem(global_random_seed, n_samples, n_features):
     # Check that ARD converges with reasonable accuracy on an easy problem
