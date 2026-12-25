@@ -5,6 +5,7 @@
 
 import numbers
 
+import narwhals.stable.v2 as nw
 import numpy as np
 
 from sklearn.ensemble._bagging import _generate_indices
@@ -42,37 +43,51 @@ def _calculate_permutation_scores(
     """Calculate score when `col_idx` is permuted."""
     random_state = check_random_state(random_state)
 
+    X_nw = nw.from_native(X) if nw.dependencies.is_into_dataframe(X) else None
+    n_samples = X_nw.shape[0] if X_nw is not None else X.shape[0]
+
     # Work on a copy of X to ensure thread-safety in case of threading based
     # parallelism. Furthermore, making a copy is also useful when the joblib
     # backend is 'loky' (default) or the old 'multiprocessing': in those cases,
     # if X is large it will be automatically be backed by a readonly memory map
-    # (memmap). X.copy() on the other hand is always guaranteed to return a
-    # writable data-structure whose columns can be shuffled inplace.
-    if max_samples < X.shape[0]:
+    # (memmap). Copying / cloning X on the other hand is always guaranteed to
+    # yield a writable data-structure whose columns can be shuffled safely.
+    if max_samples < n_samples:
         row_indices = _generate_indices(
             random_state=random_state,
             bootstrap=False,
-            n_population=X.shape[0],
+            n_population=n_samples,
             n_samples=max_samples,
         )
         X_permuted = safe_indexing(X, row_indices, axis=0)
         y = safe_indexing(y, row_indices, axis=0)
         if sample_weight is not None:
             sample_weight = safe_indexing(sample_weight, row_indices, axis=0)
+        if X_nw is not None:
+            X_nw = nw.from_native(X_permuted)
+    elif X_nw is not None:
+        X_nw = X_nw.clone()
     else:
         X_permuted = X.copy()
 
     scores = []
-    shuffling_idx = np.arange(X_permuted.shape[0])
-    for _ in range(n_repeats):
-        random_state.shuffle(shuffling_idx)
-        if hasattr(X_permuted, "iloc"):
-            col = X_permuted.iloc[shuffling_idx, col_idx]
-            col.index = X_permuted.index
-            X_permuted[X_permuted.columns[col_idx]] = col
-        else:
+    if X_nw is not None:
+        shuffling_idx = np.arange(X_nw.shape[0])
+        col_name = X_nw.columns[col_idx]
+        for _ in range(n_repeats):
+            random_state.shuffle(shuffling_idx)
+            X_nw = X_nw.with_columns(X_nw.get_column(col_name)[shuffling_idx.tolist()])
+            scores.append(
+                _weights_scorer(scorer, estimator, X_nw.to_native(), y, sample_weight)
+            )
+    else:
+        shuffling_idx = np.arange(X_permuted.shape[0])
+        for _ in range(n_repeats):
+            random_state.shuffle(shuffling_idx)
             X_permuted[:, col_idx] = X_permuted[shuffling_idx, col_idx]
-        scores.append(_weights_scorer(scorer, estimator, X_permuted, y, sample_weight))
+            scores.append(
+                _weights_scorer(scorer, estimator, X_permuted, y, sample_weight)
+            )
 
     if isinstance(scores[0], dict):
         scores = _aggregate_score_dicts(scores)
@@ -264,8 +279,11 @@ def permutation_importance(
     >>> result.importances_std
     array([0.2211, 0.       , 0.       ])
     """
-    if not hasattr(X, "iloc"):
+    if not nw.dependencies.is_into_dataframe(X):
         X = check_array(X, ensure_all_finite="allow-nan", dtype=None)
+        n_samples, n_features = X.shape
+    else:
+        n_samples, n_features = nw.from_native(X).shape
 
     # Precompute random seed from the random state to be used
     # to get a fresh independent RandomState instance for each
@@ -276,8 +294,8 @@ def permutation_importance(
     random_seed = random_state.randint(np.iinfo(np.int32).max + 1)
 
     if not isinstance(max_samples, numbers.Integral):
-        max_samples = int(max_samples * X.shape[0])
-    elif max_samples > X.shape[0]:
+        max_samples = int(max_samples * n_samples)
+    elif max_samples > n_samples:
         raise ValueError("max_samples must be <= n_samples")
 
     scorer = check_scoring(estimator, scoring=scoring)
@@ -295,7 +313,7 @@ def permutation_importance(
             scorer,
             max_samples,
         )
-        for col_idx in range(X.shape[1])
+        for col_idx in range(n_features)
     )
 
     if isinstance(baseline_score, dict):
@@ -303,7 +321,7 @@ def permutation_importance(
             name: _create_importances_bunch(
                 baseline_score[name],
                 # unpack the permuted scores
-                np.array([scores[col_idx][name] for col_idx in range(X.shape[1])]),
+                np.array([scores[col_idx][name] for col_idx in range(n_features)]),
             )
             for name in baseline_score
         }
