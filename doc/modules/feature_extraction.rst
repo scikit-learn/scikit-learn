@@ -1029,11 +1029,11 @@ picture with 3 color channels (e.g. in RGB format)::
     >>> patches.shape
     (2, 2, 2, 3)
     >>> patches[:, :, :, 0]
-    array([[[ 0,  3],
-            [12, 15]],
+    array([[[27, 30],
+            [39, 42]],
     <BLANKLINE>
-           [[15, 18],
-            [27, 30]]])
+           [[ 6,  9],
+            [18, 21]]])
     >>> patches = image.extract_patches_2d(one_image, (2, 2))
     >>> patches.shape
     (9, 2, 2, 3)
