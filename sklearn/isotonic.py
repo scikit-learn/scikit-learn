@@ -434,6 +434,8 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
         The above behaviour could be changed in the future, if we decide to output
         other type of arrays when calling `predict`.
         """
+        check_is_fitted(self, "f_")
+
         if hasattr(self, "X_thresholds_"):
             dtype = self.X_thresholds_.dtype
         else:

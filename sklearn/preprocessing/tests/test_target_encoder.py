@@ -8,6 +8,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from sklearn import config_context
 from sklearn.datasets import make_regression
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import (
     KFold,
@@ -784,3 +785,12 @@ def test_target_encoder_metadat_routing_without_groups():
     y = rng.integers(0, 2, size=100)
 
     TargetEncoder().fit_transform(X, y)
+
+
+def test_target_encoder_unfitted_transform_raises_not_fitted_error():
+    # Non-regression test for:
+    # https://github.com/scikit-learn/scikit-learn/issues/12967
+    encoder = TargetEncoder()
+    err_msg = "This TargetEncoder instance is not fitted yet"
+    with pytest.raises(NotFittedError, match=err_msg):
+        encoder.transform([["a"], ["b"]])
