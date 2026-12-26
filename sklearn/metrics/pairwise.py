@@ -2319,10 +2319,9 @@ def pairwise_distances(
 
     Note that in the case of 'cityblock', 'cosine' and 'euclidean' (which are
     valid :mod:`scipy.spatial.distance` metrics), the scikit-learn implementation
-    will be used, which is faster and has support for sparse matrices (except
-    for 'cityblock'). For a verbose description of the metrics from
-    scikit-learn, see :func:`sklearn.metrics.pairwise.distance_metrics`
-    function.
+    will be used, which is faster and has support for sparse matrices. For a
+    verbose description of the metrics from scikit-learn, see
+    :func:`sklearn.metrics.pairwise.distance_metrics` function.
 
     Read more in the :ref:`User Guide <metrics>`.
 
