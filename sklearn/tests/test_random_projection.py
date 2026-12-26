@@ -491,7 +491,9 @@ def test_random_projection_feature_names_out_auto(global_random_seed):
     rng = np.random.RandomState(0)
     X = rng.rand(10, 1000)
     for random_projection_cls in all_RandomProjection:
-        random_projection = random_projection_cls(eps=0.5, random_state=global_random_seed)
+        random_projection = random_projection_cls(
+            eps=0.5, random_state=global_random_seed
+        )
         random_projection.fit(X)
         names_out = random_projection.get_feature_names_out()
         class_name_lower = random_projection_cls.__name__.lower()
