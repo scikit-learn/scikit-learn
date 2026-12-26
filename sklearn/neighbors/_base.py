@@ -414,7 +414,10 @@ class NeighborsBase(MultiOutputMixin, BaseEstimator, metaclass=ABCMeta):
         self.n_jobs = n_jobs
 
     def _check_algorithm_metric(self):
-        if self.algorithm == "auto":
+        if self.algorithm == "slot":
+            # Validate the effective metric after resolving Minkowski parameters.
+            alg_check = "brute"
+        elif self.algorithm == "auto":
             if self.metric == "precomputed":
                 alg_check = "brute"
             elif (
@@ -544,6 +547,15 @@ class NeighborsBase(MultiOutputMixin, BaseEstimator, metaclass=ABCMeta):
                 # Use the generic minkowski metric, possibly weighted.
                 self.effective_metric_params_["p"] = p
                 self.effective_metric_params_["w"] = w
+
+        if self.algorithm == "slot":
+            if (
+                self.effective_metric_ not in ("euclidean", "l2")
+                or self.effective_metric_params_
+            ):
+                raise ValueError("algorithm='slot' requires Euclidean distance.")
+            if self.outputs_2d_:
+                raise ValueError("algorithm='slot' requires a single target.")
 
         if isinstance(X, NeighborsBase):
             self._fit_X = X._fit_X
@@ -687,6 +699,10 @@ class NeighborsBase(MultiOutputMixin, BaseEstimator, metaclass=ABCMeta):
                 metric=self.effective_metric_,
                 **self.effective_metric_params_,
             )
+        elif self._fit_method == "slot":
+            from sklearn.neighbors._slot_index import _SlotIndex
+
+            self._tree = _SlotIndex(X, self._y)
         elif self._fit_method == "brute":
             self._tree = None
 
@@ -901,7 +917,7 @@ class KNeighborsMixin:
                 )
             )
 
-        elif self._fit_method in ["ball_tree", "kd_tree"]:
+        elif self._fit_method in ["ball_tree", "kd_tree", "slot"]:
             if issparse(X):
                 raise ValueError(
                     "%s does not work with sparse matrices. Densify the data, "
