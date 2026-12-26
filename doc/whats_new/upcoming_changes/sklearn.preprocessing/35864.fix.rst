@@ -1,0 +1,5 @@
+- :class:`isotonic.IsotonicRegression` and
+  :class:`preprocessing.TargetEncoder` now raise `NotFittedError` when
+  `transform` (and `predict` for `IsotonicRegression`) is called before
+  fitting, instead of `AttributeError`.
+  By :user:`ChanFai <ChanFai>`.
