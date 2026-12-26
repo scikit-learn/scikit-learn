@@ -700,7 +700,7 @@ class NeighborsBase(MultiOutputMixin, BaseEstimator, metaclass=ABCMeta):
                 **self.effective_metric_params_,
             )
         elif self._fit_method == "slot":
-            from ._slot_index import _SlotIndex
+            from sklearn.neighbors._slot_index import _SlotIndex
 
             self._tree = _SlotIndex(X, self._y)
         elif self._fit_method == "brute":

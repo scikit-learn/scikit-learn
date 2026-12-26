@@ -1,10 +1,11 @@
 """Class-aware boxes for Euclidean neighbor search."""
 
+# Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
 import numpy as np
 
-from ._slot_query import slot_query
+from sklearn.neighbors._slot_query import slot_query
 
 
 def _projection(X):
