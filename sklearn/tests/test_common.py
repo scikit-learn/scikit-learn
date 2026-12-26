@@ -633,8 +633,6 @@ NO_CALLBACK_SUPPORT = {
     "RadiusNeighborsClassifier",
     "RadiusNeighborsRegressor",
     "RadiusNeighborsTransformer",
-    "RandomForestClassifier",
-    "RandomForestRegressor",
     "RandomTreesEmbedding",
     "RegressorChain",
     "Ridge",
