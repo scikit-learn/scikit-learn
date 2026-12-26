@@ -30,6 +30,7 @@ from sklearn.utils._array_api import (
     get_namespace_and_device,
     move_to,
 )
+from sklearn.utils._missing import is_pandas_na
 from sklearn.utils._param_validation import Interval, RealNotInt, validate_params
 from sklearn.utils.extmath import _approximate_mode
 from sklearn.utils.metadata_routing import _MetadataRequester
@@ -2544,6 +2545,17 @@ class GroupTimeSeriesSplit(GroupsConsumerMixin, _BaseKFold):
         if groups is None:
             raise ValueError("The 'groups' parameter should not be None.")
         X, y, groups = indexable(X, y, groups)
+        groups = column_or_1d(groups, input_name="groups")
+        # Missing labels do not compare equal to themselves, so their samples
+        # could silently be left out of the splits.
+        if groups.dtype.kind == "O":
+            has_missing = any(g is None or is_pandas_na(g) or g != g for g in groups)
+        else:
+            has_missing = (groups != groups).any()
+        if has_missing:
+            raise ValueError(
+                "The 'groups' parameter should not contain missing values."
+            )
         n_splits = self.n_splits
         n_folds = n_splits + 1
         gap = self.gap

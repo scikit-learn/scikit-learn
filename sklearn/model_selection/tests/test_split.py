@@ -2194,6 +2194,41 @@ def test_group_time_series_split_invalid_parameters(params, err_msg):
         next(cv.split(groups, groups=groups))
 
 
+@pytest.mark.parametrize(
+    "groups",
+    [
+        np.array([0.0, 1.0, np.nan, np.nan, 2.0]),
+        np.array(
+            ["2024-01-01", "2024-01-02", "NaT", "NaT", "2024-01-03"],
+            dtype="datetime64[D]",
+        ),
+        np.array(["a", "b", None, None, "c"], dtype=object),
+        np.array(["a", "b", np.nan, np.nan, "c"], dtype=object),
+    ],
+    ids=["nan", "NaT", "None", "object-nan"],
+)
+def test_group_time_series_split_missing_groups(groups):
+    # Missing labels used to yield empty test sets or misleading errors.
+    with pytest.raises(ValueError, match="should not contain missing values"):
+        next(GroupTimeSeriesSplit(n_splits=2).split(np.ones(5), groups=groups))
+
+
+def test_group_time_series_split_groups_shape():
+    X = np.ones(4)
+    groups = np.arange(4)
+    cv = GroupTimeSeriesSplit(n_splits=2)
+    # A single column is accepted and gives the same splits as a 1d array.
+    for (train, test), (expected_train, expected_test) in zip(
+        cv.split(X, groups=groups.reshape(-1, 1)),
+        cv.split(X, groups=groups),
+        strict=True,
+    ):
+        assert_array_equal(train, expected_train)
+        assert_array_equal(test, expected_test)
+    with pytest.raises(ValueError, match="should be a 1d array"):
+        next(cv.split(X, groups=np.column_stack([groups, groups])))
+
+
 def test_group_time_series_non_contiguous():
     groups = np.array(["a", "a", "a", "a", "a", "b", "a", "b", "c", "c"])
     X = y = np.ones(len(groups))
