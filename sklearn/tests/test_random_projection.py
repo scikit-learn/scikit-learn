@@ -481,6 +481,27 @@ def test_random_projection_feature_names_out(
     assert_array_equal(names_out, expected_names_out)
 
 
+def test_random_projection_feature_names_out_auto(global_random_seed):
+    """Regression test for #34993.
+
+    When ``n_components="auto"`` (the default), ``_n_features_out`` must store
+    the inferred number of components, not the string ``"auto"``, so that
+    ``get_feature_names_out`` (and pandas output) work.
+    """
+    rng = np.random.RandomState(0)
+    X = rng.rand(10, 1000)
+    for random_projection_cls in all_RandomProjection:
+        random_projection = random_projection_cls(eps=0.5, random_state=global_random_seed)
+        random_projection.fit(X)
+        names_out = random_projection.get_feature_names_out()
+        class_name_lower = random_projection_cls.__name__.lower()
+        expected_names_out = np.array(
+            [f"{class_name_lower}{i}" for i in range(random_projection.n_components_)],
+            dtype=object,
+        )
+        assert_array_equal(names_out, expected_names_out)
+
+
 @pytest.mark.parametrize("coo_container", COO_CONTAINERS)
 @pytest.mark.parametrize("n_samples", (2, 9, 10, 11, 1000))
 @pytest.mark.parametrize("n_features", (2, 9, 10, 11, 1000))
