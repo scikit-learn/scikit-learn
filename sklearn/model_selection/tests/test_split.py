@@ -2165,6 +2165,35 @@ def test_group_time_series_split_matches_time_series_split(params):
         assert_array_equal(test, expected_test)
 
 
+def test_group_time_series_split_order_of_first_appearance():
+    # Groups are ordered by first appearance, not by sorting their labels.
+    groups = np.array(["z", "z", "a", "b", "b"])
+    splits = GroupTimeSeriesSplit(n_splits=2).split(groups, groups=groups)
+
+    for (train, test), (expected_train, expected_test) in zip(
+        splits, [([0, 1], [2]), ([0, 1, 2], [3, 4])], strict=True
+    ):
+        assert_array_equal(train, expected_train)
+        assert_array_equal(test, expected_test)
+
+
+@pytest.mark.parametrize(
+    "params, err_msg",
+    [
+        ({"test_size": 0}, "test_size == 0, must be >= 1"),
+        ({"test_size": -1}, "test_size == -1, must be >= 1"),
+        ({"max_train_size": 0}, "max_train_size == 0, must be >= 1"),
+        ({"max_train_size": -1}, "max_train_size == -1, must be >= 1"),
+        ({"gap": -1}, "gap == -1, must be >= 0"),
+    ],
+)
+def test_group_time_series_split_invalid_parameters(params, err_msg):
+    groups = np.arange(12)
+    cv = GroupTimeSeriesSplit(n_splits=2, **params)
+    with pytest.raises(ValueError, match=err_msg):
+        next(cv.split(groups, groups=groups))
+
+
 def test_group_time_series_non_contiguous():
     groups = np.array(["a", "a", "a", "a", "a", "b", "a", "b", "c", "c"])
     X = y = np.ones(len(groups))

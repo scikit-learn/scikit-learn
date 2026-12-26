@@ -908,6 +908,7 @@ API_REFERENCE = {
                 "title": "Splitters",
                 "autosummary": [
                     "GroupKFold",
+                    "GroupTimeSeriesSplit",
                     "GroupShuffleSplit",
                     "KFold",
                     "LeaveOneGroupOut",

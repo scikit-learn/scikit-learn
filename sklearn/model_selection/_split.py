@@ -21,6 +21,7 @@ from scipy.special import comb
 from sklearn.utils import (
     _safe_indexing,
     check_random_state,
+    check_scalar,
     indexable,
     metadata_routing,
 )
@@ -2425,13 +2426,17 @@ class StratifiedShuffleSplit(BaseShuffleSplit):
 class GroupTimeSeriesSplit(GroupsConsumerMixin, _BaseKFold):
     """Time Series cross-validator variant with non-overlapping groups.
 
-    Provides train/test indices to split time series data samples that are
-    observed at fixed time intervals according to a third-party provided group.
+    Provides train/test indices to split time-ordered data according to a
+    third-party provided group.
     In each split, test indices must be higher than before, and thus shuffling
     in cross validator is inappropriate.
 
     The same group will not appear in two different folds (the number of
     distinct groups has to be at least equal to the number of folds).
+
+    Samples must already be sorted chronologically. The order of the groups is
+    the order in which they first appear in `groups`; the group labels
+    themselves are never sorted or compared to infer time.
 
     Groups are never split: `test_size`, `max_train_size` and `gap` count whole
     groups, not samples. Every test set therefore contains the same number of
@@ -2457,7 +2462,9 @@ class GroupTimeSeriesSplit(GroupsConsumerMixin, _BaseKFold):
             'a', 'a', 'b', 'b', 'b', 'b', 'b', 'a', 'c', 'c', 'c', 'b', 'd', 'd'
         ])
 
-    Read more in the :ref:`User Guide <cross_validation>`.
+    Read more in the :ref:`User Guide <group_time_series_split>`.
+
+    .. versionadded:: 1.10
 
     Parameters
     ----------
@@ -2540,6 +2547,11 @@ class GroupTimeSeriesSplit(GroupsConsumerMixin, _BaseKFold):
         n_splits = self.n_splits
         n_folds = n_splits + 1
         gap = self.gap
+        check_scalar(gap, "gap", numbers.Integral, min_val=0)
+        for name in ("test_size", "max_train_size"):
+            value = getattr(self, name)
+            if value is not None:
+                check_scalar(value, name, numbers.Integral, min_val=1)
         # `np.unique` will reorder the group. We need to keep the original
         # ordering.
         reordered_unique_groups, indices = np.unique(groups, return_index=True)
