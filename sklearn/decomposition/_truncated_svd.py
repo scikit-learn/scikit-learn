@@ -314,6 +314,7 @@ class TruncatedSVD(ClassNamePrefixFeaturesOutMixin, TransformerMixin, BaseEstima
         X_original : ndarray of shape (n_samples, n_features)
             Note that this is always a dense array.
         """
+        check_is_fitted(self)
         X = check_array(X)
         return np.dot(X, self.components_)
 
