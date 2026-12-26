@@ -17,6 +17,7 @@ from scipy.linalg import LinAlgWarning
 
 import sklearn
 from sklearn.base import BaseEstimator, clone
+from sklearn.cluster import DBSCAN, AffinityPropagation, SpectralClustering
 from sklearn.compose import ColumnTransformer
 from sklearn.exceptions import ConvergenceWarning
 
@@ -47,6 +48,7 @@ from sklearn.utils._testing import (
 from sklearn.utils.estimator_checks import (
     check_all_zero_sample_weights_error,
     check_callback_support,
+    check_clustering,
     check_dataframe_column_names_consistency,
     check_estimator,
     check_get_feature_names_out_error,
@@ -431,6 +433,23 @@ def test_set_output_transform_configured(estimator_orig, check_func):
     for estimator in _yield_instances_for_check(check_func, estimator_orig):
         with ignore_warnings(category=(FutureWarning)):
             check_func(estimator.__class__.__name__, estimator)
+
+
+@pytest.mark.parametrize(
+    "clusterer",
+    [
+        DBSCAN(metric="precomputed"),
+        AffinityPropagation(affinity="precomputed"),
+        SpectralClustering(affinity="precomputed"),
+        SpectralClustering(affinity="precomputed_nearest_neighbors", n_neighbors=20),
+    ],
+    ids=_get_check_estimator_ids,
+)
+@pytest.mark.parametrize("readonly_memmap", [False, True])
+def test_check_clustering_precomputed(clusterer, readonly_memmap):
+    check_clustering(
+        type(clusterer).__name__, clusterer, readonly_memmap=readonly_memmap
+    )
 
 
 @pytest.mark.parametrize(
