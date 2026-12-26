@@ -1,0 +1,4 @@
+- :class:`ensemble.BaggingClassifier` now gives ``0`` for never-OOB samples
+  in ``oob_decision_function_`` instead of ``NaN``, and the OOB
+  documentation for forest and bagging estimators has been corrected.
+  By :user:`Praveen-kumar625`.
