@@ -68,12 +68,16 @@ class KNeighborsClassifier(KNeighborsMixin, ClassifierMixin, NeighborsBase):
         showing the impact of the `weights` parameter on the decision
         boundary.
 
-    algorithm : {'auto', 'ball_tree', 'kd_tree', 'brute'}, default='auto'
+    algorithm : {'auto', 'ball_tree', 'kd_tree', 'brute', 'slot'}, default='auto'
         Algorithm used to compute the nearest neighbors:
 
         - 'ball_tree' will use :class:`BallTree`
         - 'kd_tree' will use :class:`KDTree`
         - 'brute' will use a brute-force search.
+        - 'slot' groups training samples by class and visits boxes in
+          buckets of increasing distance bounds. It supports dense Euclidean data
+          with a single target. Equal distances favor earlier training rows.
+          The index stores a float64 copy of the training data.
         - 'auto' will attempt to decide the most appropriate algorithm
           based on the values passed to :meth:`fit` method.
 
@@ -190,7 +194,12 @@ class KNeighborsClassifier(KNeighborsMixin, ClassifierMixin, NeighborsBase):
     _parameter_constraints: dict = {**NeighborsBase._parameter_constraints}
     _parameter_constraints.pop("radius")
     _parameter_constraints.update(
-        {"weights": [StrOptions({"uniform", "distance"}), callable, None]}
+        {
+            "weights": [StrOptions({"uniform", "distance"}), callable, None],
+            "algorithm": [
+                StrOptions({"auto", "ball_tree", "kd_tree", "brute", "slot"})
+            ],
+        }
     )
 
     def __init__(
