@@ -1699,11 +1699,12 @@ def permutation_test_score(
         fit_params=routed_params.estimator.fit,
         score_params=routed_params.scorer.score,
     )
+    group_indices = _group_permutation_indices(groups)
     permutation_scores = Parallel(n_jobs=n_jobs, verbose=verbose)(
         delayed(_permutation_test_score)(
             clone(estimator),
             X,
-            _shuffle(y, groups, random_state),
+            _shuffle(y, groups, random_state, group_indices),
             cv,
             scorer,
             split_params=routed_params.splitter.split,
@@ -1746,10 +1747,33 @@ def _y_constant_within_groups(y, groups):
     return np.array_equal(y, y[first_sample][group_index.ravel()])
 
 
-def _shuffle(y, groups, random_state):
+def _group_permutation_indices(groups):
+    """Precompute within-group positions for repeated permutations."""
+    # Keep the original equality semantics for other containers and missing labels.
+    if (
+        type(groups) is not np.ndarray
+        or groups.ndim != 1
+        or groups.dtype.kind not in "biufSU"
+        or (groups.dtype.kind == "f" and np.isnan(groups).any())
+    ):
+        return None
+
+    # Match np.unique order and preserve row order within each group so that
+    # the same seed produces exactly the same permutations.
+    order = np.argsort(groups, kind="stable")
+    ordered = groups[order]
+    boundaries = np.flatnonzero(ordered[1:] != ordered[:-1]) + 1
+    return np.split(order, boundaries)
+
+
+def _shuffle(y, groups, random_state, group_indices=None):
     """Return a shuffled copy of y eventually shuffle among same groups."""
     if groups is None:
         indices = random_state.permutation(len(y))
+    elif group_indices is not None:
+        indices = np.arange(len(groups))
+        for positions in group_indices:
+            indices[positions] = random_state.permutation(positions)
     else:
         indices = np.arange(len(groups))
         for group in np.unique(groups):

@@ -66,7 +66,9 @@ from sklearn.model_selection import (
 from sklearn.model_selection._validation import (
     _check_is_permutation,
     _fit_and_score,
+    _group_permutation_indices,
     _score,
+    _shuffle,
 )
 from sklearn.model_selection.tests.common import OneTimeSplitter
 from sklearn.model_selection.tests.test_search import FailingClassifier
@@ -880,6 +882,23 @@ def test_permutation_score(coo_container):
 
     assert score < 0.5
     assert pvalue > 0.2
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.float32, str, bytes])
+def test_group_permutation_indices_reproducible(dtype):
+    # Interleaved groups of different sizes, including a singleton.
+    groups = np.array([2, 1, 3, 2, 0, 1, 2, 3, 2], dtype=dtype)
+    y = np.arange(groups.size)
+    group_indices = _group_permutation_indices(groups)
+    assert group_indices is not None
+    rng = np.random.RandomState(42)
+    ref_rng = np.random.RandomState(42)
+    for _ in range(3):
+        expected = y.copy()
+        for group in np.unique(groups):
+            mask = groups == group
+            expected[mask] = ref_rng.permutation(y[mask])
+        assert_array_equal(_shuffle(y, groups, rng, group_indices), expected)
 
 
 def test_permutation_test_score_rounding_errors():
