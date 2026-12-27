@@ -2180,19 +2180,28 @@ def test_group_time_series_split_order_of_first_appearance():
 
 
 @pytest.mark.parametrize(
-    "params, err_msg",
+    "params, err_type, err_msg",
     [
-        ({"test_size": 0}, "test_size == 0, must be >= 1"),
-        ({"test_size": -1}, "test_size == -1, must be >= 1"),
-        ({"max_train_size": 0}, "max_train_size == 0, must be >= 1"),
-        ({"max_train_size": -1}, "max_train_size == -1, must be >= 1"),
-        ({"gap": -1}, "gap == -1, must be >= 0"),
+        ({"test_size": 0}, ValueError, "test_size == 0, must be >= 1"),
+        ({"test_size": -1}, ValueError, "test_size == -1, must be >= 1"),
+        ({"max_train_size": 0}, ValueError, "max_train_size == 0, must be >= 1"),
+        ({"max_train_size": -1}, ValueError, "max_train_size == -1, must be >= 1"),
+        ({"gap": -1}, ValueError, "gap == -1, must be >= 0"),
+        # Sizes count whole groups: unlike in GroupShuffleSplit, fractions are
+        # invalid.
+        ({"test_size": 0.2}, TypeError, "test_size must be an instance of int"),
+        (
+            {"max_train_size": 2.5},
+            TypeError,
+            "max_train_size must be an instance of int",
+        ),
+        ({"gap": 1.0}, TypeError, "gap must be an instance of int"),
     ],
 )
-def test_group_time_series_split_invalid_parameters(params, err_msg):
+def test_group_time_series_split_invalid_parameters(params, err_type, err_msg):
     groups = np.arange(12)
     cv = GroupTimeSeriesSplit(n_splits=2, **params)
-    with pytest.raises(ValueError, match=err_msg):
+    with pytest.raises(err_type, match=err_msg):
         next(cv.split(groups, groups=groups))
 
 
@@ -2211,6 +2220,22 @@ def test_group_time_series_split_invalid_parameters(params, err_msg):
 )
 def test_group_time_series_split_missing_groups(groups):
     # Missing labels used to yield empty test sets or misleading errors.
+    with pytest.raises(ValueError, match="should not contain missing values"):
+        next(GroupTimeSeriesSplit(n_splits=2).split(np.ones(5), groups=groups))
+
+
+@pytest.mark.parametrize(
+    "values, dtype",
+    [
+        (["a", "b", None, None, "c"], "string"),
+        ([0, 1, None, None, 2], "Int64"),
+        (["a", "b", None, None, "c"], object),
+    ],
+)
+def test_group_time_series_split_pandas_missing_groups(values, dtype):
+    # Comparing `pd.NA` returns `pd.NA`, so it needs a dedicated check.
+    pd = pytest.importorskip("pandas")
+    groups = pd.Series([pd.NA if v is None else v for v in values], dtype=dtype)
     with pytest.raises(ValueError, match="should not contain missing values"):
         next(GroupTimeSeriesSplit(n_splits=2).split(np.ones(5), groups=groups))
 
