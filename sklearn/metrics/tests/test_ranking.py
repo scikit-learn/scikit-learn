@@ -2344,8 +2344,15 @@ def test_top_k_accuracy_score_increasing():
         ([0, 1, 2, 3], 3, 1),
     ],
 )
-def test_top_k_accuracy_score_ties(y_true, k, true_score):
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_top_k_accuracy_score_ties(
+    y_true, k, true_score, array_namespace, device_name, dtype_name
+):
     # Make sure highest indices labels are chosen first in case of ties
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
     y_score = np.array(
         [
             [5, 5, 7, 0],
@@ -2356,51 +2363,61 @@ def test_top_k_accuracy_score_ties(y_true, k, true_score):
     )
     assert top_k_accuracy_score(y_true, y_score, k=k) == pytest.approx(true_score)
 
+    y_true_xp = xp.asarray(np.asarray(y_true), device=device)
+    y_score_xp = xp.asarray(y_score.astype(dtype_name), device=device)
+    with config_context(array_api_dispatch=True):
+        score_xp = top_k_accuracy_score(y_true_xp, y_score_xp, k=k)
+    assert score_xp == pytest.approx(true_score)
 
+
+@pytest.mark.parametrize(
+    "y_score, true_score",
+    [
+        ([0, 1, 0, 1], 0.5),  # threshold between 0 and 1
+        ([-2, 3, 1, -1], 1.0),  # decision values, threshold at 0
+    ],
+)
 @pytest.mark.parametrize(
     "array_namespace, device_name, dtype_name",
     yield_namespace_device_dtype_combinations(),
 )
-def test_top_k_accuracy_score_array_api_tie_breaking(
-    array_namespace, device_name, dtype_name
+def test_top_k_accuracy_score_binary_integer_scores(
+    y_score, true_score, array_namespace, device_name, dtype_name
 ):
-    """Check that array API dispatch preserves the documented tie-breaking.
-
-    In case of ties, the labels with the highest indices must be chosen first.
-    An implementation resolving ties towards the lowest index instead (e.g.
-    using a stable descending argsort rather than flipping a stable ascending
-    one) would score 2/3 instead of 1/3 at k=1 on this data.
-    """
+    """Check that integer scores are not compared with a float threshold."""
     xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    y_true = xp.asarray([0, 1, 1, 0], device=device)
+    y_score = xp.asarray(y_score, device=device)
+    with config_context(array_api_dispatch=True):
+        score = top_k_accuracy_score(y_true, y_score, k=1)
+    assert score == pytest.approx(true_score)
 
-    y_true = np.array([2, 0, 1])
+
+@pytest.mark.parametrize("labels_as_ndarray", [True, False])
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_top_k_accuracy_score_array_api_labels(
+    labels_as_ndarray, array_namespace, device_name, dtype_name
+):
+    """Check that `labels` need not be in the same namespace as `y_true`."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    labels = np.asarray([0, 1, 2, 3]) if labels_as_ndarray else [0, 1, 2, 3]
+    y_true = xp.asarray([0, 1, 1, 2], device=device)
     y_score = np.array(
         [
-            [0.3, 0.3, 0.3],  # all tied: top-1 is class 2 -> hit
-            [0.3, 0.3, 0.3],  # all tied: top-1 is class 2 -> miss
-            [0.1, 0.4, 0.4],  # 1 and 2 tied: top-1 is 2 -> miss, top-2 -> hit
+            [0.4, 0.3, 0.2, 0.1],
+            [0.1, 0.3, 0.4, 0.2],
+            [0.4, 0.1, 0.2, 0.3],
+            [0.3, 0.2, 0.4, 0.1],
         ],
         dtype=dtype_name,
     )
-    # Hand-computed scores under highest-index-first tie-breaking; exact in
-    # the NumPy reference, which averages the boolean hits in float64.
-    expected_scores = {1: 1 / 3, 2: 2 / 3}
-
-    y_true_xp = xp.asarray(y_true, device=device)
-    y_score_xp = xp.asarray(y_score, device=device)
-
-    for k, expected_score in expected_scores.items():
-        with config_context(array_api_dispatch=False):
-            score_np = top_k_accuracy_score(y_true, y_score, k=k)
-        assert score_np == expected_score
-
-        with config_context(array_api_dispatch=True):
-            score_xp = top_k_accuracy_score(y_true_xp, y_score_xp, k=k)
-        # Namespaces whose default floating dtype is float32 (e.g. PyTorch)
-        # average the boolean hits at float32 precision, so the comparison
-        # needs a tolerance. It is orders of magnitude smaller than the gap
-        # between the scores of the two possible tie-breaking directions.
-        assert score_xp == pytest.approx(score_np, rel=1e-6)
+    y_score = xp.asarray(y_score, device=device)
+    with config_context(array_api_dispatch=True):
+        score = top_k_accuracy_score(y_true, y_score, k=2, labels=labels)
+    assert score == pytest.approx(0.75)
 
 
 @pytest.mark.parametrize(

@@ -2224,10 +2224,12 @@ def top_k_accuracy_score(
             )
 
     xp, _, device_ = get_namespace_and_device(y_score)
-    # `y_true` and `labels` can live in a different namespace and device than
-    # `y_score` (e.g. string labels stay NumPy while `y_score` is a torch
-    # tensor), so they are kept in their own namespace until integer encoded.
-    xp_labels, _ = get_namespace(y_true, labels)
+    # `y_true` may hold strings, which only NumPy supports, while `y_score` is
+    # e.g. a torch tensor. It is therefore moved to the namespace of `y_score` only
+    # once integer encoded. Until then, `labels` has to follow `y_true` because the
+    # two are compared with each other.
+    xp_y_true, _, device_y_true = get_namespace_and_device(y_true)
+    labels = move_to(labels, xp=xp_y_true, device=device_y_true)
     sample_weight = move_to(sample_weight, xp=xp, device=device_)
     check_consistent_length(y_true, y_score, sample_weight)
     y_score_n_classes = y_score.shape[1] if y_score.ndim == 2 else 2
@@ -2251,7 +2253,7 @@ def top_k_accuracy_score(
         if n_classes != n_labels:
             raise ValueError("Parameter 'labels' must be unique.")
 
-        if bool(xp_labels.any(classes != labels)):
+        if bool(xp_y_true.any(classes != labels)):
             raise ValueError("Parameter 'labels' must be ordered.")
 
         if n_classes != y_score_n_classes:
@@ -2260,8 +2262,11 @@ def top_k_accuracy_score(
                 f"number of classes in 'y_score' ({y_score_n_classes})."
             )
 
-        if not bool(xp_labels.all(xpx.isin(y_true, classes, xp=xp_labels))):
+        if not bool(xp_y_true.all(xpx.isin(y_true, classes, xp=xp_y_true))):
             raise ValueError("'y_true' contains labels not in parameter 'labels'.")
+
+    y_true_encoded = _encode_labels(y_true, uniques=classes)
+    y_true_encoded = move_to(y_true_encoded, xp=xp, device=device_)
 
     if k >= n_classes:
         warnings.warn(
@@ -2271,20 +2276,19 @@ def top_k_accuracy_score(
             ),
             UndefinedMetricWarning,
         )
-
-    y_true_encoded = _encode_labels(y_true, uniques=classes)
-    y_true_encoded = move_to(y_true_encoded, xp=xp, device=device_)
-
-    if y_type == "binary":
-        if k == 1:
-            threshold = (
-                0.5 if bool(xp.min(y_score) >= 0) and bool(xp.max(y_score) <= 1) else 0
-            )
-            y_pred = xp.astype(y_score > threshold, xp.int64)
-            hits = y_pred == y_true_encoded
-        else:
-            hits = xp.ones_like(y_score, dtype=xp.bool)
-    elif y_type == "multiclass":
+        hits = xp.ones(y_score.shape[0], dtype=xp.bool, device=device_)
+    elif y_type == "binary":
+        # Integer arrays cannot be compared with a Python float in the array API
+        # standard. For integer scores in [0, 1], both thresholds are equivalent.
+        is_proba = (
+            xp.isdtype(y_score.dtype, "real floating")
+            and bool(xp.min(y_score) >= 0)
+            and bool(xp.max(y_score) <= 1)
+        )
+        threshold = 0.5 if is_proba else 0
+        y_pred = xp.astype(y_score > threshold, xp.int64)
+        hits = y_pred == y_true_encoded
+    else:
         # The true class is in the top k iff fewer than k classes rank ahead
         # of it, which avoids sorting the scores. Ties are resolved in favor
         # of the highest index.
