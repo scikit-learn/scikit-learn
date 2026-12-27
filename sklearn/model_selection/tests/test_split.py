@@ -2167,6 +2167,8 @@ def test_group_time_series_split_matches_time_series_split(params):
 
 def test_group_time_series_split_order_of_first_appearance():
     # Groups are ordered by first appearance, not by sorting their labels.
+    # This is to test that the split is not done on the sorted unique groups,
+    # which would break the time series assumption.
     groups = np.array(["z", "z", "a", "b", "b"])
     splits = GroupTimeSeriesSplit(n_splits=2).split(groups, groups=groups)
 
