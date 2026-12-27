@@ -14,6 +14,7 @@ from numpy.testing import assert_array_almost_equal, assert_array_equal
 from scipy import sparse
 
 from sklearn.base import clone
+from sklearn.exceptions import NotFittedError
 from sklearn.feature_extraction.text import (
     ENGLISH_STOP_WORDS,
     CountVectorizer,
@@ -24,8 +25,10 @@ from sklearn.feature_extraction.text import (
     strip_accents_unicode,
     strip_tags,
 )
+from sklearn.impute import SimpleImputer
 from sklearn.model_selection import GridSearchCV, cross_val_score, train_test_split
-from sklearn.pipeline import Pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.preprocessing import FunctionTransformer
 from sklearn.svm import LinearSVC
 from sklearn.utils import _align_api_if_sparse
 from sklearn.utils._testing import (
@@ -39,6 +42,7 @@ from sklearn.utils.fixes import (
     CSR_CONTAINERS,
     _sparse_random_array,
 )
+from sklearn.utils.validation import check_is_fitted
 
 JUNK_FOOD_DOCS = (
     "the pizza pizza beer copyright",
@@ -313,6 +317,118 @@ def test_word_ngram_analyzer():
     assert cnga_file(file) == cnga(text)
 
 
+@pytest.mark.parametrize(
+    "method, args",
+    [
+        ("transform", (["pizza"],)),
+        ("inverse_transform", ([[1]],)),
+        ("get_feature_names_out", ()),
+    ],
+)
+def test_countvectorizer_unfitted_vocabulary(method, args):
+    """A failed vocabulary lookup must leave the vectorizer unfitted (gh-14559)."""
+    vect = CountVectorizer()
+    for _ in range(2):
+        with pytest.raises(NotFittedError, match="Vocabulary not fitted or provided"):
+            getattr(vect, method)(*args)
+        with pytest.raises(NotFittedError):
+            check_is_fitted(vect)
+
+
+@pytest.mark.parametrize(
+    "method, args",
+    [
+        ("transform", (["pizza pizza beer"],)),
+        ("inverse_transform", ([[1, 0]],)),
+        ("get_feature_names_out", ()),
+    ],
+)
+def test_countvectorizer_prefit_vocabulary(method, args):
+    """A supplied vocabulary can be used without creating fitted attributes."""
+    vocab = {"pizza": 1, "beer": 0}
+    vect = CountVectorizer(vocabulary=vocab)
+    fitted = CountVectorizer(vocabulary=vocab).fit(["pizza beer"])
+    expected = getattr(fitted, method)(*args)
+    result = getattr(vect, method)(*args)
+    if method == "transform":
+        assert_allclose_dense_sparse(result, expected)
+    else:
+        assert_array_equal(result, expected)
+    assert not hasattr(vect, "vocabulary_")
+    assert not hasattr(vect, "fixed_vocabulary_")
+    with pytest.raises(NotFittedError):
+        check_is_fitted(vect)
+
+
+def test_vectorizer_prefit_vocabulary_pipeline():
+    # A fixed vocabulary in the last step does not imply earlier steps are fitted.
+    pipe = make_pipeline(
+        SimpleImputer(strategy="most_frequent"),
+        FunctionTransformer(np.ravel),
+        CountVectorizer(vocabulary=["pizza", "beer"]),
+    )
+    with pytest.raises(NotFittedError):
+        check_is_fitted(pipe)
+    docs = np.array([["pizza beer"], ["pizza pizza"]], dtype=object)
+    assert_array_equal(pipe.fit_transform(docs).toarray(), [[1, 1], [2, 0]])
+
+
+def test_tfidf_vectorizer_prefit_vocabulary():
+    vocab = ["pizza", "beer"]
+    tfidf = TfidfVectorizer(vocabulary=vocab)
+    assert_array_equal(tfidf.get_feature_names_out(), vocab)
+    with pytest.raises(NotFittedError):
+        tfidf.transform(["pizza beer"])
+
+
+@pytest.mark.parametrize("method", ["fit", "transform"])
+def test_countvectorizer_replace_vocabulary_iterator(method):
+    vect = CountVectorizer(vocabulary=(term for term in ["pizza", "beer"]))
+    getattr(vect, method)(["pizza"])
+    vect.set_params(vocabulary=["beer", "pizza"])
+    # The old generator must be released before the next fit or transform.
+    restored = pickle.loads(pickle.dumps(vect))
+    if method == "fit":
+        restored.fit(["pizza"])
+    assert_array_equal(restored.transform(["pizza"]).toarray(), [[0, 1]])
+
+
+def test_countvectorizer_single_pass_vocabulary():
+    # An iterable can be single-pass even if it is not itself an iterator.
+    class Terms:
+        def __init__(self):
+            self.words = iter(["pizza", "beer"])
+
+        def __iter__(self):
+            return self.words
+
+    vect = CountVectorizer(vocabulary=Terms())
+    assert_array_equal(vect.get_feature_names_out(), ["pizza", "beer"])
+    X = vect.transform(["pizza"])
+    assert_array_equal(X.toarray(), [[1, 0]])
+    assert_array_equal(vect.inverse_transform(X)[0], ["pizza"])
+    for _ in range(2):
+        assert_allclose_dense_sparse(vect.fit_transform(["pizza"]), X)
+
+
+@pytest.mark.parametrize("vocabulary", [["pizza", "beer"], {"pizza": 0, "beer": 1}])
+def test_countvectorizer_vocabulary_snapshot(vocabulary):
+    vocabulary = vocabulary.copy()
+    vect = CountVectorizer(vocabulary=vocabulary)
+    X = vect.transform(["pizza pizza beer"])
+    # Rebuilding or copying the full mapping per batch is costly for large vocabularies.
+    mapping = vect._get_vocabulary()
+    if isinstance(vocabulary, dict):
+        vocabulary.update(pizza=1, beer=0)
+    else:
+        vocabulary.reverse()
+    # Subsequent batches must use the same columns until refitting.
+    assert_allclose_dense_sparse(vect.transform(["pizza pizza beer"]), X)
+    assert vect._get_vocabulary() is mapping
+    assert_array_equal(vect.get_feature_names_out(), ["pizza", "beer"])
+    assert_array_equal(vect.fit_transform(["pizza pizza beer"]).toarray(), [[1, 2]])
+
+
 def test_countvectorizer_custom_vocabulary():
     vocab = {"pizza": 0, "beer": 1}
     terms = set(vocab.keys())
@@ -328,6 +444,12 @@ def test_countvectorizer_custom_vocabulary():
             assert set(vect.vocabulary_) == terms
         X = vect.transform(JUNK_FOOD_DOCS)
         assert X.shape[1] == len(terms)
+
+        # A supplied vocabulary can be used without fitting, even with an iterator.
+        vect = CountVectorizer(vocabulary=typ(vocab))
+        for _ in range(2):
+            assert_allclose_dense_sparse(vect.transform(JUNK_FOOD_DOCS), X)
+
         v = typ(vocab)
         vect = CountVectorizer(vocabulary=v)
         inv = vect.inverse_transform(X)
@@ -530,8 +652,9 @@ def test_vectorizer():
         counts_train = counts_train.tocsr()
     assert counts_train[0, v1.vocabulary_["pizza"]] == 2
 
-    # build a vectorizer v1 with the same vocabulary as the one fitted by v1
-    v2 = CountVectorizer(vocabulary=v1.vocabulary_)
+    # Give v2 the vocabulary learned by v1.
+    vocabulary = v1.vocabulary_
+    v2 = CountVectorizer(vocabulary=vocabulary)
 
     # compare that the two vectorizer give the same output on the test sample
     for v in (v1, v2):
@@ -539,7 +662,6 @@ def test_vectorizer():
         if hasattr(counts_test, "tocsr"):
             counts_test = counts_test.tocsr()
 
-        vocabulary = v.vocabulary_
         assert counts_test[0, vocabulary["salad"]] == 1
         assert counts_test[0, vocabulary["tomato"]] == 1
         assert counts_test[0, vocabulary["water"]] == 1
@@ -690,13 +812,9 @@ def test_hashing_vectorizer():
 def test_feature_names():
     cv = CountVectorizer(max_df=0.5)
 
-    # test for Value error on unfitted/empty vocabulary
-    with pytest.raises(ValueError):
-        cv.get_feature_names_out()
-    assert not cv.fixed_vocabulary_
-
     # test for vocabulary learned from data
     X = cv.fit_transform(ALL_FOOD_DOCS)
+    assert not cv.fixed_vocabulary_
     n_samples, n_features = X.shape
     assert len(cv.vocabulary_) == n_features
 
@@ -752,6 +870,7 @@ def test_feature_names():
         ],
         feature_names,
     )
+    cv.fit(ALL_FOOD_DOCS)
     assert cv.fixed_vocabulary_
 
     for idx, name in enumerate(feature_names):

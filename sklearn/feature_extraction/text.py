@@ -8,7 +8,7 @@ import re
 import unicodedata
 import warnings
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from functools import partial
 from numbers import Integral
 from operator import itemgetter
@@ -474,6 +474,7 @@ class _VectorizerMixin:
             )
 
     def _validate_vocabulary(self):
+        """Return the supplied vocabulary as a validated term-to-index mapping."""
         vocabulary = self.vocabulary
         if vocabulary is not None:
             if isinstance(vocabulary, set):
@@ -498,20 +499,40 @@ class _VectorizerMixin:
                         raise ValueError(msg)
             if not vocabulary:
                 raise ValueError("empty vocabulary passed to fit")
-            self.fixed_vocabulary_ = True
-            self.vocabulary_ = dict(vocabulary)
-        else:
-            self.fixed_vocabulary_ = False
+            return dict(vocabulary)
+        return None
 
-    def _check_vocabulary(self):
-        """Check if vocabulary is empty or missing (not fitted)"""
-        if not hasattr(self, "vocabulary_"):
-            self._validate_vocabulary()
-            if not self.fixed_vocabulary_:
-                raise NotFittedError("Vocabulary not fitted or provided")
+    def _set_vocabulary(self):
+        """Set fitted attributes when fitting or restoring IDF weights."""
+        # Re-read collections on fit. Other iterables may have already been
+        # consumed by transform or an earlier fit.
+        if isinstance(self.vocabulary, Collection):
+            self.__dict__.pop("_vocabulary_cache", None)
+        vocabulary = self._get_supplied_vocabulary()
+        self.fixed_vocabulary_ = vocabulary is not None
+        if self.fixed_vocabulary_:
+            self.vocabulary_ = vocabulary
+        return vocabulary
 
-        if len(self.vocabulary_) == 0:
-            raise ValueError("Vocabulary is empty")
+    def _get_vocabulary(self):
+        """Use the fitted or supplied vocabulary without setting fitted attributes."""
+        if hasattr(self, "vocabulary_"):
+            if len(self.vocabulary_) == 0:
+                raise ValueError("Vocabulary is empty")
+            return self.vocabulary_
+
+        vocabulary = self._get_supplied_vocabulary()
+        if vocabulary is None:
+            raise NotFittedError("Vocabulary not fitted or provided")
+        return vocabulary
+
+    def _get_supplied_vocabulary(self):
+        """Snapshot the column order once, including for single-pass iterables."""
+        if self.vocabulary is None:
+            return None
+        if not hasattr(self, "_vocabulary_cache"):
+            self._vocabulary_cache = self._validate_vocabulary()
+        return self._vocabulary_cache
 
     def _validate_ngram_range(self):
         """Check validity of ngram_range parameter"""
@@ -1192,6 +1213,18 @@ class CountVectorizer(_VectorizerMixin, BaseEstimator):
         self.binary = binary
         self.dtype = dtype
 
+    @property
+    def vocabulary(self):
+        """Vocabulary supplied to the constructor."""
+        return self.__dict__["vocabulary"]
+
+    @vocabulary.setter
+    def vocabulary(self, value):
+        # Keep the parameter in its original location in serialized estimators.
+        if self.__dict__.get("vocabulary") is not value:
+            self.__dict__.pop("_vocabulary_cache", None)
+        self.__dict__["vocabulary"] = value
+
     def _sort_features(self, X, vocabulary):
         """Sort features by name
 
@@ -1245,11 +1278,10 @@ class CountVectorizer(_VectorizerMixin, BaseEstimator):
             )
         return X[:, kept_indices]
 
-    def _count_vocab(self, raw_documents, fixed_vocab):
-        """Create sparse feature matrix, and vocabulary where fixed_vocab=False"""
-        if fixed_vocab:
-            vocabulary = self.vocabulary_
-        else:
+    def _count_vocab(self, raw_documents, vocabulary):
+        """Create a sparse feature matrix, learning a vocabulary if given None."""
+        fixed_vocab = vocabulary is not None
+        if not fixed_vocab:
             # Add a new value when a new vocabulary item is seen
             vocabulary = defaultdict()
             vocabulary.default_factory = vocabulary.__len__
@@ -1359,13 +1391,13 @@ class CountVectorizer(_VectorizerMixin, BaseEstimator):
 
         self._validate_ngram_range()
         self._warn_for_unused_params()
-        self._validate_vocabulary()
+        vocabulary = self._set_vocabulary()
         max_df = self.max_df
         min_df = self.min_df
         max_features = self.max_features
 
         if self.fixed_vocabulary_ and self.lowercase:
-            for term in self.vocabulary:
+            for term in vocabulary:
                 if any(map(str.isupper, term)):
                     warnings.warn(
                         "Upper case characters found in"
@@ -1375,7 +1407,7 @@ class CountVectorizer(_VectorizerMixin, BaseEstimator):
                     )
                     break
 
-        vocabulary, X = self._count_vocab(raw_documents, self.fixed_vocabulary_)
+        vocabulary, X = self._count_vocab(raw_documents, vocabulary)
 
         if self.binary:
             X.data.fill(1)
@@ -1403,6 +1435,11 @@ class CountVectorizer(_VectorizerMixin, BaseEstimator):
         Extract token counts out of raw text documents using the vocabulary
         fitted with fit or the one provided to the constructor.
 
+        Before fitting, the first use of a supplied vocabulary fixes its column
+        order for subsequent calls. Replacing the vocabulary with ``set_params``
+        resets this mapping. Call ``fit`` to set ``vocabulary_`` and
+        ``fixed_vocabulary_``.
+
         Parameters
         ----------
         raw_documents : iterable
@@ -1417,10 +1454,10 @@ class CountVectorizer(_VectorizerMixin, BaseEstimator):
             raise ValueError(
                 "Iterable over raw text documents expected, string object received."
             )
-        self._check_vocabulary()
+        vocabulary = self._get_vocabulary()
 
         # use the same matrix-building strategy as fit_transform
-        _, X = self._count_vocab(raw_documents, fixed_vocab=True)
+        _, X = self._count_vocab(raw_documents, vocabulary)
         if self.binary:
             X.data.fill(1)
         return _align_api_if_sparse(X)
@@ -1438,13 +1475,13 @@ class CountVectorizer(_VectorizerMixin, BaseEstimator):
         X_original : list of arrays of shape (n_samples,)
             List of arrays of terms.
         """
-        self._check_vocabulary()
+        vocabulary = self._get_vocabulary()
         # We need CSR format for fast row manipulations.
         X = check_array(X, accept_sparse="csr")
         n_samples = X.shape[0]
 
-        terms = np.array(list(self.vocabulary_.keys()))
-        indices = np.array(list(self.vocabulary_.values()))
+        terms = np.array(list(vocabulary.keys()))
+        indices = np.array(list(vocabulary.values()))
         inverse_vocabulary = terms[np.argsort(indices)]
 
         if sp.issparse(X):
@@ -1476,9 +1513,9 @@ class CountVectorizer(_VectorizerMixin, BaseEstimator):
         feature_names_out : ndarray of str objects
             Transformed feature names.
         """
-        self._check_vocabulary()
+        vocabulary = self._get_vocabulary()
         return np.asarray(
-            [t for t, i in sorted(self.vocabulary_.items(), key=itemgetter(1))],
+            [t for t, i in sorted(vocabulary.items(), key=itemgetter(1))],
             dtype=object,
         )
 
@@ -2019,7 +2056,7 @@ class TfidfVectorizer(CountVectorizer):
                 smooth_idf=self.smooth_idf,
                 sublinear_tf=self.sublinear_tf,
             )
-        self._validate_vocabulary()
+        self._set_vocabulary()
         if hasattr(self, "vocabulary_"):
             if len(self.vocabulary_) != len(value):
                 raise ValueError(
