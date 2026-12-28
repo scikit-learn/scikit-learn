@@ -7,7 +7,7 @@ import numpy as np
 
 from sklearn.base import is_classifier, is_regressor
 from sklearn.inspection._pd_utils import _check_feature_names
-from sklearn.utils import Bunch, _safe_indexing, check_array
+from sklearn.utils import Bunch, check_array, safe_indexing
 from sklearn.utils._indexing import (
     _determine_key_type,
     _get_column_indices,
@@ -419,7 +419,7 @@ def accumulated_local_effects(
 
     Read more in the :ref:`User Guide <accumulated_local_effects>`.
 
-    .. versionadded:: 1.10
+    .. versionadded:: 1.11
 
     Parameters
     ----------
@@ -587,12 +587,12 @@ def accumulated_local_effects(
     else:
         is_categorical = [bool(categorical_mask[idx]) for idx in features_indices]
 
-    X_subset = _safe_indexing(X, features_indices, axis=1)
+    X_subset = safe_indexing(X, features_indices, axis=1)
 
     # A list with one 1d array per feature of interest, holding its values for all
     # samples.
     observed_values = [
-        np.asarray(_safe_indexing(X_subset, feature, axis=1))
+        np.asarray(safe_indexing(X_subset, feature, axis=1))
         for feature in range(len(is_categorical))
     ]
 
@@ -633,7 +633,7 @@ def accumulated_local_effects(
     if features_indices.size == 1:
         column = features_indices[0]
         # Keep only the samples that are not ignored.
-        X_valid = _safe_indexing(X, np.flatnonzero(valid), axis=0)
+        X_valid = safe_indexing(X, np.flatnonzero(valid), axis=0)
         x = observed_values[0][valid]
         if is_categorical[0]:
             effects, bin_sizes = _ale_categorical(
@@ -651,7 +651,7 @@ def accumulated_local_effects(
                 "Second-order accumulated local effects are only supported for "
                 "two continuous features."
             )
-        X_valid = _safe_indexing(X, np.flatnonzero(valid), axis=0)
+        X_valid = safe_indexing(X, np.flatnonzero(valid), axis=0)
         effects, bin_sizes = _ale_continuous_2d(
             estimator,
             X_valid,

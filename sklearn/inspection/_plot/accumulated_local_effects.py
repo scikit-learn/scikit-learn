@@ -27,7 +27,7 @@ class AccumulatedLocalEffectsDisplay:
     For guidance on interpreting these plots, refer to the
     :ref:`Inspection Guide <accumulated_local_effects>`.
 
-    .. versionadded:: 1.10
+    .. versionadded:: 1.11
 
     Parameters
     ----------
@@ -113,7 +113,7 @@ class AccumulatedLocalEffectsDisplay:
 
         Read more in the :ref:`User Guide <accumulated_local_effects>`.
 
-        .. versionadded:: 1.10
+        .. versionadded:: 1.11
 
         Parameters
         ----------
