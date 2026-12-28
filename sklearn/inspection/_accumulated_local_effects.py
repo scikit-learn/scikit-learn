@@ -458,9 +458,8 @@ def accumulated_local_effects(
 
         .. warning::
 
-            Categories are ordered as returned by :func:`numpy.unique`. For
-            nominal features, this order is arbitrary and the accumulated local
-            effects depend on it.
+            Categories are ordered as returned by :func:`numpy.unique`, which
+            makes the order arbitrary.
 
     feature_names : array-like of shape (n_features,), dtype=str, default=None
         Name of each feature; `feature_names[i]` holds the name of the feature

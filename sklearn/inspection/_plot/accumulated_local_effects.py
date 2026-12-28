@@ -77,9 +77,12 @@ class AccumulatedLocalEffectsDisplay:
     >>> from sklearn.datasets import make_friedman1
     >>> from sklearn.ensemble import GradientBoostingRegressor
     >>> from sklearn.inspection import AccumulatedLocalEffectsDisplay
-    >>> X, y = make_friedman1(random_state=0)
-    >>> reg = GradientBoostingRegressor(n_estimators=10).fit(X, y)
-    >>> AccumulatedLocalEffectsDisplay.from_estimator(reg, X, [0, 3, (0, 1)])
+    >>> X, y = make_friedman1(n_samples=1000, random_state=0)
+    >>> reg = GradientBoostingRegressor(random_state=0).fit(X, y)
+    >>> _, ax = plt.subplots(ncols=3, figsize=(12, 4), constrained_layout=True)
+    >>> AccumulatedLocalEffectsDisplay.from_estimator(
+    ...     reg, X, [0, 3, (0, 1)], grid_resolution=10, ax=ax
+    ... )
     <...>
     >>> plt.show()
     """
