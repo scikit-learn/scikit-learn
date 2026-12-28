@@ -163,10 +163,10 @@ def test_move_to_array_api_conversions(array_input, reference):
 
     with config_context(array_api_dispatch=True):
         array_in = xp_from.asarray([1, 2, 3], device=device_from)
-        device_reference = array_device(xp_to.asarray(1, device=device_to))
-        array_out = move_to(array_in, xp=xp_to, device=device_reference)
-        assert get_namespace(array_out)[0] == xp_to
-        assert array_device(array_out) == device_reference
+        array_reference = xp_to.asarray(1, device=device_to)
+        array_out = move_to(array_in, xp=xp_to, device=array_device(array_reference))
+
+    assert_same_namespace_and_device(array_out, array_reference)
 
 
 def test_move_to_sparse():
@@ -316,7 +316,7 @@ def test_average(
         if np_version < parse_version("2.0.0") or np_version >= parse_version("2.1.0"):
             # NumPy 2.0 has a problem with the device attribute of scalar arrays:
             # https://github.com/numpy/numpy/issues/26850
-            assert array_device(array_in) == array_device(result)
+            assert_same_namespace_and_device(result, array_in)
 
     result = move_to(result, xp=numpy, device="cpu")
     assert_allclose(result, expected, atol=_atol_for_type(dtype_name))
@@ -792,7 +792,7 @@ def test_count_nonzero(
     if np_version < parse_version("2.0.0") or np_version >= parse_version("2.1.0"):
         # NumPy 2.0 has a problem with the device attribute of scalar arrays:
         # https://github.com/numpy/numpy/issues/26850
-        assert array_device(array_xp) == array_device(result)
+        assert_same_namespace_and_device(result, array_xp)
 
 
 @pytest.mark.parametrize(
@@ -946,11 +946,10 @@ def test_median(namespace, device_name, dtype_name, axis):
     with config_context(array_api_dispatch=True):
         result_xp = _median(X_xp, axis=axis)
 
-        if xp.__name__ != "array_api_strict":
-            # We convert array-api-strict arrays to numpy arrays as `median` is not
-            # part of the Array API spec
-            assert get_namespace(result_xp)[0] == xp
-            assert result_xp.device == X_xp.device
+    if xp.__name__ != "array_api_strict":
+        # We convert array-api-strict arrays to numpy arrays as `median` is not
+        # part of the Array API spec
+        assert_same_namespace_and_device(result_xp, X_xp)
     assert_allclose(result_np, move_to(result_xp, xp=numpy, device="cpu"))
 
 
@@ -1329,7 +1328,6 @@ def test_cross_validate_array_api_pipeline(
     cv_results_np = cross_validate(estimator, X_np, y_np, **cv_params)
     with config_context(array_api_dispatch=True):
         cv_results_xp = cross_validate(xp_pipeline, X_np, y_np, **cv_params)
-        expected_device = array_device(X_xp)
         expected_dtype = X_xp.dtype
 
     for est_xp, est_np in zip(
@@ -1353,27 +1351,23 @@ def test_cross_validate_array_api_pipeline(
                     assert array_device(preds_xp) == array_device(y_np)
                     assert preds_xp.dtype.kind in ("U", "S", "O")
                 else:
-                    assert (
-                        get_namespace(preds_xp)[0].__name__
-                        == get_namespace(X_xp)[0].__name__
-                    )
-                    assert array_device(preds_xp) == expected_device
+                    assert_same_namespace_and_device(preds_xp, X_xp)
                 assert_array_equal(move_to(preds_xp, xp=numpy, device="cpu"), preds_np)
 
                 if hasattr(est_xp, "predict_proba"):
                     proba_xp = est_xp.predict_proba(X_np)
-                    assert array_device(proba_xp) == expected_device
+                    assert_same_namespace_and_device(proba_xp, X_xp)
                     assert proba_xp.dtype == expected_dtype
 
                 raw_preds_xp = est_xp.decision_function(X_np)
-                assert array_device(raw_preds_xp) == expected_device
+                assert_same_namespace_and_device(raw_preds_xp, X_xp)
                 assert raw_preds_xp.dtype == expected_dtype
             else:
                 # For regressors, also check that the prediction dtype is
                 # preserved.
                 preds_xp = est_xp.predict(X_np)
                 assert preds_xp.dtype == expected_dtype
-                assert array_device(preds_xp) == expected_device
+                assert_same_namespace_and_device(preds_xp, X_xp)
                 assert_allclose(
                     move_to(preds_xp, xp=numpy, device="cpu"),
                     preds_np,

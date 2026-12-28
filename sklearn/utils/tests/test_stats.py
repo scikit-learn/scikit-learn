@@ -5,8 +5,7 @@ from pytest import approx
 
 from sklearn._config import config_context
 from sklearn.utils._array_api import (
-    array_device,
-    get_namespace,
+    assert_same_namespace_and_device,
     move_to,
     yield_namespace_device_dtype_combinations,
 )
@@ -348,8 +347,7 @@ def test_weighted_percentile_array_api_consistency(
 
     with config_context(array_api_dispatch=True):
         result_xp = _weighted_percentile(X_xp, weights_xp, percentile)
-        assert array_device(result_xp) == array_device(X_xp)
-        assert get_namespace(result_xp)[0] == get_namespace(X_xp)[0]
+        assert_same_namespace_and_device(result_xp, X_xp)
         result_xp_np = move_to(result_xp, xp=np, device="cpu")
 
     assert result_xp_np.dtype == result_np.dtype
