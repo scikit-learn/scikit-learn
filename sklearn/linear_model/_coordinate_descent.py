@@ -852,7 +852,7 @@ def enet_path(
                 beta=l2_reg,
                 Q=precompute,  # the gram matrix
                 q=Xy,
-                y=y,
+                y_norm2=np.dot(y, y),
                 positive=positive,
                 Qw=Qw,
                 **params,

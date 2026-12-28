@@ -157,7 +157,7 @@ def test_as_float_array():
 
 @pytest.mark.filterwarnings("ignore::scipy.sparse.SparseEfficiencyWarning")
 @pytest.mark.parametrize(
-    "X", [np.random.random((10, 2)), _sparse_random_array((10, 2), format="csr")]
+    "X", [np.random.random((10, 2)), _sparse_random_array((10, 2), format="csr", rng=0)]
 )
 def test_as_float_array_nan(X):
     X = X.copy()
@@ -739,7 +739,7 @@ def test_check_array_accept_sparse_no_exception():
 
 @pytest.fixture(params=["csr", "csc", "coo", "bsr"])
 def X_64bit(request):
-    X = _sparse_random_array((20, 10), format=request.param)
+    X = _sparse_random_array((20, 10), format=request.param, rng=0)
 
     if request.param == "coo":
         if hasattr(X, "coords"):
@@ -2077,6 +2077,8 @@ def test_get_feature_names_pandas_with_ints_no_warning(names):
     Column names with consistent dtypes will not warn, such as int or MultiIndex.
     """
     pd = pytest.importorskip("pandas")
+    if isinstance(names, list) and isinstance(names[0], list):
+        names = pd.MultiIndex.from_arrays(names)
     X = pd.DataFrame([[1, 2], [4, 5], [5, 6]], columns=names)
 
     with warnings.catch_warnings():

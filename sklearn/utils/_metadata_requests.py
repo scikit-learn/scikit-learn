@@ -1955,6 +1955,9 @@ def process_routing(_obj, _method, /, **kwargs):
     estimator, and extracts a mapping of the given metadata to the requested
     metadata based on the routing information defined by the `MetadataRouter`.
 
+    A ``sample_weight=None`` entry in ``kwargs`` means that no weights were passed. It
+    is dropped and neither validated nor routed.
+
     Note that if routing is not enabled and ``kwargs`` is empty, then it
     returns an empty routing where ``process_routing(...).ANYTHING.ANY_METHOD``
     is always an empty dictionary.
@@ -2009,6 +2012,8 @@ def process_routing(_obj, _method, /, **kwargs):
     {'estimator': {'fit': {'sample_weight': array([1, 1, 2])}}}
     >>> set_config(enable_metadata_routing=False)
     """
+    if "sample_weight" in kwargs and kwargs["sample_weight"] is None:
+        kwargs.pop("sample_weight")
     if not kwargs:
         # If routing is not enabled and kwargs are empty, then we don't have to
         # try doing any routing, we can simply return a structure which returns

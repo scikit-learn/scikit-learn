@@ -1,0 +1,7 @@
+- :class:`covariance.GraphicalLasso`, :class:`covariance.GraphicalLassoCV` and
+  :func:`covariance.graphical_lasso` with `mode="cd"` now converge in fewer iterations
+  on many problems, and the results no longer depend on the scale of the data. The
+  tolerance of the inner solver is now derived from `tol`, with `enet_tol` as upper
+  bound, and its convergence warnings are no longer shown. With `mode="lars"`, the
+  inner solver now solves the lasso problem, which fixes failures for small `alpha`.
+  By :user:`Christian Lorentzen <lorentzenchr>`.

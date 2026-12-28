@@ -1066,6 +1066,8 @@ def test_regularisation():
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
+            # k-means initialization on only two distinct points
+            warnings.simplefilter("ignore", ConvergenceWarning)
             msg = re.escape(
                 "Fitting the mixture model failed because some components have"
                 " ill-defined empirical covariance (for instance caused by "
@@ -1232,7 +1234,8 @@ def test_gaussian_mixture_setting_best_params():
         max_iter=1,
     )
     # ensure that no error is thrown during fit
-    gmm.fit(X)
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        gmm.fit(X)
 
     # check that the fit did not converge
     assert not gmm.converged_
