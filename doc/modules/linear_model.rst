@@ -1417,8 +1417,8 @@ The default ``solver="auto"`` picks a solver that suits the penalty: ``"lbfgs"``
 ``l1_ratio=0``, otherwise ``"newton-cd-gram"`` if ``n_samples >= n_features`` and
 ``"newton-cd"`` if not. The chosen solver is stored in the attribute ``solver_``.
 Apart from ``"sag"`` and ``"saga"``, the same solvers are available for the
-regressors of the :ref:`generalized_linear_models`, for which ``n_classes = 1`` in
-what follows.
+regressors of the :ref:`generalized_linear_models`, for which ``n_classes = 1``, in
+discussion below.
 
 All solvers minimize the same objective function. They all support dense and sparse
 ``X``, the multinomial loss and no penalty at all (``alpha=0``). They differ in the
@@ -1682,7 +1682,7 @@ hand:
   with weight :math:`s`. The Tweedie family comprises all EDMs with a power variance
   function :math:`v(\mu) = \mu^p`. For instance, :math:`p=0` gives the Normal
   distribution with variance :math:`\phi = \sigma^2` and :math:`p=1` with
-  :math:`\phi=1` the Poisson distribution. For the unit deviance with general power
+  :math:`\phi=1` gives the Poisson distribution. For the unit deviance with general power
   :math:`p`, see :ref:`mean_tweedie_deviance`. The Bernoulli distribution is not a
   member of the Tweedie family; it has :math:`v(\mu) = \mu (1 - \mu)` and
   :math:`\phi=1`.
