@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 from scipy.sparse import issparse
+from scipy import sparse
 
 from sklearn import config_context, datasets
 from sklearn.base import clone
@@ -75,6 +76,17 @@ def test_label_binarizer():
 
     to_invert = np.array([[1, 0], [0, 1], [0, 1], [1, 0]])
     assert_array_equal(lb.inverse_transform(to_invert), inp)
+
+def test_label_binarizer_inverse_transform_does_not_mutate_sparse_input():
+    lb = LabelBinarizer().fit([0, 1])
+    scores = sparse.csr_matrix([[0.2], [0.6], [0.9]])
+    original = scores.copy()
+
+    labels = lb.inverse_transform(scores, threshold=0.5)
+
+    assert_array_equal(labels, [0, 1, 1])
+    assert_array_equal(scores.toarray(), original.toarray())
+
 
     # multi-class case
     inp = ["spam", "ham", "eggs", "ham", "0"]

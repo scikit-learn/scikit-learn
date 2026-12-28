@@ -764,6 +764,8 @@ def _inverse_binarize_thresholding(y, output_type, classes, threshold, xp=None):
 
     # Perform thresholding
     if sp.issparse(y):
+        # Work on a copy so the caller's matrix is not mutated in place.
+        y = y.copy()
         if threshold > 0:
             if y.format not in ("csr", "csc"):
                 y = y.tocsr()
