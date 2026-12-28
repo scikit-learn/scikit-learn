@@ -1357,6 +1357,14 @@ def roc_curve(
         y_true, y_score, pos_label=pos_label, sample_weight=sample_weight
     )
 
+    # Add an extra threshold position
+    # to make sure that the curve starts at (0, 0)
+    tps = xp.concat([xp.asarray([0.0], device=device), tps])
+    fps = xp.concat([xp.asarray([0.0], device=device), fps])
+    # get dtype of `y_score` even if it is an array-like
+    thresholds = xp.astype(thresholds, _max_precision_float_dtype(xp, device))
+    thresholds = xp.concat([xp.asarray([xp.inf], device=device), thresholds])
+
     # Attempt to drop thresholds corresponding to points in between and
     # collinear with other points. These are always suboptimal and do not
     # appear on a plotted ROC curve (and thus do not affect the AUC).
@@ -1367,27 +1375,22 @@ def roc_curve(
     # kept, but does not drop more complicated cases like fps = [1, 3, 7],
     # tps = [1, 2, 4]; there is no harm in keeping too many thresholds.
     if drop_intermediate and fps.shape[0] > 2:
+        # Drop points that are collinear with their neighbours, i.e. that do
+        # not change the direction of the ROC curve. A point is kept when the
+        # cross product of the adjacent segments is non-zero.
+        dx = xp.diff(fps)
+        dy = xp.diff(tps)
+        cross = dx[:-1] * dy[1:] - dy[:-1] * dx[1:]
         mask = xp.concat(
             [
                 xp.asarray([True], device=device),
-                xp.logical_or(
-                    xp.astype(xp.diff(fps, n=2), xp.bool),
-                    xp.astype(xp.diff(tps, n=2), xp.bool),
-                ),
+                cross != 0,
                 xp.asarray([True], device=device),
             ]
         )
         fps = fps[mask]
         tps = tps[mask]
         thresholds = thresholds[mask]
-
-    # Add an extra threshold position
-    # to make sure that the curve starts at (0, 0)
-    tps = xp.concat([xp.asarray([0.0], device=device), tps])
-    fps = xp.concat([xp.asarray([0.0], device=device), fps])
-    # get dtype of `y_score` even if it is an array-like
-    thresholds = xp.astype(thresholds, _max_precision_float_dtype(xp, device))
-    thresholds = xp.concat([xp.asarray([xp.inf], device=device), thresholds])
 
     if fps[-1] <= 0:
         warnings.warn(
