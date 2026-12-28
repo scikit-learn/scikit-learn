@@ -70,6 +70,16 @@ X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=0)
 # The model trained with `alpha=0.5` produces a regression of the median: on
 # average, there should be the same number of target observations above and
 # below the predicted values.
+#
+# We set `min_samples_leaf=40`, a good value for the 5% and 95% levels both
+# theoretically and empirically:
+#
+# - in theory, about 2 of the 40 samples of a leaf are expected below its 5%
+#   quantile (or above its 95% quantile), so the value of the leaf does not only
+#   depend on its most extreme sample;
+# - in practice, leaf sizes around 40 to 80 are typically selected on real-world
+#   datasets when tuning for the narrowest interval with a coverage close to 90%,
+#   for gradient boosting as well as for random forests.
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.metrics import mean_pinball_loss, mean_squared_error
 
@@ -78,8 +88,7 @@ common_params = dict(
     learning_rate=0.05,
     n_estimators=200,
     max_depth=2,
-    min_samples_leaf=9,
-    min_samples_split=9,
+    min_samples_leaf=40,
 )
 for alpha in [0.05, 0.5, 0.95]:
     gbr = GradientBoostingRegressor(loss="quantile", alpha=alpha, **common_params)
@@ -226,7 +235,7 @@ from sklearn.model_selection import HalvingRandomSearchCV
 param_grid = dict(
     learning_rate=[0.05, 0.1, 0.2],
     max_depth=[2, 5, 10],
-    min_samples_leaf=[1, 5, 10, 20],
+    min_samples_leaf=[5, 10, 20, 40],
     min_samples_split=[5, 10, 20, 30, 50],
 )
 neg_mean_pinball_loss_05p_scorer = make_scorer(
@@ -417,10 +426,8 @@ from sklearn.ensemble import RandomForestRegressor
 
 rf_models = {}
 rf_common_params = dict(
-    # With 40 samples per leaf, about 2 samples are expected below the 0.05
-    # quantile and above the 0.95 quantile in each leaf, see the discussion below.
     n_estimators=200,
-    min_samples_leaf=40,
+    min_samples_leaf=40,  # same value as for gradient boosting
     random_state=0,
 )
 for alpha in [0.05, 0.5, 0.95]:
@@ -527,9 +534,14 @@ for max_depth, min_samples_leaf in [(1, 40), (None, 40), (None, 5)]:
 # distribution: with fewer than `1 / min(alpha, 1 - alpha)` samples (20 for
 # `alpha=0.05`/`0.95`), the estimate is close to the most extreme sample of the
 # leaf. Averaging more trees does not remove this bias. Larger leaves reduce it,
-# but they also mix heterogeneous regions of the input space. This value is
-# therefore only a starting point: tune `min_samples_leaf` by cross-validating on
-# the pinball loss for the target quantile level.
+# but they also mix heterogeneous regions of the input space.
 #
-# Gradient boosting is less sensitive to this, because each tree corrects the
-# errors of the previous ones.
+# `min_samples_leaf=40`, i.e. `2 / min(alpha, 1 - alpha)`, is a good compromise
+# both theoretically (about 2 samples of each leaf lie beyond the estimated
+# quantile) and empirically (it is in the range typically selected by tuning on
+# real-world datasets). The best value still depends on the dataset: tune it by
+# cross-validation, looking at both the coverage and the width of the interval.
+#
+# Gradient boosting is less sensitive to the size of the leaves, because each tree
+# corrects the errors of the previous ones. The coverage of its intervals on unseen
+# data mostly depends on the number of trees: it decreases as trees are added.
