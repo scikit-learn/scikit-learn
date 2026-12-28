@@ -3000,3 +3000,24 @@ def test_pipeline_memory_callbacks_second_fit_same_pipeline():
         assert callback.count_hooks("on_fit_task_begin") == n_task_begin - 1
         assert callback.count_hooks("on_fit_task_end") == n_task_end - 1
         assert not hasattr(pipe.named_steps["sc"], "_skl_callbacks")
+
+
+def test_pipeline_set_params_replace_estimator_with_tuple_steps():
+    """Check that Pipeline.set_params replaces estimators when steps is a tuple.
+
+    Non-regression test for:
+    https://github.com/scikit-learn/scikit-learn/issues/35841
+    """
+    est1 = Transf()
+    est2 = FitParamT()
+    pipe = Pipeline((("transf", est1), ("clf", est2)))
+
+    new_clf = FitParamT()
+    pipe.set_params(clf=new_clf, clf__successful=True)
+
+    assert isinstance(pipe.steps, tuple)
+    assert pipe.named_steps["clf"] is new_clf
+    assert pipe.steps[1] == ("clf", new_clf)
+    assert not hasattr(pipe, "clf")
+    assert pipe.named_steps["clf"].successful is True
+

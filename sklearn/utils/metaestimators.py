@@ -61,7 +61,7 @@ class _BaseComposition(BaseEstimator, metaclass=ABCMeta):
             setattr(self, attr, params.pop(attr))
         # 2. Replace individual estimators by name
         items = getattr(self, attr)
-        if isinstance(items, list) and items:
+        if isinstance(items, (list, tuple)) and items:
             # Get item names used to identify valid names in params
             # `zip` raises a TypeError when `items` does not contains
             # elements of length 2
@@ -77,11 +77,14 @@ class _BaseComposition(BaseEstimator, metaclass=ABCMeta):
 
     def _replace_estimator(self, attr, name, new_val):
         # assumes `name` is a valid estimator name
-        new_estimators = list(getattr(self, attr))
+        old_estimators = getattr(self, attr)
+        new_estimators = list(old_estimators)
         for i, (estimator_name, _) in enumerate(new_estimators):
             if estimator_name == name:
                 new_estimators[i] = (name, new_val)
                 break
+        if isinstance(old_estimators, tuple):
+            new_estimators = tuple(new_estimators)
         setattr(self, attr, new_estimators)
 
     def _validate_names(self, names):
