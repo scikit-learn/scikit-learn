@@ -712,6 +712,9 @@ def _kmeans_single_elkan(
     strict_convergence = False
 
     for i in range(max_iter):
+        had_empty_clusters = i > 0 and np.any(
+            np.bincount(labels, minlength=n_clusters) == 0
+        )
         elkan_iter(
             X,
             sample_weight,
@@ -740,22 +743,21 @@ def _kmeans_single_elkan(
 
         centers, centers_new = centers_new, centers
 
-        if np.array_equal(labels, labels_old):
+        center_shift_tot = (center_shift**2).sum()
+        if np.array_equal(labels, labels_old) and not had_empty_clusters:
             # First check the labels for strict convergence.
             if verbose:
                 print(f"Converged at iteration {i}: strict convergence.")
             strict_convergence = True
             break
-        else:
+        elif center_shift_tot <= tol:
             # No strict convergence, check for tol based convergence.
-            center_shift_tot = (center_shift**2).sum()
-            if center_shift_tot <= tol:
-                if verbose:
-                    print(
-                        f"Converged at iteration {i}: center shift "
-                        f"{center_shift_tot} within tolerance {tol}."
-                    )
-                break
+            if verbose:
+                print(
+                    f"Converged at iteration {i}: center shift "
+                    f"{center_shift_tot} within tolerance {tol}."
+                )
+            break
 
         labels_old[:] = labels
 
@@ -861,6 +863,9 @@ def _kmeans_single_lloyd(
     strict_convergence = False
 
     for i in range(max_iter):
+        had_empty_clusters = i > 0 and np.any(
+            np.bincount(labels, minlength=n_clusters) == 0
+        )
         lloyd_iter(
             X,
             sample_weight,
@@ -878,22 +883,21 @@ def _kmeans_single_lloyd(
 
         centers, centers_new = centers_new, centers
 
-        if np.array_equal(labels, labels_old):
+        center_shift_tot = (center_shift**2).sum()
+        if np.array_equal(labels, labels_old) and not had_empty_clusters:
             # First check the labels for strict convergence.
             if verbose:
                 print(f"Converged at iteration {i}: strict convergence.")
             strict_convergence = True
             break
-        else:
+        elif center_shift_tot <= tol:
             # No strict convergence, check for tol based convergence.
-            center_shift_tot = (center_shift**2).sum()
-            if center_shift_tot <= tol:
-                if verbose:
-                    print(
-                        f"Converged at iteration {i}: center shift "
-                        f"{center_shift_tot} within tolerance {tol}."
-                    )
-                break
+            if verbose:
+                print(
+                    f"Converged at iteration {i}: center shift "
+                    f"{center_shift_tot} within tolerance {tol}."
+                )
+            break
 
         labels_old[:] = labels
 
