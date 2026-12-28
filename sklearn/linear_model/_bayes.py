@@ -170,6 +170,11 @@ class BayesianRidge(RegressorMixin, LinearModel):
     >>> coef_std = np.sqrt(clf.sigma_.diagonal())
     >>> coef_std.round(3)
     array([0.5, 0.5])
+
+    When the two feature values are equal, the prediction depends on the sum
+    of their coefficients. The negative off-diagonal entries of ``sigma_``
+    reflect that one coefficient can increase as the other decreases by the
+    same amount without changing the prediction.
     """
 
     _parameter_constraints: dict = {
