@@ -71,7 +71,7 @@ def _mean_local_effect_per_bin(local_effects, bins, n_bins):
     several local effects. This function returns, for each bin, the mean of those
     local effects: the sum of the local effects in bin `k` divided by the number
     of samples in bin `k`, as in the ALE estimator of Apley and Zhu (2020), Eq. 15.
-    The caller then accumulates these means over the bins.
+    Subsequent functions then accumulate these means over the bins.
 
     For bins with no samples, it returns 0.
 
@@ -93,8 +93,8 @@ def _mean_local_effect_per_bin(local_effects, bins, n_bins):
         Mean local effect in each bin, for each output.
 
     bin_n_samples : ndarray of shape (n_bins,)
-        Number of samples in each bin. It is used by the caller to center the
-        effects.
+        Number of samples in each bin. It is used by subsequent functions to center
+        the effects.
     """
     # The number of samples per bin
     bin_n_samples = np.bincount(bins, minlength=n_bins)
