@@ -3236,11 +3236,11 @@ def test_fit_categorical_with_monotonic_constraint(Tree):
 
 @pytest.mark.parametrize("criterion", ["absolute_error", "quantile"])
 def test_fit_categorical_with_quantile_based_splits(criterion):
-    # Non-regression test: the best splitter's categorical split-finding
-    # algorithm is not valid for criterion="absolute_error" (see gh-34578), nor
-    # for criterion="quantile" which relies on the same split-finding logic, so
-    # it should be rejected rather than silently return a possibly suboptimal
-    # split.
+    """Check that categorical features are rejected for quantile-based criteria.
+
+    The best splitter only tries splits along the categories sorted by their mean
+    target. For these criteria, this can miss the best split.
+    """
     X = np.array([[0.0], [1.0], [0.0], [1.0]], dtype=np.float64)
     y = np.array([0.0, 1.0, 0.0, 1.0])
 
