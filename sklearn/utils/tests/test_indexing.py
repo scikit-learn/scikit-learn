@@ -440,8 +440,8 @@ def test_safe_indexing_2d_scalar_axis_1(array_kwargs, expected_output_kwargs, in
     else:
         subset = safe_indexing(array, indices, axis=1)
         expected_output = [3, 6, 9]
-        if expected_output_kwargs.get("sparse_container") is not None:
-            # sparse matrix are keeping the 2D shape
+        if expected_output_kwargs.get("sparse_container") == "matrix":
+            # sparse matrix keeps the 2D shape (3, 1)
             expected_output = [[3], [6], [9]]
         expected_array = _convert_container(expected_output, **expected_output_kwargs)
         assert_allclose_dense_sparse(subset, expected_array)
@@ -611,12 +611,12 @@ def test_get_column_indices_pandas_nonunique_columns_error(key):
 
 
 @pytest.mark.parametrize(
-    "constructor_name", ["array", "sparse", "pandas", "pyarrow", "polars"]
+    "array_kwargs", _convert_container_kwargs("array", "dataframe", include_sparse=True)
 )
-def test_get_column_indices_dataframes(constructor_name):
+def test_get_column_indices_dataframes(array_kwargs):
     """Check _get_column_indices for edge cases with 2d input X."""
     df = _convert_container(
-        [[1, 2, 3], [4, 5, 6]], constructor_name, column_names=["a", "b", "c"]
+        [[1, 2, 3], [4, 5, 6]], column_names=["a", "b", "c"], **array_kwargs
     )
 
     key_results = [
@@ -632,13 +632,13 @@ def test_get_column_indices_dataframes(constructor_name):
     ]
     msg = "Specifying the columns using strings is only supported for dataframes"
     for key, result, use_names in key_results:
-        if constructor_name in ("array", "sparse") and use_names:
+        if array_kwargs["constructor_type"] == "array" and use_names:
             with pytest.raises(ValueError, match=msg):
                 _get_column_indices(df, key)
         else:
             assert _get_column_indices(df, key) == result
 
-    if constructor_name not in ("array", "sparse"):
+    if array_kwargs["constructor_type"] != "array":
         msg = r"Some column names are not columns of the dataframe: \{'not_a_column'\}"
         with pytest.raises(ValueError, match=msg):
             _get_column_indices(df, ["not_a_column"])

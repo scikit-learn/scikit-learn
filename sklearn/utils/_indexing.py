@@ -142,13 +142,7 @@ def _determine_key_type(key, accept_slice=True):
         "allowed"
     )
 
-    dtype_to_str = {
-        int: "int",
-        str: "str",
-        bool: "bool",
-        np.bool_: "bool",
-        np.str_: "str",
-    }
+    dtype_to_str = {int: "int", str: "str", bool: "bool", np.bool_: "bool"}
     array_dtype_to_str = {
         "i": "int",
         "u": "int",

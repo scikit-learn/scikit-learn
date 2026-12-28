@@ -832,18 +832,15 @@ def test_y_as_list():
     assert hasattr(grid_search, "cv_results_")
 
 
-@pytest.mark.parametrize(
-    ["input_type", "target_type"],
-    [
-        ("pandas", "series"),
-        ("polars", "polars_series"),
-        ("pyarrow", "pyarrow_array"),
-    ],
-)
-def test_dataframe_input(input_type, target_type):
+@pytest.mark.parametrize("constructor_lib", ["pandas", "polars", "pyarrow"])
+def test_dataframe_input(constructor_lib):
     # check cross_val_score doesn't destroy dataframes
-    X = _convert_container(np.arange(100).reshape(10, 10), input_type)
-    y = _convert_container(np.array([0] * 5 + [1] * 5), target_type)
+    X = _convert_container(
+        np.arange(100).reshape(10, 10), "dataframe", constructor_lib=constructor_lib
+    )
+    y = _convert_container(
+        np.array([0] * 5 + [1] * 5), "series", constructor_lib=constructor_lib
+    )
     input_type = type(X)
     target_type = type(y)
 

@@ -94,11 +94,19 @@ def test_get_namespace_ndarray_or_similar_default_with_dispatch(X):
 
 
 @skip_if_array_api_compat_not_configured
-@pytest.mark.parametrize("constructor_name", ["pyarrow", "pandas", "polars", "series"])
-def test_get_namespace_df_with_dispatch(constructor_name):
+@pytest.mark.parametrize(
+    "constructor_type, constructor_lib",
+    [
+        ("dataframe", "pyarrow"),
+        ("dataframe", "pandas"),
+        ("dataframe", "polars"),
+        ("series", "pandas"),
+    ],
+)
+def test_get_namespace_df_with_dispatch(constructor_type, constructor_lib):
     """Test get_namespace on dataframes and series."""
-
-    df = _convert_container([[1, 4, 2], [3, 3, 6]], constructor_name)
+    data = [1, 4, 2] if constructor_type == "series" else [[1, 4, 2], [3, 3, 6]]
+    df = _convert_container(data, constructor_type, constructor_lib=constructor_lib)
     with config_context(array_api_dispatch=True):
         xp_out, is_array_api_compliant = get_namespace(df)
         assert not is_array_api_compliant

@@ -27,6 +27,7 @@ from itertools import chain, groupby
 from subprocess import STDOUT, CalledProcessError, TimeoutExpired, check_output
 
 import joblib
+import narwhals.stable.v2 as nw
 import numpy as np
 import scipy as sp
 from numpy.exceptions import VisibleDeprecationWarning
@@ -50,23 +51,13 @@ from sklearn.utils._array_api import (
     _check_array_api_dispatch,
     _max_precision_float_dtype,
 )
+from sklearn.utils._dataframe import is_df_or_series
 from sklearn.utils.fixes import (
     _IS_32BIT,
     _IS_WASM,
     _in_unstable_openblas_configuration,
-    parse_version,
-    sp_version,
 )
 from sklearn.utils.multiclass import check_classification_targets
-from sklearn.utils._dataframe import (
-    is_pandas_df_or_series as _is_pandas_df_or_series,
-)
-from sklearn.utils._dataframe import (
-    is_polars_df_or_series as _is_polars_df_or_series,
-)
-from sklearn.utils._dataframe import (
-    is_pyarrow_data as _is_pyarrow_data,
-)
 from sklearn.utils.validation import check_array, check_is_fitted, check_X_y
 
 __all__ = [
@@ -1042,7 +1033,7 @@ def _convert_container(
 
         - `None` returns a dense numpy array
         - "matrix" returns a sparse matrix
-        - "array" returns a sparse array and skip test if scipy < 1.8
+        - "array" returns a sparse array
 
     sparse_format : {"csc", "csr"}, default="csr"
         The sparse format to use. Only applies when `constructor_type` is "array" and
@@ -1072,27 +1063,24 @@ def _convert_container(
     -------
     converted_container
     """
-    if sp.sparse.issparse(container) and not (
-        constructor_type == "array" and sparse_container is not None
-    ):
-        # If the container is sparse but the target is not sparse, convert to dense
-        # array in the first place; otherwise `np.asarray` may complain
-        container = container.toarray()
-
     if constructor_type == "list":
-        return np.asarray(container, dtype=dtype).tolist()
+        if dtype is None and isinstance(container, (list, tuple)):
+            return list(container)
+        return _to_numpy(container, dtype=dtype).tolist()
 
     if constructor_type == "tuple":
-        return tuple(np.asarray(container, dtype=dtype).tolist())
+        if dtype is None and isinstance(container, (list, tuple)):
+            return tuple(container)
+        return tuple(_to_numpy(container, dtype=dtype).tolist())
 
     if constructor_type == "slice":
-        container = np.asarray(container, dtype=dtype)
+        container = _to_numpy(container, dtype=dtype)
         if container.shape != (2,):
             raise ValueError(
                 "Only 1D containers with exactly 2 elements can be converted to slice; "
                 f"got shape {container.shape} instead"
             )
-        return slice(container[0], container[1])
+        return slice(*container.tolist())
 
     if constructor_type == "array":
         return _convert_container_to_array(
@@ -1128,22 +1116,59 @@ def _convert_container(
             minversion,
         )
 
+    raise ValueError(f"Unknown {constructor_type=}.")
+
+
+def _container_shape(container):
+    """Return the shape of `container` without coercing mixed-type Python sequences."""
+    if hasattr(container, "shape"):
+        return container.shape
+    return np.asarray(container, dtype=object).shape
+
+
+def _to_numpy(container, dtype=None):
+    """Convert any supported container (sparse, dataframe, series, array-like)
+    to a NumPy ndarray.
+    """
+    if sp.sparse.issparse(container):
+        container = container.toarray()
+    elif nw.dependencies.is_into_dataframe(container) or nw.dependencies.is_into_series(
+        container
+    ):
+        container = nw.from_native(container, allow_series=True).to_numpy()
+    elif is_df_or_series(container):
+        # e.g. pyarrow.Array (which is not directly wrapped by narwhals)
+        container = container.to_numpy()
+    return np.asarray(container, dtype=dtype)
+
+
+def _normalize_numpy_dtype(dtype):
+    """Convert polars/pyarrow dtype objects to an equivalent NumPy dtype."""
+    if dtype is None:
+        return None
+    if hasattr(dtype, "to_pandas_dtype"):
+        # pyarrow.DataType
+        return dtype.to_pandas_dtype()
+    pl = sys.modules.get("polars")
+    if pl is not None and (
+        isinstance(dtype, pl.DataType)
+        or (isinstance(dtype, type) and issubclass(dtype, pl.DataType))
+    ):
+        return pl.Series([], dtype=dtype).to_numpy().dtype
+    return dtype
+
 
 def _convert_container_to_array(container, dtype, sparse_container, sparse_format):
     """Helper for `_convert_container` when `constructor_type` is "array"."""
     if sparse_container is None:
-        # Convert to dense numpy array
-        return np.asarray(container, dtype=dtype)
-
-    if sp_version < parse_version("1.8") and sparse_container == "array":
-        pytest.skip("Sparse arrays require scipy >= 1.8")
+        return _to_numpy(container, dtype=dtype)
 
     if not sp.sparse.issparse(container):
         # For scipy >= 1.13, sparse array constructed from 1d array may be
         # 1d or raise an exception. To avoid this, we make sure that the
         # input container is 2d. For more details, see
         # https://github.com/scipy/scipy/pull/18530#issuecomment-1878005149
-        container = np.atleast_2d(container)
+        container = np.atleast_2d(_to_numpy(container))
 
     supported_sparse_containers = ("matrix", "array")
     if sparse_container not in supported_sparse_containers:
@@ -1174,113 +1199,80 @@ def _convert_container_to_dataframe(
     if constructor_lib not in ("pandas", "polars", "pyarrow"):
         raise ValueError(f"{constructor_lib=} is incompatible with dataframe")
 
-    container_lib = None  # None if not dataframe, otherwise the library
-    if _is_pandas_df_or_series(container):
-        container_lib = "pandas"
-    elif _is_polars_df_or_series(container):
-        container_lib = "polars"
-    elif _is_pyarrow_data(container):
-        container_lib = "pyarrow"
+    lib = pytest.importorskip(constructor_lib, minversion=minversion)
+
+    if nw.dependencies.is_into_dataframe(container):
+        ndf = nw.from_native(container)
+        data = ndf.to_dict(as_series=False)
+        if column_names is not None and constructor_lib != "pandas":
+            names = list(column_names)
+        elif constructor_lib != "pandas":
+            names = [str(col) for col in ndf.columns]
+        else:
+            names = ndf.columns
+
+        if dtype is not None and constructor_lib != "pandas":
+            np_dtype = _normalize_numpy_dtype(dtype)
+            data = {
+                name: np.asarray(vals, dtype=np_dtype)
+                for name, vals in zip(names, data.values())
+            }
+            schema = None
+        else:
+            data = dict(zip(names, data.values()))
+            schema = dict(zip(names, ndf.schema.values()))
+
+        out = nw.from_dict(data, schema=schema, backend=constructor_lib)
+        if constructor_lib == "pandas":
+            df = out.to_native()
+            if dtype is not None:
+                df = df.astype(dtype)
+            if column_names is not None:
+                df.columns = column_names
+            if categorical_feature_names is not None:
+                for col_name in categorical_feature_names:
+                    df[col_name] = df[col_name].astype("category")
+            return df
     else:
-        # Non-dataframe containers are converted to numpy array first
-        container = np.asarray(container)
+        if (
+            sp.sparse.issparse(container)
+            or nw.dependencies.is_into_series(container)
+            or is_df_or_series(container)
+        ):
+            container = _to_numpy(container)
 
-    if len(container.shape) != 2:
-        raise ValueError(
-            "Only 2D containers can be converted to dataframe; got shape "
-            f"{container.shape} instead"
+        shape = _container_shape(container)
+        if len(shape) != 2:
+            raise ValueError(
+                "Only 2D containers can be converted to dataframe; got shape "
+                f"{shape} instead"
+            )
+        if constructor_lib == "pandas":
+            df = lib.DataFrame(container, columns=column_names, dtype=dtype)
+            if categorical_feature_names is not None:
+                for col_name in categorical_feature_names:
+                    df[col_name] = df[col_name].astype("category")
+            return df
+
+        if dtype is None and isinstance(container, (list, tuple)):
+            names = (
+                list(column_names)
+                if column_names is not None
+                else [f"column_{i}" for i in range(shape[1])]
+            )
+            data = {name: [row[i] for row in container] for i, name in enumerate(names)}
+            out = nw.from_dict(data, backend=constructor_lib)
+        else:
+            arr = _to_numpy(container, dtype=_normalize_numpy_dtype(dtype))
+            schema = list(column_names) if column_names is not None else None
+            out = nw.from_numpy(arr, schema=schema, backend=constructor_lib)
+
+    if categorical_feature_names is not None:
+        out = out.with_columns(
+            nw.col(col_name).cast(nw.Categorical)
+            for col_name in categorical_feature_names
         )
-
-    if constructor_lib == "pandas":
-        pd = pytest.importorskip("pandas", minversion=minversion)
-
-        # Convert to pandas DataFrame with the specified dtype and column names (if any)
-        if container_lib is not None:
-            if container_lib == "polars":
-                # Polars df.to_pandas() requires pyarrow to be installed
-                container = pd.DataFrame(
-                    {column: container[column] for column in container.columns}
-                )
-            elif container_lib == "pyarrow":
-                container = container.to_pandas()
-
-            if dtype is not None:
-                container = container.astype(dtype)
-            if column_names is not None:
-                container.columns = column_names
-        else:
-            container = pd.DataFrame(container, columns=column_names, dtype=dtype)
-
-        # Deal with categorical feature names
-        if categorical_feature_names is not None:
-            for col_name in categorical_feature_names:
-                container[col_name] = container[col_name].astype("category")
-        return container
-
-    if constructor_lib == "polars":
-        pl = pytest.importorskip("polars", minversion=minversion)
-
-        # Convert to polars DataFrame with the specified dtype and column names (if any)
-        if container_lib is not None:
-            if container_lib == "pandas":
-                container = pl.from_pandas(container)
-            elif container_lib == "pyarrow":
-                container = pl.from_arrow(container)
-            if dtype is not None:
-                container = container.cast(dtype)
-            if column_names is not None:
-                container.columns = column_names
-        else:
-            schema = None
-            if dtype is not None:
-                if column_names is None:
-                    column_names = (f"col{i}" for i in range(container.shape[1]))
-                schema = {name: dtype for name in column_names}
-            elif column_names is not None:
-                schema = column_names
-            container = pl.DataFrame(container, schema=schema, orient="row")
-
-        # Deal with categorical feature names
-        if categorical_feature_names is not None:
-            container = container.with_columns(
-                pl.col(col_name).cast(pl.Categorical)
-                for col_name in categorical_feature_names
-            )
-        return container
-
-    if constructor_lib == "pyarrow":
-        pa = pytest.importorskip("pyarrow", minversion=minversion)
-
-        # Convert to pyarrow Table with the specified dtype and column names (if any)
-        if container_lib is not None:
-            if container_lib == "pandas":
-                container = pa.Table.from_pandas(container)
-            elif container_lib == "polars":
-                container = container.to_arrow()
-            if dtype is not None:
-                container = container.cast(
-                    pa.schema([field.with_type(dtype) for field in container.schema])
-                )
-            if column_names is not None:
-                container = container.rename_columns(column_names)
-        else:
-            if column_names is None:
-                column_names = [f"col{i}" for i in range(container.shape[1])]
-            schema = None
-            if dtype is not None:
-                schema = pa.schema({name: dtype for name in column_names})
-            container = pa.Table.from_pydict(
-                {name: container[:, i] for i, name in enumerate(column_names)},
-                schema=schema,
-            )
-
-        # Deal with categorical feature names
-        if categorical_feature_names is not None:
-            for col_name in categorical_feature_names:
-                col_idx = container.schema.get_field_index(col_name)
-                col_encoded = container.column(col_name).dictionary_encode()
-                container = container.set_column(col_idx, col_name, col_encoded)
-        return container
+    return out.to_native()
 
 
 def _convert_container_to_series(container, dtype, constructor_lib, minversion):
@@ -1288,61 +1280,25 @@ def _convert_container_to_series(container, dtype, constructor_lib, minversion):
     if constructor_lib not in ("pandas", "polars", "pyarrow"):
         raise ValueError(f"{constructor_lib=} is incompatible with series")
 
-    container_lib = None  # None if not series, otherwise the library
-    if _is_pandas_df_or_series(container):
-        container_lib = "pandas"
-    elif _is_polars_df_or_series(container):
-        container_lib = "polars"
-    elif _is_pyarrow_data(container):
-        container_lib = "pyarrow"
-    else:
-        # Non-series containers are converted to numpy array first
-        container = np.asarray(container)
+    lib = pytest.importorskip(constructor_lib, minversion=minversion)
+    if (
+        sp.sparse.issparse(container)
+        or nw.dependencies.is_into_dataframe(container)
+        or nw.dependencies.is_into_series(container)
+        or is_df_or_series(container)
+    ):
+        container = _to_numpy(container)
 
-    if len(container.shape) != 1:
+    shape = _container_shape(container)
+    if len(shape) != 1:
         raise ValueError(
-            f"Only 1D containers can be converted to series; got shape "
-            f"{container.shape} instead"
+            f"Only 1D containers can be converted to series; got shape {shape} instead"
         )
-
     if constructor_lib == "pandas":
-        pd = pytest.importorskip("pandas", minversion=minversion)
-        if container_lib is not None:
-            if container_lib == "polars":
-                container = pd.Series(container.to_numpy())
-            elif container_lib == "pyarrow":
-                container = container.to_pandas()
-            if dtype is not None:
-                container = container.astype(dtype)
-        else:
-            container = pd.Series(container, dtype=dtype)
-        return container
-
-    if constructor_lib == "polars":
-        pl = pytest.importorskip("polars", minversion=minversion)
-        if container_lib is not None:
-            if container_lib == "pandas":
-                container = pl.from_pandas(container)
-            elif container_lib == "pyarrow":
-                container = pl.from_arrow(container)
-            if dtype is not None:
-                container = container.cast(dtype)
-        else:
-            container = pl.Series(container, dtype=dtype)
-        return container
-
-    if constructor_lib == "pyarrow":
-        pa = pytest.importorskip("pyarrow", minversion=minversion)
-        if container_lib is not None:
-            if container_lib == "pandas":
-                container = pa.Array.from_pandas(container)
-            elif container_lib == "polars":
-                container = container.to_arrow()
-            if dtype is not None:
-                container = container.cast(dtype)
-        else:
-            container = pa.array(container, type=dtype)
-        return container
+        return lib.Series(container, dtype=dtype)
+    arr = _to_numpy(container, dtype=_normalize_numpy_dtype(dtype))
+    series = nw.new_series("", arr, backend=constructor_lib).to_native()
+    return series.combine_chunks() if constructor_lib == "pyarrow" else series
 
 
 def _convert_container_to_index(container, dtype, constructor_lib, minversion):
@@ -1350,11 +1306,18 @@ def _convert_container_to_index(container, dtype, constructor_lib, minversion):
     if constructor_lib != "pandas":
         raise ValueError(f"{constructor_lib=} is incompatible with index")
 
-    container = np.asarray(container)
-    if len(container.shape) != 1:
+    if (
+        sp.sparse.issparse(container)
+        or nw.dependencies.is_into_dataframe(container)
+        or nw.dependencies.is_into_series(container)
+        or is_df_or_series(container)
+    ):
+        container = _to_numpy(container)
+
+    shape = _container_shape(container)
+    if len(shape) != 1:
         raise ValueError(
-            f"Only 1D containers can be converted to index; got shape "
-            f"{container.shape} instead"
+            f"Only 1D containers can be converted to index; got shape {shape} instead"
         )
 
     pd = pytest.importorskip("pandas", minversion=minversion)

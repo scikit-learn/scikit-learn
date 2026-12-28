@@ -18,6 +18,7 @@ from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline, make_union
 from sklearn.random_projection import _sparse_random_matrix
 from sklearn.utils._testing import (
+    _convert_container,
     assert_allclose,
     assert_allclose_dense_sparse,
     assert_array_almost_equal,
@@ -29,7 +30,6 @@ from sklearn.utils.fixes import (
     CSC_CONTAINERS,
     CSR_CONTAINERS,
     LIL_CONTAINERS,
-    SCIPY_VERSION_BELOW_1_12,
 )
 
 # For tests with data that contains features without any observed values.
@@ -287,12 +287,12 @@ def test_imputation_mean_median_error_invalid_type(strategy, dtype):
 
 
 @pytest.mark.parametrize("strategy", ["mean", "median"])
-@pytest.mark.parametrize("constructor_name", ["list", "pandas"])
+@pytest.mark.parametrize("constructor_type", ["list", "dataframe"])
 def test_imputation_mean_median_error_invalid_type_list_pandas(
-    strategy, constructor_name
+    strategy, constructor_type
 ):
     X = [["a", "b", 3], [4, "e", 6], ["g", "h", 9]]
-    X = _convert_container(X, constructor_name)
+    X = _convert_container(X, constructor_type)
     msg = "non-numeric data:\ncould not convert string to float:"
     with pytest.raises(ValueError, match=msg):
         imputer = SimpleImputer(strategy=strategy)

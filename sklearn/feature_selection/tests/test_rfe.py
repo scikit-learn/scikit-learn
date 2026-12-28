@@ -797,7 +797,10 @@ def test_rfe_dataframe_preservation(dataframe_format, rfe):
     iris = load_iris()
     feature_names = [f"feat_{i}" for i in range(iris.data.shape[1])]
     X = _convert_container(
-        iris.data, constructor_name=dataframe_format, column_names=feature_names
+        iris.data,
+        "dataframe",
+        constructor_lib=dataframe_format,
+        column_names=feature_names,
     )
     y = iris.target
 

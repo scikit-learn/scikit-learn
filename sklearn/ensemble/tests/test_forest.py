@@ -45,6 +45,7 @@ from sklearn.model_selection import GridSearchCV, cross_val_score, train_test_sp
 from sklearn.svm import LinearSVC
 from sklearn.tree._classes import SPARSE_SPLITTERS
 from sklearn.utils._testing import (
+    _convert_container,
     assert_allclose,
     assert_almost_equal,
     assert_array_almost_equal,
@@ -1959,8 +1960,8 @@ def test_fit_categorical_raw_labels_are_reencoded(name):
 
 
 @pytest.mark.parametrize("name", FOREST_CLASSIFIERS_REGRESSORS)
-@pytest.mark.parametrize("constructor_name", ["pandas", "polars"])
-def test_categorical_from_dtype_propagated_to_trees(name, constructor_name):
+@pytest.mark.parametrize("constructor_lib", ["pandas", "polars"])
+def test_categorical_from_dtype_propagated_to_trees(name, constructor_lib):
     """``categorical_features="from_dtype"`` must survive down to each tree.
 
     Trees only ever see the forest's already-encoded ndarray, so
@@ -1968,13 +1969,14 @@ def test_categorical_from_dtype_propagated_to_trees(name, constructor_name):
     original dataframe dtypes and would silently resolve to "no categorical
     features" unless the forest passes the resolved bool mask.
     """
-    pytest.importorskip(constructor_name)
+    pytest.importorskip(constructor_lib)
     Forest = FOREST_CLASSIFIERS_REGRESSORS[name]
     X = _convert_container(
         np.array(
             [[0.0, "low"], [1.0, "high"], [2.0, "low"], [3.0, "high"]], dtype=object
         ),
-        constructor_name,
+        "dataframe",
+        constructor_lib=constructor_lib,
         column_names=["f_num", "f_cat"],
         dtype=object,
         categorical_feature_names=["f_cat"],

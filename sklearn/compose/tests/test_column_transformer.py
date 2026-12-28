@@ -316,7 +316,11 @@ def test_column_transformer_dataframe(constructor_lib):
         def transform(self, X, y=None):
             assert isinstance(X, self.expected_type_transform)
             if len(X.shape) < 2:
-                X = _convert_container(X, constructor_name)
+                X = _convert_container(
+                    np.asarray(X)[:, None],
+                    "dataframe",
+                    constructor_lib=constructor_lib,
+                )
             return X
 
     ct = ColumnTransformer(
@@ -531,10 +535,20 @@ def test_column_transformer_list():
 
 
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
-@pytest.mark.parametrize("constructor_name", ["array", "pandas", "polars"])
-def test_column_transformer_sparse_stacking(csr_container, constructor_name):
+@pytest.mark.parametrize(
+    "constructor_type, constructor_lib",
+    [("array", "pandas"), ("dataframe", "pandas"), ("dataframe", "polars")],
+)
+def test_column_transformer_sparse_stacking(
+    csr_container, constructor_type, constructor_lib
+):
     X = np.array([[0, 1, 2], [2, 4, 6]]).T
-    X = _convert_container(X, constructor_name, column_names=["first", "second"])
+    X = _convert_container(
+        X,
+        constructor_type,
+        constructor_lib=constructor_lib,
+        column_names=["first", "second"],
+    )
 
     col_trans = ColumnTransformer(
         [("trans1", Trans(), [0]), ("trans2", SparseMatrixTrans(csr_container), 1)],

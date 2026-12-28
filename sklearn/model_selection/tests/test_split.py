@@ -1478,10 +1478,10 @@ def test_train_test_split_32bit_overflow():
     assert y_train.size + y_test.size == big_number
 
 
-@pytest.mark.parametrize("input_type", ["pandas", "polars", "pyarrow"])
-def test_train_test_split_dataframe(input_type):
-    # check train_test_split doesn't destroy pandas dataframe
-    X_df = _convert_container(X, input_type)
+@pytest.mark.parametrize("constructor_lib", ["pandas", "polars", "pyarrow"])
+def test_train_test_split_dataframe(constructor_lib):
+    # check train_test_split doesn't destroy dataframes
+    X_df = _convert_container(X[:, None], "dataframe", constructor_lib=constructor_lib)
     input_type = type(X_df)
 
     X_train, X_test = train_test_split(X_df)

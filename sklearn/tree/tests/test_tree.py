@@ -3335,21 +3335,21 @@ def test_categorical_preprocessor_nullable_numerical_feature(Tree):
 
 @pytest.mark.parametrize("Tree", [DecisionTreeClassifier, DecisionTreeRegressor])
 @pytest.mark.parametrize(
-    "constructor_name, categorical_features",
+    "constructor_type, constructor_lib, categorical_features",
     [
-        ("array", [1]),
-        ("pandas", ["f_cat"]),
-        ("pandas", "from_dtype"),
-        ("polars", ["f_cat"]),
-        ("polars", "from_dtype"),
+        ("array", "pandas", [1]),
+        ("dataframe", "pandas", ["f_cat"]),
+        ("dataframe", "pandas", "from_dtype"),
+        ("dataframe", "polars", ["f_cat"]),
+        ("dataframe", "polars", "from_dtype"),
     ],
 )
 def test_categorical_features_mixed_containers(
-    Tree, constructor_name, categorical_features
+    Tree, constructor_type, constructor_lib, categorical_features
 ):
     """Check categorical feature detection with mixed array and dataframe inputs."""
-    if constructor_name != "array":
-        pytest.importorskip(constructor_name)
+    if constructor_type != "array":
+        pytest.importorskip(constructor_lib)
     X = np.array(
         [
             [0.0, "low"],
@@ -3361,7 +3361,8 @@ def test_categorical_features_mixed_containers(
     )
     X = _convert_container(
         X,
-        constructor_name,
+        constructor_type,
+        constructor_lib=constructor_lib,
         column_names=["f_num", "f_cat"],
         dtype=object,
         categorical_feature_names=["f_cat"],
@@ -3370,7 +3371,7 @@ def test_categorical_features_mixed_containers(
 
     est = Tree(categorical_features=categorical_features, random_state=0).fit(X, y)
 
-    if constructor_name == "array":
+    if constructor_type == "array":
         assert not hasattr(est, "feature_names_in_")
     else:
         assert_array_equal(est.feature_names_in_, ["f_num", "f_cat"])

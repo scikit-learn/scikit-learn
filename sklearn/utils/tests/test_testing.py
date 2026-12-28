@@ -5,7 +5,6 @@ import warnings
 
 import numpy as np
 import pytest
-from scipy import sparse
 
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.tree import DecisionTreeClassifier
@@ -32,7 +31,6 @@ from sklearn.utils.fixes import (
     CSC_CONTAINERS,
     CSR_CONTAINERS,
     _sparse_diags_array,
-    _sparse_random_array,
 )
 from sklearn.utils.metaestimators import available_if
 
@@ -1394,7 +1392,6 @@ def test_assert_run_python_script_without_output():
         match="output was not supposed to match.+got.+something to stderr",
     ):
         assert_run_python_script_without_output(code, pattern="to.+stderr")
-
 
 
 def check_warnings_as_errors(warning_info, warnings_as_errors):
