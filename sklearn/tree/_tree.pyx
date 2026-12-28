@@ -663,8 +663,6 @@ cdef class BestFirstTreeBuilder(TreeBuilder):
         res.impurity = parent_record.impurity
         res.lower_bound = parent_record.lower_bound
         res.upper_bound = parent_record.upper_bound
-        res.middle_value = splitter.criterion.middle_value()
-
         if not is_leaf:
             # is split node
             res.pos = split.pos
@@ -672,7 +670,9 @@ cdef class BestFirstTreeBuilder(TreeBuilder):
             res.improvement = split.improvement
             res.impurity_left = split.impurity_left
             res.impurity_right = split.impurity_right
-
+            # ``middle_value`` is only meaningful for split nodes; computing it
+            # for leaves (e.g. MAE) reads out of bounds.
+            res.middle_value = splitter.criterion.middle_value()
         else:
             # is leaf => 0 improvement
             res.pos = end
@@ -680,6 +680,7 @@ cdef class BestFirstTreeBuilder(TreeBuilder):
             res.improvement = 0.0
             res.impurity_left = parent_record.impurity
             res.impurity_right = parent_record.impurity
+            res.middle_value = 0.0
 
         return 0
 
