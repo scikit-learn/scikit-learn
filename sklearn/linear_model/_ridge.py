@@ -950,14 +950,15 @@ class _BaseRidge(LinearModel, metaclass=ABCMeta):
                 )
             if self.solver in ["lsqr", "lbfgs"]:
                 solver = self.solver
-            elif self.solver == "sag" and self.max_iter is None and self.tol > 1e-4:
-                warnings.warn(
-                    '"sag" solver requires many iterations to fit '
-                    "an intercept with sparse inputs. Either set the "
-                    'solver to "auto" or "sparse_cg", or set a low '
-                    '"tol" and a high "max_iter" (especially if inputs are '
-                    "not standardized)."
-                )
+            elif self.solver == "sag":
+                if self.max_iter is None and self.tol > 1e-4:
+                    warnings.warn(
+                        '"sag" solver requires many iterations to fit '
+                        "an intercept with sparse inputs. Either set the "
+                        'solver to "auto" or "sparse_cg", or set a low '
+                        '"tol" and a high "max_iter" (especially if inputs are '
+                        "not standardized)."
+                    )
                 solver = "sag"
             else:
                 solver = "sparse_cg"
