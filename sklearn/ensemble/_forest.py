@@ -1734,20 +1734,14 @@ class RandomForestRegressor(ForestRegressor):
         The quantile to predict when ``criterion="quantile"``. It must be strictly
         between 0 and 1.
 
-        As a rule of thumb, use ``min_samples_leaf >= 1 / min(quantile, 1 -
-        quantile)`` otherwise quantile estimates are likely to be biased.
-
-        Beyond that, calibration of the predicted quantile is sensitive to the
-        tree-growth parameters (``max_depth``, ``min_samples_leaf``, etc.),
-        especially for quantiles far from 0.5; see
+        For quantiles far from 0.5, small leaves (especially leaves smaller than
+        ``1 / min(quantile, 1 - quantile)``) bias the predictions towards the
+        center of the distribution. See
         :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_with_trees.py`
-        for a discussion and tune these by cross-validation on the pinball
-        loss for the target quantile level.
+        for a discussion on tuning the tree-growth parameters.
 
         ``quantile=0.5`` gives the same splits and predictions as
-        ``criterion="absolute_error"``, but impurities half as large (the
-        pinball loss at 0.5 is half the absolute error). Halve
-        ``min_impurity_decrease`` and ``ccp_alpha`` to get the same trees.
+        ``criterion="absolute_error"``, but impurities half as large.
 
         .. versionadded:: 1.11
 
@@ -2575,20 +2569,14 @@ class ExtraTreesRegressor(ForestRegressor):
         The quantile to predict when ``criterion="quantile"``. It must be strictly
         between 0 and 1.
 
-        As a rule of thumb, use ``min_samples_leaf >= 1 / min(quantile, 1 -
-        quantile)`` otherwise quantile estimates are likely to be biased.
-
-        Beyond that, calibration of the predicted quantile is sensitive to the
-        tree-growth parameters (``max_depth``, ``min_samples_leaf``, etc.),
-        especially for quantiles far from 0.5; see
+        For quantiles far from 0.5, small leaves (especially leaves smaller than
+        ``1 / min(quantile, 1 - quantile)``) bias the predictions towards the
+        center of the distribution. See
         :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_with_trees.py`
-        for a discussion and tune these by cross-validation on the pinball
-        loss for the target quantile level.
+        for a discussion on tuning the tree-growth parameters.
 
         ``quantile=0.5`` gives the same splits and predictions as
-        ``criterion="absolute_error"``, but impurities half as large (the
-        pinball loss at 0.5 is half the absolute error). Halve
-        ``min_impurity_decrease`` and ``ccp_alpha`` to get the same trees.
+        ``criterion="absolute_error"``, but impurities half as large.
 
         .. versionadded:: 1.11
 
