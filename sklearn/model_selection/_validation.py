@@ -1628,13 +1628,21 @@ def permutation_test_score(
     _check_groups_routing_disabled(groups)
     params = {} if params is None else params
 
+    # When metadata routing is enabled, ``groups`` may be passed through
+    # ``params`` instead of the dedicated argument. Keep a reference to it so
+    # that the constant-within-groups check and the permutation shuffle use the
+    # same groups as the cross-validator.
+    shuffle_groups = groups
+    if shuffle_groups is None:
+        shuffle_groups = params.get("groups")
+
     X, y, groups = indexable(X, y, groups)
 
     cv = check_cv(cv, y, classifier=is_classifier(estimator))
     scorer = check_scoring(estimator, scoring=scoring)
     random_state = check_random_state(random_state)
 
-    if groups is not None and _y_constant_within_groups(y, groups):
+    if shuffle_groups is not None and _y_constant_within_groups(y, shuffle_groups):
         warnings.warn(
             "Each group in `groups` has a single value of `y`, so permuting `y` "
             "within groups leaves `y` unchanged and permutation_test_score "
@@ -1703,7 +1711,7 @@ def permutation_test_score(
         delayed(_permutation_test_score)(
             clone(estimator),
             X,
-            _shuffle(y, groups, random_state),
+            _shuffle(y, shuffle_groups, random_state),
             cv,
             scorer,
             split_params=routed_params.splitter.split,
