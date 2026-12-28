@@ -1,0 +1,5 @@
+- :func:`linear_model.enet_path` and :func:`linear_model.lasso_path` now return the
+  correct coefficients for sparse `X` passed together with `X_offset` and a 2d `y`
+  that is not centered. :class:`linear_model.MultiTaskElasticNet` and
+  :class:`linear_model.MultiTaskLasso` and their CV variants were not affected.
+  By :user:`Christian Lorentzen <lorentzenchr>`.

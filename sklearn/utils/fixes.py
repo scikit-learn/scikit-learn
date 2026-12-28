@@ -250,6 +250,29 @@ def _get_additional_lbfgs_options_dict(key, value):
     return {} if sp_version >= parse_version("1.15") else {key: value}
 
 
+# TODO: Remove when Scipy 1.15 is the minimum supported version and pass
+# `rng=...` directly. Keep passing `rng`, even `rng=None`, until Scipy 2.4 is
+# the minimum supported version. SciPy 1.15 renamed the `random_state`
+# argument of functions such as `scipy.sparse.linalg.svds` to `rng` (SPEC 7).
+# Since SciPy PR https://github.com/scipy/scipy/pull/26277
+# SciPy warns when `random_state` is used, or when no RNG is passed after the
+# global NumPy RNG was seeded with `np.random.seed`. See
+# https://github.com/scikit-learn/scikit-learn/issues/35770
+def _scipy_rng_kwarg(rng):
+    """Return `{"rng": rng}`, or `{"random_state": rng}` for SciPy < 1.15.
+
+    For SciPy >= 1.15, `rng` is passed to `np.random.default_rng`, so only pass
+    `None` or a `np.random.Generator`: a `np.random.RandomState` instance raises
+    an error with NumPy < 2.2 and gives different random numbers with
+    NumPy >= 2.2.
+    """
+    if not (rng is None or isinstance(rng, np.random.Generator)):
+        raise TypeError(
+            f"rng must be None or a numpy.random.Generator, got {type(rng).__name__}."
+        )
+    return {"random_state": rng} if SCIPY_VERSION_BELOW_1_15 else {"rng": rng}
+
+
 # TODO: Replace when Scipy 1.12 is the minimum supported version
 #       fixes for transitioning scipy.sparse function names
 if not SCIPY_VERSION_BELOW_1_12:
@@ -262,17 +285,19 @@ if not SCIPY_VERSION_BELOW_1_12:
         density=0.01,
         format="coo",
         dtype=None,
-        random_state=None,
         rng=None,
         data_sampler=None,
     ):
+        # TODO: Remove when Scipy 1.15 is the minimum supported version and pass
+        # `rng=rng` directly: SciPy >= 1.15 does this normalization itself.
+        rng = np.random.default_rng(rng)
         X = scipy.sparse.random_array(
             shape,
             density=density,
             format=format,
             dtype=dtype,
-            random_state=rng or random_state,
             data_sampler=data_sampler,
+            **_scipy_rng_kwarg(rng),
         )
         _ensure_sparse_index_int32(X)
         return X
