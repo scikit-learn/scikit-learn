@@ -21,5 +21,6 @@ to diagnose issues with model performance.
 
 .. toctree::
 
+    modules/accumulated_local_effects
     modules/partial_dependence
     modules/permutation_importance
