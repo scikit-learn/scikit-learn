@@ -594,6 +594,8 @@ Log Loss or Entropy:
 
       \mathrm{LL}(D, T) = \sum_{m \in T} \frac{n_m}{n} H(Q_m)
 
+.. _tree_regression_criteria:
+
 Regression criteria
 -------------------
 
@@ -613,6 +615,11 @@ Mean Squared Error:
 
     H(Q_m) = \frac{1}{n_m} \sum_{y \in Q_m} (y - \bar{y}_m)^2
 
+`criterion="squared_error"` is the default for regression. It estimates the
+conditional mean of each terminal node and penalizes errors quadratically,
+making it fast and well-suited for symmetric noise, but sensitive to outliers
+in `y`.
+
 Mean Poisson deviance:
 
 .. math::
@@ -624,7 +631,9 @@ Setting `criterion="poisson"` might be a good choice if your target is a count
 or a frequency (count per some unit). In any case, :math:`y >= 0` is a
 necessary condition to use this criterion. For performance reasons the actual
 implementation minimizes the half mean poisson deviance, i.e. the mean poisson
-deviance divided by 2.
+deviance divided by 2. It estimates the conditional mean while weighting errors
+relative to the predicted mean, which fits non-negative, right-skewed count or
+frequency targets where variance increases with the mean.
 
 Mean Absolute Error:
 
@@ -635,6 +644,30 @@ Mean Absolute Error:
     H(Q_m) = \frac{1}{n_m} \sum_{y \in Q_m} |y - median(y)_m|
 
 Note that it is 3–6× slower to fit than the MSE criterion as of version 1.8.
+`criterion="absolute_error"` minimizes L1 loss, estimates the conditional
+median of each terminal node, and penalizes errors linearly rather than
+quadratically. This makes it more robust to outliers in `y` than
+`criterion="squared_error"`.
+
+.. list-table:: Comparison of regression split criteria
+   :header-rows: 1
+
+   * - Criterion
+     - Leaf estimate
+     - Target domain
+     - Practical trade-off
+   * - `"squared_error"`
+     - Mean
+     - Any real value
+     - Fastest default; sensitive to outliers
+   * - `"absolute_error"`
+     - Median
+     - Any real value
+     - Robust to target outliers; 3–6× slower to fit
+   * - `"poisson"`
+     - Mean
+     - Non-negative (`y >= 0`)
+     - Suited for counts and right-skewed positive targets
 
 .. _tree_missing_value_support:
 

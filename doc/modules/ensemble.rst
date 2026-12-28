@@ -995,6 +995,14 @@ passing `splitter="best"` to the underlying decision trees) is chosen according
 to the impurity criterion. See the :ref:`CART mathematical formulation
 <tree_mathematical_formulation>` for more details.
 
+For regression forests (:class:`RandomForestRegressor` and
+:class:`ExtraTreesRegressor`), choosing between `criterion="squared_error"`,
+`criterion="absolute_error"`, and `criterion="poisson"` follows the same
+trade-offs summarized in :ref:`regression criteria <tree_regression_criteria>`.
+Note that even when individual trees are fitted with
+`criterion="absolute_error"` and predict leaf medians, the forest still
+aggregates tree predictions by averaging them across trees.
+
 In contrast to the original publication [B2001]_, the scikit-learn
 implementation combines classifiers by averaging their probabilistic
 prediction, instead of letting each classifier vote for a single class.
