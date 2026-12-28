@@ -565,6 +565,10 @@ class CalibratedClassifierCV(ClassifierMixin, MetaEstimatorMixin, BaseEstimator)
                 this_estimator,
                 _CLASSIFIER_RESPONSE_METHODS,
             ).__name__
+            # Pass both estimator fit parameters and splitter parameters (e.g.
+            # ``groups``) to ``cross_val_predict`` so that grouped splitters work.
+            cross_val_predict_params = dict(routed_params.estimator.fit)
+            cross_val_predict_params.update(routed_params.splitter.split)
             predictions = cross_val_predict(
                 estimator=this_estimator,
                 X=X,
@@ -572,7 +576,7 @@ class CalibratedClassifierCV(ClassifierMixin, MetaEstimatorMixin, BaseEstimator)
                 cv=cv,
                 method=method_name,
                 n_jobs=self.n_jobs,
-                params=routed_params.estimator.fit,
+                params=cross_val_predict_params,
             )
             classes = self.classes_
             if (
