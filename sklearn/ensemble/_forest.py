@@ -1856,12 +1856,12 @@ class RandomForestRegressor(ForestRegressor):
     rather than ``n_features / 3``. The latter was originally suggested in
     [1]_, whereas the former was more recently justified empirically in [2]_.
 
-    With ``criterion="quantile"``, each tree is grown to minimize the pinball
-    loss, each leaf stores the quantile of its training targets, and the forest
-    predicts the average of the per-tree quantile estimates. This differs from
-    the "Quantile Regression Forests" of [3]_, which grow the trees with the
-    squared error and predict the quantile of the training targets pooled over
-    the leaves of all the trees.
+    With ``criterion="quantile"``, the forest estimates a single quantile, at the
+    level set by ``quantile``, by averaging the leaf quantiles of trees grown to
+    minimize the pinball loss. In contrast, the "Quantile Regression Forests" of
+    [3]_ can predict all quantile levels with a single fit: the trees are grown
+    with the squared error, and quantiles are computed at prediction time from the
+    training targets pooled over the leaves of all the trees.
 
     References
     ----------
@@ -2676,12 +2676,12 @@ class ExtraTreesRegressor(ForestRegressor):
     reduce memory consumption, the complexity and size of the trees should be
     controlled by setting those parameter values.
 
-    With ``criterion="quantile"``, each tree is grown to minimize the pinball
-    loss, each leaf stores the quantile of its training targets, and the forest
-    predicts the average of the per-tree quantile estimates. This differs from
-    the "Quantile Regression Forests" of [2]_, which grow the trees with the
-    squared error and predict the quantile of the training targets pooled over
-    the leaves of all the trees.
+    With ``criterion="quantile"``, the forest estimates a single quantile, at the
+    level set by ``quantile``, by averaging the leaf quantiles of trees grown to
+    minimize the pinball loss. In contrast, the "Quantile Regression Forests" of
+    [2]_ can predict all quantile levels with a single fit: the trees are grown
+    with the squared error, and quantiles are computed at prediction time from the
+    training targets pooled over the leaves of all the trees.
 
     References
     ----------
