@@ -786,6 +786,7 @@ class _BaseChain(BaseEstimator, metaclass=ABCMeta):
                     y=y,
                     cv=self.cv,
                     method=chain_method,
+                    params=fit_params,
                 )
                 # `predict_proba` output is 2D, we use only output for classes[-1]
                 if cv_result.ndim > 1:
