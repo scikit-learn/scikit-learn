@@ -275,6 +275,9 @@ void copy_SV(char *data, struct svm_model *model, Py_ssize_t *dims)
 {
     int i, n = model->l;
     double *tdata = (double *) data;
+    if (n == 0) {
+        return;
+    }
     int dim = model->SV[0].dim;
     for (i=0; i<n; ++i) {
         memcpy (tdata, model->SV[i].values, dim * sizeof(double));
