@@ -357,6 +357,16 @@ def test_pipeline_init_tuple():
     pipe.fit(X, y=None)
     pipe.score(X)
 
+def test_pipeline_set_params_tuple_steps():
+    # Replacing estimators works whether steps is a list or a tuple
+    # (see gh-35841).
+    for container in (list, tuple):
+        pipe = Pipeline(container([("model", Ridge())]))
+        pipe.set_params(model=Lasso(), model__alpha=0.01)
+        assert isinstance(pipe.named_steps["model"], Lasso)
+        assert pipe.named_steps["model"].alpha == 0.01
+        assert type(pipe.steps) is container
+
 
 def test_pipeline_methods_anova():
     # Test the various methods of the pipeline (anova).
