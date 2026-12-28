@@ -58,8 +58,11 @@ X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=0)
 # Fitting non-linear quantile and least squares regressors
 # --------------------------------------------------------
 #
-# Fit gradient boosting models trained with the quantile loss and `alpha=0.05`,
-# `alpha=0.5`, `alpha=0.95`.
+# With ``loss="quantile"``, a gradient boosting model minimizes the pinball loss
+# to predict a single quantile, whose level is set by the ``alpha`` parameter. We
+# therefore fit one model per level: `alpha=0.05`, `alpha=0.5` and `alpha=0.95`.
+# In each model, the trees are fitted sequentially: each leaf holds the quantile
+# of the residuals of the previous trees, for the training samples that reach it.
 #
 # The models obtained for `alpha=0.05` and `alpha=0.95` produce a 90% coverage
 # interval (95% - 5% = 90%).
@@ -380,26 +383,44 @@ print(
 # the test set: the width of the estimated confidence interval is too narrow
 # even when taking it's variations into account.
 #
+# Coverage alone does not tell how useful an interval is: a very wide interval
+# trivially covers most observations. We therefore also measure the mean width
+# of the interval on the test set, to compare it with random forests below:
+
+
+def mean_width(y_low, y_high):
+    return np.mean(y_high - y_low)
+
+
+gbr_y_test_lower = search_05p.predict(X_test)
+gbr_y_test_upper = search_95p.predict(X_test)
+print(
+    "Tuned gradient boosting: "
+    f"coverage = {coverage_fraction(y_test, gbr_y_test_lower, gbr_y_test_upper):.1%}, "
+    f"interval width = {mean_width(gbr_y_test_lower, gbr_y_test_upper):.2f}"
+)
+
+# %%
 # Quantile regression with random forests
 # ----------------------------------------
 #
 # :class:`~sklearn.ensemble.RandomForestRegressor` and
 # :class:`~sklearn.ensemble.ExtraTreesRegressor` also support quantile
-# regression, through ``criterion="quantile"`` together with the ``quantile``
-# parameter used to select the desired quantile level. Under the hood, each
-# tree in the forest predicts the empirical quantile of the training samples
-# that reach a given leaf (instead of their mean), and the forest predicts the
-# average of those per-tree quantile estimates.
+# regression, with one model per quantile level as above. The parameters are
+# named differently: use ``criterion="quantile"`` instead of ``loss="quantile"``,
+# and ``quantile`` instead of ``alpha``.
+#
+# The trees are also fitted differently: they are independent, and each leaf
+# holds the empirical quantile of the target itself rather than of residuals. The
+# forest predicts the average of those per-tree quantile estimates.
 from sklearn.ensemble import RandomForestRegressor
 
 rf_models = {}
 rf_common_params = dict(
-    # `min_samples_leaf=20` follows the rule of thumb `1 / min(alpha, 1 - alpha)`
-    # for `alpha=0.05`/`0.95`: leaves must hold enough samples to estimate such
-    # an extreme quantile, see the discussion below.
+    # With 40 samples per leaf, about 2 samples are expected below the 0.05
+    # quantile and above the 0.95 quantile in each leaf, see the discussion below.
     n_estimators=200,
-    min_samples_leaf=20,
-    min_samples_split=50,
+    min_samples_leaf=40,
     random_state=0,
 )
 for alpha in [0.05, 0.5, 0.95]:
@@ -431,7 +452,20 @@ plt.show()
 
 # %%
 # The overall shape of the prediction interval is similar to the one obtained
-# with :class:`~sklearn.ensemble.GradientBoostingRegressor`.
+# with :class:`~sklearn.ensemble.GradientBoostingRegressor`. We measure its
+# coverage and width on the same test set:
+rf_y_test_lower = rf_models["rf q 0.05"].predict(X_test)
+rf_y_test_upper = rf_models["rf q 0.95"].predict(X_test)
+print(
+    "Random forest: "
+    f"coverage = {coverage_fraction(y_test, rf_y_test_lower, rf_y_test_upper):.1%}, "
+    f"interval width = {mean_width(rf_y_test_lower, rf_y_test_upper):.2f}"
+)
+
+# %%
+# The interval of the random forest is wider than the one of the tuned gradient
+# boosting models, but it reaches the target coverage of 90% on the test set
+# while the gradient boosting one does not.
 #
 # Calibration depends on the tree-growth parameters
 # ----------------------------------------------------
@@ -446,7 +480,7 @@ plt.show()
 # We compare three configurations, averaging coverage and interval width
 # over 10 random train/test splits to smooth out the noise of evaluating on
 # a single test set:
-for max_depth, min_samples_leaf in [(1, 20), (None, 20), (None, 5)]:
+for max_depth, min_samples_leaf in [(1, 40), (None, 40), (None, 5)]:
     coverage = []
     width = []
     for split_seed in range(10):
@@ -469,7 +503,7 @@ for max_depth, min_samples_leaf in [(1, 20), (None, 20), (None, 5)]:
         ).fit(X_tr, y_tr)
         lower_pred, upper_pred = rf_lower.predict(X_te), rf_upper.predict(X_te)
         coverage.append(coverage_fraction(y_te, lower_pred, upper_pred))
-        width.append(np.mean(upper_pred - lower_pred))
+        width.append(mean_width(lower_pred, upper_pred))
 
     print(
         f"max_depth={max_depth!s:<4} min_samples_leaf={min_samples_leaf:<2} "
@@ -478,21 +512,24 @@ for max_depth, min_samples_leaf in [(1, 20), (None, 20), (None, 5)]:
     )
 
 # %%
-# Both `max_depth=1` and `max_depth=None` respect the
-# `min_samples_leaf = 1 / min(alpha, 1 - alpha)` floor (20 samples for
-# `alpha=0.05`/`0.95`), and both land close to the target 90% coverage: on
-# this dataset, depth alone does not bias the coverage rate one way or the
-# other. Where they do differ is efficiency: shallow trees produce leaves
+# With `min_samples_leaf=40`, both `max_depth=1` and `max_depth=None` land close
+# to the target 90% coverage: on this dataset, depth alone has little effect on
+# the coverage. Where they do differ is efficiency: shallow trees produce leaves
 # that mix together heterogeneous regions of the input space, so their
 # (still valid) interval is needlessly wide.
 #
-# `min_samples_leaf=5`, which violates the floor, tells a different story:
-# coverage drops to ~69%, well short of the 90% target. Leaves this small
-# rarely contain enough samples to estimate the 5th/95th percentiles
-# reliably, so the interval is both invalid and (deceptively) narrower.
+# `min_samples_leaf=5` tells a different story: coverage drops to ~69%, well
+# short of the 90% target. Leaves this small do not contain enough samples to
+# estimate the 5th/95th percentiles, so the interval is both invalid and
+# (deceptively) narrower.
 #
-# The `min_samples_leaf` floor is a hard requirement to check first; above
-# it, as for :class:`~sklearn.ensemble.GradientBoostingRegressor`, there is
-# no universally good setting and these hyperparameters are still best tuned
-# by cross-validating on the pinball loss for the target quantile level, as
-# done for the gradient boosting models above.
+# For forests, small leaves bias extreme quantiles towards the center of the
+# distribution: with fewer than `1 / min(alpha, 1 - alpha)` samples (20 for
+# `alpha=0.05`/`0.95`), the estimate is close to the most extreme sample of the
+# leaf. Averaging more trees does not remove this bias. Larger leaves reduce it,
+# but they also mix heterogeneous regions of the input space. This value is
+# therefore only a starting point: tune `min_samples_leaf` by cross-validating on
+# the pinball loss for the target quantile level.
+#
+# Gradient boosting is less sensitive to this, because each tree corrects the
+# errors of the previous ones.
