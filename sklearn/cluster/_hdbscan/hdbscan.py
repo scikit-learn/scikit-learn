@@ -943,6 +943,10 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
         for idx in range(n_clusters):
             mask = self.labels_ == idx
             data = X[mask]
+            # ``X`` may be sparse; convert the (small) per-cluster view to a
+            # dense array so that numpy operations and indexing work.
+            if issparse(data):
+                data = data.toarray()
             strength = self.probabilities_[mask]
             if make_centroids:
                 self.centroids_[idx] = np.average(data, weights=strength, axis=0)
