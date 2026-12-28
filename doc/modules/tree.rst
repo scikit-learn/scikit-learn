@@ -636,7 +636,7 @@ Mean Absolute Error:
 
 Note that it is 3–6× slower to fit than the MSE criterion as of version 1.8.
 
-Quantile (pinball loss):
+Quantile (Pinball) loss:
 
 .. math::
 
