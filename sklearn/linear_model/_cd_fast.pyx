@@ -2448,7 +2448,7 @@ cdef void update_intercepts(
     floating[::1, :] LD_R,
     floating[::1] W0,
     floating[::1] d_w0,  # temporary memory buffer of shape (n_classes)
-    floating[::1] sum_LD_R,  # temporary memory buffer of shape (n_classes)
+    floating[::1] sum_LD_R,  # temporary memory buffer of shape (n_classes - 1)
     floating[::1] x_k,  # temporary memory buffer of shape (n_samples)
 ) noexcept nogil:
     """Set all intercepts to their optimum for given coefficients.
@@ -2465,9 +2465,9 @@ cdef void update_intercepts(
     cdef unsigned int n_classes = LD_R.shape[1]
     cdef unsigned int i, k
 
-    for k in range(n_classes):
-        sum_LD_R[k] = _dot(n_samples, &ones[0], 1, &LD_R[0, k], 1)
     # H00 excludes the last class, i.e. the intercept of the last class is kept fixed.
+    for k in range(n_classes - 1):
+        sum_LD_R[k] = _dot(n_samples, &ones[0], 1, &LD_R[0, k], 1)
     d_w0[n_classes - 1] = 0
     _gemv(
         ColMajor, NoTrans, n_classes - 1, n_classes - 1, 1.0, &H00_pinv[0, 0],
@@ -2925,7 +2925,24 @@ def enet_coordinate_descent_multinomial(
         # To sum columns with BLAS: sum(x) = ones @ x
         ones_ = np.ones(n_samples, dtype=dtype)
         d_w0_ = np.empty(n_classes, dtype=dtype)
-        sum_LD_R_ = np.empty(n_classes, dtype=dtype)
+        sum_LD_R_ = np.empty(n_classes - 1, dtype=dtype)
+
+    if alpha > 0 or beta > 0:
+        # A feature with zero norm is never updated and its penalized coefficient is
+        # zero at the optimum. A non-zero value is possible for warm starts: Remove its
+        # contribution from LD_R. For a constant X[:, j], the intercepts take it over
+        # at their next update.
+        for k in range(n_classes):
+            for j in range(n_features):
+                if norm2_cols_X_[k, j] == 0 and W_[k, j] != 0:
+                    update_LD_R(
+                        k=k, j=j, w_kj=W_[k, j], X=X_,
+                        X_is_sparse=X_is_sparse, X_data=X_data,
+                        X_indices=X_indices, X_indptr=X_indptr,
+                        sw_proba=sw_proba_,
+                        proba=proba_, LD_R=LD_R_, x_k=x_k_,
+                    )
+                    W_[k, j] = 0
 
     # Gap Safe Screening Rules, see https://arxiv.org/abs/1802.07481, Eq. 11
     if do_screening:
@@ -2934,18 +2951,6 @@ def enet_coordinate_descent_multinomial(
             n_active[k] = 0
             for j in range(n_features):
                 if norm2_cols_X_[k, j] == 0:
-                    if W_[k, j] != 0:
-                        # Possible for warm starts. As below, remove the contribution
-                        # of W[k, j] from LD_R. For a constant X[:, j], the intercepts
-                        # take it over at their next update.
-                        update_LD_R(
-                            k=k, j=j, w_kj=W_[k, j], X=X_,
-                            X_is_sparse=X_is_sparse, X_data=X_data,
-                            X_indices=X_indices, X_indptr=X_indptr,
-                            sw_proba=sw_proba_,
-                            proba=proba_, LD_R=LD_R_, x_k=x_k_,
-                        )
-                        W_[k, j] = 0
                     excluded_set[k, j] = 1
                     continue
                 Xj_theta = XtA_[k, j] / fmax(alpha, dual_norm_XtA)  # X[:,j] @ dual_theta
@@ -3076,7 +3081,7 @@ def enet_coordinate_descent_multinomial(
                 # Postponed updates of LD_R for classes != k .
                 # Note: The k-th intercept can change even if no coefficient does.
                 # Skipping it could stall the solver away from the optimum.
-                if at_least_one_feature_updated or fit_intercept:
+                if at_least_one_feature_updated or (fit_intercept and d_w0_k != 0):
                     # We accumulated t_k_ = (X @ (w_k - W[k, :])) * sw_proba[:, k]
                     if fit_intercept:
                         # LD_R -= LDL[:, k] * d_w0_k, for classes != k via t_k_

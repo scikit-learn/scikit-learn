@@ -711,10 +711,13 @@ def test_cd_multinomial_last_intercept_nonzero(max_iter):
 
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("sparse_X", [False, True])
-def test_cd_multinomial_constant_column_nonzero_coef(sparse_X):
+@pytest.mark.parametrize(
+    "alpha, do_screening", [(0, False), (0.01, False), (0.01, True)]
+)
+def test_cd_multinomial_constant_column_nonzero_coef(sparse_X, alpha, do_screening):
     """Test that the intercepts take over a non-zero coefficient of a constant column.
 
-    The coefficients of a constant column are set to zero by the screening. This
+    The penalized coefficients of a constant column are set to zero at the start. This
     changes the first iterates, but not the solution.
     """
     X, sw, raw, proba, grad, W = _cd_multinomial_problem(0)
@@ -728,7 +731,7 @@ def test_cd_multinomial_constant_column_nonzero_coef(sparse_X):
         X = sparse.csc_array(X)
     r1, r2 = [
         _cd_multinomial_with_intercept(
-            X, sw, raw, proba, grad, W_, 0.01, 0.1, max_iter=50, do_screening=True
+            X, sw, raw, proba, grad, W_, alpha, 0.1, 50, do_screening=do_screening
         )
         for W_ in (W_1, W_2)
     ]
