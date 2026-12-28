@@ -1780,7 +1780,6 @@ def test_categorical_from_dtype(constructor_lib):
         "dataframe",
         constructor_lib=constructor_lib,
         column_names=["f_num", "f_cat"],
-        dtype=object,
         categorical_feature_names=["f_cat"],
     )
 

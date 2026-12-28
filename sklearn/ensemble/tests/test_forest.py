@@ -1978,7 +1978,6 @@ def test_categorical_from_dtype_propagated_to_trees(name, constructor_lib):
         "dataframe",
         constructor_lib=constructor_lib,
         column_names=["f_num", "f_cat"],
-        dtype=object,
         categorical_feature_names=["f_cat"],
     )
     y = np.array([0, 1, 0, 1])

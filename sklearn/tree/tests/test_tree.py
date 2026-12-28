@@ -3364,7 +3364,6 @@ def test_categorical_features_mixed_containers(
         constructor_type,
         constructor_lib=constructor_lib,
         column_names=["f_num", "f_cat"],
-        dtype=object,
         categorical_feature_names=["f_cat"],
     )
     y = np.array([0, 1, 0, 1])

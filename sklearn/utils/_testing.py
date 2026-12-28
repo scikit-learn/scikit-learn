@@ -51,7 +51,6 @@ from sklearn.utils._array_api import (
     _check_array_api_dispatch,
     _max_precision_float_dtype,
 )
-from sklearn.utils._dataframe import is_df_or_series
 from sklearn.utils.fixes import (
     _IS_32BIT,
     _IS_WASM,
@@ -1063,18 +1062,21 @@ def _convert_container(
     -------
     converted_container
     """
+    if sp.sparse.issparse(container) and not (
+        constructor_type == "array" and sparse_container is not None
+    ):
+        # If the container is sparse but the target is not sparse, convert to dense
+        # array in the first place; otherwise `np.asarray` may complain
+        container = container.toarray()
+
     if constructor_type == "list":
-        if dtype is None and isinstance(container, (list, tuple)):
-            return list(container)
-        return _to_numpy(container, dtype=dtype).tolist()
+        return np.asarray(container, dtype=dtype).tolist()
 
     if constructor_type == "tuple":
-        if dtype is None and isinstance(container, (list, tuple)):
-            return tuple(container)
-        return tuple(_to_numpy(container, dtype=dtype).tolist())
+        return tuple(np.asarray(container, dtype=dtype).tolist())
 
     if constructor_type == "slice":
-        container = _to_numpy(container, dtype=dtype)
+        container = np.asarray(container, dtype=dtype)
         if container.shape != (2,):
             raise ValueError(
                 "Only 1D containers with exactly 2 elements can be converted to slice; "
@@ -1119,56 +1121,17 @@ def _convert_container(
     raise ValueError(f"Unknown {constructor_type=}.")
 
 
-def _container_shape(container):
-    """Return the shape of `container` without coercing mixed-type Python sequences."""
-    if hasattr(container, "shape"):
-        return container.shape
-    return np.asarray(container, dtype=object).shape
-
-
-def _to_numpy(container, dtype=None):
-    """Convert any supported container (sparse, dataframe, series, array-like)
-    to a NumPy ndarray.
-    """
-    if sp.sparse.issparse(container):
-        container = container.toarray()
-    elif nw.dependencies.is_into_dataframe(container) or nw.dependencies.is_into_series(
-        container
-    ):
-        container = nw.from_native(container, allow_series=True).to_numpy()
-    elif is_df_or_series(container):
-        # e.g. pyarrow.Array (which is not directly wrapped by narwhals)
-        container = container.to_numpy()
-    return np.asarray(container, dtype=dtype)
-
-
-def _normalize_numpy_dtype(dtype):
-    """Convert polars/pyarrow dtype objects to an equivalent NumPy dtype."""
-    if dtype is None:
-        return None
-    if hasattr(dtype, "to_pandas_dtype"):
-        # pyarrow.DataType
-        return dtype.to_pandas_dtype()
-    pl = sys.modules.get("polars")
-    if pl is not None and (
-        isinstance(dtype, pl.DataType)
-        or (isinstance(dtype, type) and issubclass(dtype, pl.DataType))
-    ):
-        return pl.Series([], dtype=dtype).to_numpy().dtype
-    return dtype
-
-
 def _convert_container_to_array(container, dtype, sparse_container, sparse_format):
     """Helper for `_convert_container` when `constructor_type` is "array"."""
     if sparse_container is None:
-        return _to_numpy(container, dtype=dtype)
+        return np.asarray(container, dtype=dtype)
 
     if not sp.sparse.issparse(container):
         # For scipy >= 1.13, sparse array constructed from 1d array may be
         # 1d or raise an exception. To avoid this, we make sure that the
         # input container is 2d. For more details, see
         # https://github.com/scipy/scipy/pull/18530#issuecomment-1878005149
-        container = np.atleast_2d(_to_numpy(container))
+        container = np.atleast_2d(container)
 
     supported_sparse_containers = ("matrix", "array")
     if sparse_container not in supported_sparse_containers:
@@ -1203,76 +1166,45 @@ def _convert_container_to_dataframe(
 
     if nw.dependencies.is_into_dataframe(container):
         ndf = nw.from_native(container)
-        data = ndf.to_dict(as_series=False)
-        if column_names is not None and constructor_lib != "pandas":
-            names = list(column_names)
-        elif constructor_lib != "pandas":
-            names = [str(col) for col in ndf.columns]
-        else:
-            names = ndf.columns
-
-        if dtype is not None and constructor_lib != "pandas":
-            np_dtype = _normalize_numpy_dtype(dtype)
-            data = {
-                name: np.asarray(vals, dtype=np_dtype)
-                for name, vals in zip(names, data.values())
-            }
-            schema = None
-        else:
-            data = dict(zip(names, data.values()))
-            schema = dict(zip(names, ndf.schema.values()))
-
-        out = nw.from_dict(data, schema=schema, backend=constructor_lib)
-        if constructor_lib == "pandas":
-            df = out.to_native()
-            if dtype is not None:
-                df = df.astype(dtype)
-            if column_names is not None:
-                df.columns = column_names
-            if categorical_feature_names is not None:
-                for col_name in categorical_feature_names:
-                    df[col_name] = df[col_name].astype("category")
-            return df
+        names = ndf.columns if column_names is None else list(column_names)
+        if constructor_lib != "pandas":
+            names = [str(col) for col in names]
+        data = dict(zip(names, ndf.to_dict(as_series=False).values()))
+        schema = dict(zip(names, ndf.schema.values()))
+        df = nw.from_dict(data, schema=schema, backend=constructor_lib).to_native()
     else:
-        if (
-            sp.sparse.issparse(container)
-            or nw.dependencies.is_into_series(container)
-            or is_df_or_series(container)
-        ):
-            container = _to_numpy(container)
-
-        shape = _container_shape(container)
+        shape = np.asarray(container).shape
         if len(shape) != 2:
             raise ValueError(
                 "Only 2D containers can be converted to dataframe; got shape "
                 f"{shape} instead"
             )
         if constructor_lib == "pandas":
-            df = lib.DataFrame(container, columns=column_names, dtype=dtype)
-            if categorical_feature_names is not None:
-                for col_name in categorical_feature_names:
-                    df[col_name] = df[col_name].astype("category")
-            return df
-
-        if dtype is None and isinstance(container, (list, tuple)):
-            names = (
-                list(column_names)
-                if column_names is not None
-                else [f"column_{i}" for i in range(shape[1])]
-            )
-            data = {name: [row[i] for row in container] for i, name in enumerate(names)}
-            out = nw.from_dict(data, backend=constructor_lib)
+            df = lib.DataFrame(container, columns=column_names)
         else:
-            arr = _to_numpy(container, dtype=_normalize_numpy_dtype(dtype))
             schema = list(column_names) if column_names is not None else None
-            out = nw.from_numpy(arr, schema=schema, backend=constructor_lib)
+            df = nw.from_numpy(
+                np.asarray(container), schema=schema, backend=constructor_lib
+            ).to_native()
+
+    if dtype is not None:
+        if constructor_lib == "pandas":
+            df = df.astype(dtype)
+        elif constructor_lib == "polars":
+            df = df.cast(dtype)
+        elif constructor_lib == "pyarrow":
+            df = df.cast(lib.schema([f.with_type(dtype) for f in df.schema]))
 
     if categorical_feature_names is not None:
-        out = out.with_columns(
-            nw.col(col_name).cast(nw.Categorical)
-            for col_name in categorical_feature_names
+        df = (
+            nw.from_native(df)
+            .with_columns(
+                nw.col(col_name).cast(nw.Categorical)
+                for col_name in categorical_feature_names
+            )
+            .to_native()
         )
-    return out.to_native()
+    return df
 
 
 def _convert_container_to_series(container, dtype, constructor_lib, minversion):
@@ -1281,24 +1213,22 @@ def _convert_container_to_series(container, dtype, constructor_lib, minversion):
         raise ValueError(f"{constructor_lib=} is incompatible with series")
 
     lib = pytest.importorskip(constructor_lib, minversion=minversion)
-    if (
-        sp.sparse.issparse(container)
-        or nw.dependencies.is_into_dataframe(container)
-        or nw.dependencies.is_into_series(container)
-        or is_df_or_series(container)
-    ):
-        container = _to_numpy(container)
-
-    shape = _container_shape(container)
+    shape = np.asarray(container).shape
     if len(shape) != 1:
         raise ValueError(
             f"Only 1D containers can be converted to series; got shape {shape} instead"
         )
+
     if constructor_lib == "pandas":
         return lib.Series(container, dtype=dtype)
-    arr = _to_numpy(container, dtype=_normalize_numpy_dtype(dtype))
-    series = nw.new_series("", arr, backend=constructor_lib).to_native()
-    return series.combine_chunks() if constructor_lib == "pyarrow" else series
+    series = nw.new_series(
+        "", np.asarray(container), backend=constructor_lib
+    ).to_native()
+    if constructor_lib == "pyarrow":
+        series = series.combine_chunks()
+    if dtype is not None:
+        series = series.cast(dtype)
+    return series
 
 
 def _convert_container_to_index(container, dtype, constructor_lib, minversion):
@@ -1306,15 +1236,7 @@ def _convert_container_to_index(container, dtype, constructor_lib, minversion):
     if constructor_lib != "pandas":
         raise ValueError(f"{constructor_lib=} is incompatible with index")
 
-    if (
-        sp.sparse.issparse(container)
-        or nw.dependencies.is_into_dataframe(container)
-        or nw.dependencies.is_into_series(container)
-        or is_df_or_series(container)
-    ):
-        container = _to_numpy(container)
-
-    shape = _container_shape(container)
+    shape = np.asarray(container).shape
     if len(shape) != 1:
         raise ValueError(
             f"Only 1D containers can be converted to index; got shape {shape} instead"
