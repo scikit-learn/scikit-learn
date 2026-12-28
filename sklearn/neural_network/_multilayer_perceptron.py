@@ -346,6 +346,15 @@ class BaseMultilayerPerceptron(BaseEstimator, ABC):
         loss_func_name = self.loss
         if loss_func_name == "log_loss" and self.out_activation_ == "logistic":
             loss_func_name = "binary_log_loss"
+
+        if sample_weight is not None and sample_weight.sum() == 0:
+            # A batch whose sample weights all sum to zero cannot contribute to
+            # the loss or the gradients: skip the update for this batch.
+            for i in range(len(coef_grads)):
+                coef_grads[i].fill(0.0)
+                intercept_grads[i].fill(0.0)
+            return 0.0, coef_grads, intercept_grads
+
         loss = LOSS_FUNCTIONS[loss_func_name](y, activations[-1], sample_weight)
         # Add L2 regularization term to loss
         values = 0
