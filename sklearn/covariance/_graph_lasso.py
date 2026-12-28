@@ -48,7 +48,7 @@ def _objective(mle, precision_, alpha):
     penalisation term to promote sparsity
     """
     p = precision_.shape[0]
-    cost = -2.0 * log_likelihood(mle, precision_) + p * np.log(2 * np.pi)
+    cost = -2.0 * log_likelihood(mle, precision_) - p * np.log(2 * np.pi)
     cost += alpha * (np.abs(precision_).sum() - np.abs(np.diag(precision_)).sum())
     return cost
 
@@ -83,7 +83,7 @@ def _graphical_lasso(
         # Early return without regularization
         precision_ = linalg.inv(emp_cov)
         cost = -2.0 * log_likelihood(emp_cov, precision_)
-        cost += n_features * np.log(2 * np.pi)
+        cost -= n_features * np.log(2 * np.pi)
         d_gap = np.sum(emp_cov * precision_) - n_features
         return emp_cov, precision_, (cost, d_gap), 0
 
