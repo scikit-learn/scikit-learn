@@ -1,0 +1,3 @@
+- :class:`cluster.HDBSCAN` no longer raises an error when `store_centers` is set
+  and `X` has samples with missing or infinite values.
+  By :user:`Arthur Lacote <cakedev0>`.

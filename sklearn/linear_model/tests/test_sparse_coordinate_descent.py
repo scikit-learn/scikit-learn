@@ -5,14 +5,25 @@ from numpy.testing import assert_allclose
 
 from sklearn.datasets import make_regression
 from sklearn.exceptions import ConvergenceWarning
-from sklearn.linear_model import ElasticNet, ElasticNetCV, Lasso, LassoCV
+from sklearn.linear_model import (
+    ElasticNet,
+    ElasticNetCV,
+    Lasso,
+    LassoCV,
+    MultiTaskLasso,
+)
 from sklearn.utils._testing import (
     assert_almost_equal,
     assert_array_almost_equal,
     create_memmap_backed_data,
     ignore_warnings,
 )
-from sklearn.utils.fixes import COO_CONTAINERS, CSC_CONTAINERS, LIL_CONTAINERS
+from sklearn.utils.fixes import (
+    COO_CONTAINERS,
+    CSC_CONTAINERS,
+    LIL_CONTAINERS,
+    _sparse_random_array,
+)
 
 
 def test_sparse_coef():
@@ -79,7 +90,6 @@ def test_enet_toy_list_input(with_sample_weight, csc_container):
 @pytest.mark.parametrize("lil_container", LIL_CONTAINERS)
 def test_enet_toy_explicit_sparse_input(lil_container):
     # Test ElasticNet for various values of alpha and l1_ratio with sparse X
-    f = ignore_warnings
     # training samples
     X = lil_container((3, 1))
     X[0, 0] = -1
@@ -95,7 +105,7 @@ def test_enet_toy_explicit_sparse_input(lil_container):
 
     # this should be the same as lasso
     clf = ElasticNet(alpha=0, l1_ratio=1.0)
-    f(clf.fit)(X, Y)
+    ignore_warnings(clf.fit)(X, Y)
     pred = clf.predict(T)
     assert_array_almost_equal(clf.coef_, [1])
     assert_array_almost_equal(pred, [2, 3, 4])
@@ -254,28 +264,36 @@ def test_path_parameters(csc_container):
     max_iter = 50
     n_alphas = 10
     clf = ElasticNetCV(
-        n_alphas=n_alphas,
+        alphas=n_alphas,
         eps=1e-3,
         max_iter=max_iter,
         l1_ratio=0.5,
         fit_intercept=False,
     )
-    ignore_warnings(clf.fit)(X, y)  # new params
+    clf.fit(X, y)
     assert_almost_equal(0.5, clf.l1_ratio)
-    assert n_alphas == clf.n_alphas
-    assert n_alphas == len(clf.alphas_)
+    assert clf.alphas == n_alphas
+    assert len(clf.alphas_) == n_alphas
     sparse_mse_path = clf.mse_path_
-    ignore_warnings(clf.fit)(X.toarray(), y)  # compare with dense data
+    # compare with dense data
+    clf.fit(X.toarray(), y)
     assert_almost_equal(clf.mse_path_, sparse_mse_path)
 
 
 @pytest.mark.parametrize("Model", [Lasso, ElasticNet, LassoCV, ElasticNetCV])
 @pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("l1_ratio", [0.5, 0])
 @pytest.mark.parametrize("n_samples, n_features", [(24, 6), (6, 24)])
 @pytest.mark.parametrize("with_sample_weight", [True, False])
 @pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
 def test_sparse_dense_equality(
-    Model, fit_intercept, n_samples, n_features, with_sample_weight, csc_container
+    Model,
+    fit_intercept,
+    l1_ratio,
+    n_samples,
+    n_features,
+    with_sample_weight,
+    csc_container,
 ):
     X, y = make_regression(
         n_samples=n_samples,
@@ -286,12 +304,18 @@ def test_sparse_dense_equality(
         noise=1,
         random_state=42,
     )
+    X[:, 0] = 1  # constant column
     if with_sample_weight:
         sw = np.abs(np.random.RandomState(42).normal(scale=10, size=y.shape))
     else:
         sw = None
     Xs = csc_container(X)
-    params = {"fit_intercept": fit_intercept}
+    params = {"fit_intercept": fit_intercept, "tol": 1e-6}
+    if Model != ElasticNet:
+        if l1_ratio == 0:
+            return
+    else:
+        params["l1_ratio"] = l1_ratio
     reg_dense = Model(**params).fit(X, y, sample_weight=sw)
     reg_sparse = Model(**params).fit(Xs, y, sample_weight=sw)
     if fit_intercept:
@@ -306,23 +330,23 @@ def test_sparse_dense_equality(
 @pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
 def test_same_output_sparse_dense_lasso_and_enet_cv(csc_container):
     X, y = make_sparse_data(csc_container, n_samples=40, n_features=10)
-    clfs = ElasticNetCV(max_iter=100)
+    clfs = ElasticNetCV(max_iter=100, tol=1e-7)
     clfs.fit(X, y)
-    clfd = ElasticNetCV(max_iter=100)
+    clfd = ElasticNetCV(max_iter=100, tol=1e-7)
     clfd.fit(X.toarray(), y)
-    assert_almost_equal(clfs.alpha_, clfd.alpha_, 7)
-    assert_almost_equal(clfs.intercept_, clfd.intercept_, 7)
-    assert_array_almost_equal(clfs.mse_path_, clfd.mse_path_)
-    assert_array_almost_equal(clfs.alphas_, clfd.alphas_)
+    assert_allclose(clfs.alpha_, clfd.alpha_)
+    assert_allclose(clfs.intercept_, clfd.intercept_)
+    assert_allclose(clfs.mse_path_, clfd.mse_path_)
+    assert_allclose(clfs.alphas_, clfd.alphas_)
 
-    clfs = LassoCV(max_iter=100, cv=4)
+    clfs = LassoCV(max_iter=100, cv=4, tol=1e-8)
     clfs.fit(X, y)
-    clfd = LassoCV(max_iter=100, cv=4)
+    clfd = LassoCV(max_iter=100, cv=4, tol=1e-8)
     clfd.fit(X.toarray(), y)
-    assert_almost_equal(clfs.alpha_, clfd.alpha_, 7)
-    assert_almost_equal(clfs.intercept_, clfd.intercept_, 7)
-    assert_array_almost_equal(clfs.mse_path_, clfd.mse_path_)
-    assert_array_almost_equal(clfs.alphas_, clfd.alphas_)
+    assert_allclose(clfs.alpha_, clfd.alpha_)
+    assert_allclose(clfs.intercept_, clfd.intercept_)
+    assert_allclose(clfs.mse_path_, clfd.mse_path_)
+    assert_allclose(clfs.alphas_, clfd.alphas_)
 
 
 @pytest.mark.parametrize("coo_container", COO_CONTAINERS)
@@ -354,13 +378,16 @@ def test_same_multiple_output_sparse_dense(coo_container):
 
 
 @pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
-def test_sparse_enet_coordinate_descent(csc_container):
+def test_enet_coordinate_descent_sparse(csc_container):
     """Test that a warning is issued if model does not converge"""
-    clf = Lasso(max_iter=2)
-    n_samples = 5
-    n_features = 2
-    X = csc_container((n_samples, n_features)) * 1e50
-    y = np.ones(n_samples)
+    clf = Lasso(
+        alpha=1e-10, fit_intercept=False, warm_start=True, max_iter=2, tol=1e-10
+    )
+    # Set initial coefficients to very bad values.
+    clf.coef_ = np.array([1, 1, 1, 1000])
+    X = np.array([[-1, -1, 1, 1], [1, 1, -1, -1]])
+    X = csc_container(X)
+    y = np.array([-1, 1])
     warning_message = (
         "Objective did not converge. You might want "
         "to increase the number of iterations."
@@ -375,10 +402,32 @@ def test_sparse_read_only_buffer(copy_X):
     rng = np.random.RandomState(0)
 
     clf = ElasticNet(alpha=0.1, copy_X=copy_X, random_state=rng)
-    X = sp.random(100, 20, format="csc", random_state=rng)
+    X = _sparse_random_array((100, 20), format="csc", rng=0)
 
     # Make X.data read-only
     X.data = create_memmap_backed_data(X.data)
 
     y = rng.rand(100)
     clf.fit(X, y)
+
+
+@pytest.mark.filterwarnings("ignore:With alpha=0:UserWarning")
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("Estimator", [Lasso, MultiTaskLasso])
+def test_sparse_constant_column_unpenalized_sample_weight(Estimator):
+    """Check that sparse and dense X give the same unpenalized fit with sample weights
+    and a constant column."""
+    # The rounding errors that trigger the divergence depend on the data and the
+    # platform, so a single seed would not be a reliable check.
+    for seed in range(100):
+        rng = np.random.RandomState(seed)
+        X = rng.randn(12, 3)
+        y = X @ [0.3, -0.2, 0.1] + rng.randn(12)
+        if Estimator is MultiTaskLasso:
+            y = np.c_[y, X @ [0.1, 0.3, -0.2] + rng.randn(12)]
+        X = np.c_[X, np.ones(12)]
+        sw = rng.lognormal(size=12)
+        est = Estimator(alpha=0, tol=1e-10, max_iter=10_000)
+        pred_dense = est.fit(X, y, sample_weight=sw).predict(X)
+        pred_sparse = est.fit(sp.csc_array(X), y, sample_weight=sw).predict(X)
+        assert_allclose(pred_sparse, pred_dense, rtol=1e-6, atol=1e-6)

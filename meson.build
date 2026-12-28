@@ -3,7 +3,7 @@ project(
   'c', 'cpp', 'cython',
   version: run_command('sklearn/_build_utils/version.py', check: true).stdout().strip(),
   license: 'BSD-3',
-  meson_version: '>= 1.1.0',
+  meson_version: '>= 1.9.0',
   default_options: [
     'c_std=c11',
     'cpp_std=c++14',
@@ -27,6 +27,8 @@ elif cc.get_id() == 'msvc'
 endif
 
 _global_c_args = cc.get_supported_arguments(
+  # Enable when doing profiling:
+  # '-g',
   '-Wno-unused-but-set-variable',
   '-Wno-unused-function',
   '-Wno-conversion',
@@ -42,12 +44,12 @@ if m_dep.found()
   add_project_link_arguments('-lm', language : 'c')
 endif
 
-tempita = files('sklearn/_build_utils/tempita.py')
+tempita = find_program('sklearn/_build_utils/tempita.py')
 
 py = import('python').find_installation(pure: false)
 
 # Copy all the .py files to the install dir, rather than using
-# py.install_sources and needing to list them explicitely one by one
+# py.install_sources and needing to list them explicitly one by one
 install_subdir('sklearn', install_dir: py.get_install_dir())
 
 subdir('sklearn')

@@ -11,6 +11,8 @@ from sklearn.utils._param_validation import (
     generate_valid_param,
     make_constraint,
 )
+from sklearn.utils._testing import ignore_warnings
+from sklearn.utils.deprecation import _is_deprecated
 
 
 def _get_func_info(func_module):
@@ -118,7 +120,7 @@ def _check_function_param_validation(
                 f"{func_name} does not raise an informative error message when the "
                 f"parameter {param_name} does not have a valid value.\n"
                 "Constraints should be disjoint. For instance "
-                "[StrOptions({'a_string'}), str] is not a acceptable set of "
+                "[StrOptions({'a_string'}), str] is not an acceptable set of "
                 "constraint because generating an invalid string for the first "
                 "constraint will always produce a valid string for the second "
                 "constraint."
@@ -223,7 +225,6 @@ PARAM_VALIDATION_FUNCTION_LIST = [
     "sklearn.metrics.classification_report",
     "sklearn.metrics.cluster.adjusted_mutual_info_score",
     "sklearn.metrics.cluster.contingency_matrix",
-    "sklearn.metrics.cluster.entropy",
     "sklearn.metrics.cluster.fowlkes_mallows_score",
     "sklearn.metrics.cluster.homogeneity_completeness_v_measure",
     "sklearn.metrics.cluster.normalized_mutual_info_score",
@@ -231,9 +232,11 @@ PARAM_VALIDATION_FUNCTION_LIST = [
     "sklearn.metrics.cluster.silhouette_score",
     "sklearn.metrics.cohen_kappa_score",
     "sklearn.metrics.confusion_matrix",
+    "sklearn.metrics.confusion_matrix_at_thresholds",
     "sklearn.metrics.consensus_score",
     "sklearn.metrics.coverage_error",
     "sklearn.metrics.d2_absolute_error_score",
+    "sklearn.metrics.d2_brier_score",
     "sklearn.metrics.d2_log_loss_score",
     "sklearn.metrics.d2_pinball_score",
     "sklearn.metrics.d2_tweedie_score",
@@ -263,6 +266,7 @@ PARAM_VALIDATION_FUNCTION_LIST = [
     "sklearn.metrics.mean_squared_log_error",
     "sklearn.metrics.mean_tweedie_deviance",
     "sklearn.metrics.median_absolute_error",
+    "sklearn.metrics.metric_at_thresholds",
     "sklearn.metrics.multilabel_confusion_matrix",
     "sklearn.metrics.mutual_info_score",
     "sklearn.metrics.ndcg_score",
@@ -278,6 +282,11 @@ PARAM_VALIDATION_FUNCTION_LIST = [
     "sklearn.metrics.pairwise.linear_kernel",
     "sklearn.metrics.pairwise.manhattan_distances",
     "sklearn.metrics.pairwise.nan_euclidean_distances",
+    # TODO(1.13): Remove deprecated paired_*_distances and paired_distances
+    "sklearn.metrics.pairwise.paired_cosine_distances",
+    "sklearn.metrics.pairwise.paired_distances",
+    "sklearn.metrics.pairwise.paired_euclidean_distances",
+    "sklearn.metrics.pairwise.paired_manhattan_distances",
     "sklearn.metrics.pairwise.pairwise_distances_argmin_min",
     "sklearn.metrics.pairwise.pairwise_kernels",
     "sklearn.metrics.pairwise.polynomial_kernel",
@@ -339,31 +348,12 @@ def test_function_param_validation(func_module):
 
     parameter_constraints = getattr(func, "_skl_parameter_constraints")
 
-    _check_function_param_validation(
-        func, func_name, func_params, required_params, parameter_constraints
-    )
-
-
-# TODO(1.9): Remove when paired_distances and paired_*_distances are removed
-DEPRECATED_PARAM_VALIDATION_FUNCTION_LIST = [
-    "sklearn.metrics.pairwise.paired_cosine_distances",
-    "sklearn.metrics.pairwise.paired_distances",
-    "sklearn.metrics.pairwise.paired_euclidean_distances",
-    "sklearn.metrics.pairwise.paired_manhattan_distances",
-]
-
-
-# TODO(1.9): Remove when paired_distances and paired_*_distances are removed
-@pytest.mark.parametrize("func_module", DEPRECATED_PARAM_VALIDATION_FUNCTION_LIST)
-def test_deprecated_function_param_validation(func_module):
-    """Check param validation for deprecated public functions that are not wrappers
-    around estimators.
-    """
-    func, func_name, func_params, required_params = _get_func_info(func_module)
-
-    parameter_constraints = getattr(func, "_skl_parameter_constraints")
-
-    with pytest.warns(FutureWarning):
+    if _is_deprecated(func):
+        with ignore_warnings(category=FutureWarning):
+            _check_function_param_validation(
+                func, func_name, func_params, required_params, parameter_constraints
+            )
+    else:
         _check_function_param_validation(
             func, func_name, func_params, required_params, parameter_constraints
         )

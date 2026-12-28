@@ -17,9 +17,7 @@ from scipy.spatial.distance import (
 from sklearn import config_context
 from sklearn.exceptions import DataConversionWarning
 
-# TODO(1.9): Remove import for paired_distances, paired_cosine_distances,
-# paired_euclidean_distances, paired_manhattan_distances since
-# paired_*_distances public functions are deprecated in 1.9.
+# TODO(1.13): Remove deprecated paired_*_distances and paired_distances imports
 from sklearn.metrics.pairwise import (
     _PAIRED_DISTANCES,
     PAIRWISE_BOOLEAN_FUNCTIONS,
@@ -56,11 +54,19 @@ from sklearn.metrics.pairwise import (
     sigmoid_kernel,
 )
 from sklearn.preprocessing import normalize
+from sklearn.utils._array_api import (
+    get_namespace,
+    move_to,
+    xpx,
+    yield_namespace_device_dtype_combinations,
+)
 from sklearn.utils._testing import (
+    _array_api_for_tests,
     assert_allclose,
     assert_almost_equal,
     assert_array_equal,
     ignore_warnings,
+    skip_if_use_threading_backend_with_high_parallelism,
 )
 from sklearn.utils.fixes import (
     BSR_CONTAINERS,
@@ -151,6 +157,65 @@ def test_pairwise_distances_for_dense_data(global_dtype):
     assert_allclose(S, S2)
 
 
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("metric", ["cosine", "euclidean", "manhattan"])
+def test_pairwise_distances_array_api(array_namespace, device_name, dtype_name, metric):
+    # Test array API support in pairwise_distances.
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    rng = np.random.RandomState(0)
+    # Euclidean distance should be equivalent to calling the function.
+    X_np = rng.random_sample((5, 4)).astype(dtype_name, copy=False)
+    Y_np = rng.random_sample((5, 4)).astype(dtype_name, copy=False)
+    X_xp = xp.asarray(X_np, device=device)
+    Y_xp = xp.asarray(Y_np, device=device)
+
+    # Test with Y=None
+    with config_context(array_api_dispatch=True):
+        D_xp = pairwise_distances(X_xp, metric=metric)
+        D_xp_np = move_to(D_xp, xp=np, device="cpu")
+        assert get_namespace(D_xp)[0].__name__ == xp.__name__
+        assert D_xp.device == X_xp.device
+        assert D_xp.dtype == X_xp.dtype
+
+    with config_context(array_api_dispatch=False):
+        D_np = pairwise_distances(X_np, metric=metric)
+    assert_allclose(D_xp_np, D_np)
+
+    # Test with Y=Y_np/Y_xp
+    with config_context(array_api_dispatch=True):
+        D_xp = pairwise_distances(X_xp, Y=Y_xp, metric=metric)
+        D_xp_np = move_to(D_xp, xp=np, device="cpu")
+        assert get_namespace(D_xp)[0].__name__ == xp.__name__
+        assert D_xp.device == X_xp.device
+        assert D_xp.dtype == X_xp.dtype
+
+    with config_context(array_api_dispatch=False):
+        D_np = pairwise_distances(X_np, Y=Y_np, metric=metric)
+    assert_allclose(D_xp_np, D_np)
+
+
+def test_pairwise_distances_array_api_no_warnings():
+    # Regression test for https://github.com/scikit-learn/scikit-learn/issues/33829
+    # pairwise_distances should not emit cross-library dtype comparison warnings
+    # when called with Array API inputs under array_api_dispatch=True.
+    xp, device = _array_api_for_tests("array_api_strict")
+
+    rng = np.random.RandomState(0)
+    X_np = rng.random_sample((5, 4))
+    Y_np = rng.random_sample((3, 4))
+    X_xp = xp.asarray(X_np, device=device)
+    Y_xp = xp.asarray(Y_np, device=device)
+
+    with config_context(array_api_dispatch=True):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            pairwise_distances(X_xp, Y_xp, metric="euclidean")
+
+
 @pytest.mark.parametrize("coo_container", COO_CONTAINERS)
 @pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
 @pytest.mark.parametrize("bsr_container", BSR_CONTAINERS)
@@ -235,7 +300,7 @@ def test_pairwise_boolean_distance(metric):
     with ignore_warnings(category=DataConversionWarning):
         for Z in [Y, None]:
             res = pairwise_distances(X, Z, metric=metric)
-            np.nan_to_num(res, nan=0, posinf=0, neginf=0, copy=False)
+            xpx.nan_to_num(res, fill_value=0)
             assert np.sum(res != 0) == 0
 
     # non-boolean arrays are converted to boolean for boolean
@@ -303,10 +368,18 @@ _minkowski_kwds = {"w": np.arange(1, 5).astype("double", copy=False), "p": 1}
 
 
 def callable_rbf_kernel(x, y, **kwds):
+    xp, _ = get_namespace(x, y)
     # Callable version of pairwise.rbf_kernel.
-    K = rbf_kernel(np.atleast_2d(x), np.atleast_2d(y), **kwds)
+    K = rbf_kernel(
+        xpx.atleast_nd(x, ndim=2, xp=xp), xpx.atleast_nd(y, ndim=2, xp=xp), **kwds
+    )
     # unpack the output since this is a scalar packed in a 0-dim array
-    return K.item()
+    # Note below is array API version of numpys `item()`
+    if K.ndim > 0:
+        K_flat = xp.reshape(K, (-1,))
+        if K_flat.shape == (1,):
+            return float(K_flat[0])
+    raise ValueError("can only convert an array of size 1 to a Python scalar")
 
 
 @pytest.mark.parametrize(
@@ -340,6 +413,56 @@ def test_pairwise_parallel(func, metric, kwds, dtype):
     S = func(X, Y, metric=metric, n_jobs=1, **kwds)
     S2 = func(X, Y, metric=metric, n_jobs=2, **kwds)
     assert_allclose(S, S2)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize(
+    "func, metric, kwds",
+    [
+        (pairwise_distances, "euclidean", {}),
+        (pairwise_distances, "manhattan", {}),
+        (pairwise_kernels, "polynomial", {"degree": 1}),
+        (pairwise_kernels, callable_rbf_kernel, {"gamma": 0.1}),
+        (pairwise_kernels, "laplacian", {"gamma": 0.1}),
+    ],
+)
+def test_pairwise_parallel_array_api(
+    func, metric, kwds, array_namespace, device_name, dtype_name
+):
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    rng = np.random.RandomState(0)
+    X_np = np.array(5 * rng.random_sample((5, 4)), dtype=dtype_name)
+    Y_np = np.array(5 * rng.random_sample((3, 4)), dtype=dtype_name)
+    X_xp = xp.asarray(X_np, device=device)
+    Y_xp = xp.asarray(Y_np, device=device)
+
+    with config_context(array_api_dispatch=True):
+        for Y_xp_current, Y_np_current in ((None, None), (Y_xp, Y_np)):
+            n_job1_xp = func(X_xp, Y_xp_current, metric=metric, n_jobs=1, **kwds)
+            n_job1_xp_np = move_to(n_job1_xp, xp=np, device="cpu")
+            assert get_namespace(n_job1_xp)[0].__name__ == xp.__name__
+            assert n_job1_xp.device == X_xp.device
+            assert n_job1_xp.dtype == X_xp.dtype
+
+            n_job2_xp = func(X_xp, Y_xp_current, metric=metric, n_jobs=2, **kwds)
+            n_job2_xp_np = move_to(n_job2_xp, xp=np, device="cpu")
+            assert get_namespace(n_job2_xp)[0].__name__ == xp.__name__
+            assert n_job2_xp.device == X_xp.device
+            assert n_job2_xp.dtype == X_xp.dtype
+
+            with config_context(array_api_dispatch=False):
+                if Y_np_current is None:
+                    n_job2_np = func(X_np, metric=metric, n_jobs=2, **kwds)
+                else:
+                    n_job2_np = func(
+                        X_np, Y_np_current, metric=metric, n_jobs=2, **kwds
+                    )
+
+            assert_allclose(n_job1_xp_np, n_job2_xp_np)
+            assert_allclose(n_job2_xp_np, n_job2_np)
 
 
 def test_pairwise_callable_nonstrict_metric():
@@ -386,6 +509,51 @@ def test_pairwise_kernels(metric, csr_container):
     assert_allclose(K1, K2)
 
 
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize(
+    "metric",
+    ["rbf", "sigmoid", "polynomial", "linear", "laplacian", "chi2", "additive_chi2"],
+)
+def test_pairwise_kernels_array_api(metric, array_namespace, device_name, dtype_name):
+    # Test array API support in pairwise_kernels.
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    rng = np.random.RandomState(0)
+    X_np = 10 * rng.random_sample((5, 4))
+    X_np = X_np.astype(dtype_name, copy=False)
+    Y_np = 10 * rng.random_sample((2, 4))
+    Y_np = Y_np.astype(dtype_name, copy=False)
+    X_xp = xp.asarray(X_np, device=device)
+    Y_xp = xp.asarray(Y_np, device=device)
+
+    # Test with Y=None
+    with config_context(array_api_dispatch=True):
+        K_xp = pairwise_kernels(X_xp, metric=metric)
+        K_xp_np = move_to(K_xp, xp=np, device="cpu")
+        assert get_namespace(K_xp)[0].__name__ == xp.__name__
+        assert K_xp.device == X_xp.device
+        assert K_xp.dtype == X_xp.dtype
+
+    with config_context(array_api_dispatch=False):
+        K_np = pairwise_kernels(X_np, metric=metric)
+    assert_allclose(K_xp_np, K_np)
+
+    # Test with Y=Y_np/Y_xp
+    with config_context(array_api_dispatch=True):
+        K_xp = pairwise_kernels(X_xp, Y=Y_xp, metric=metric)
+        K_xp_np = move_to(K_xp, xp=np, device="cpu")
+        assert get_namespace(K_xp)[0].__name__ == xp.__name__
+        assert K_xp.device == X_xp.device
+        assert K_xp.dtype == X_xp.dtype
+
+    with config_context(array_api_dispatch=False):
+        K_np = pairwise_kernels(X_np, Y=Y_np, metric=metric)
+    assert_allclose(K_xp_np, K_np)
+
+
 def test_pairwise_kernels_callable():
     # Test the pairwise_kernels helper function
     # with a callable function, with given keywords.
@@ -420,7 +588,7 @@ def test_pairwise_kernels_filter_param():
 
 @pytest.mark.parametrize("metric, func", _PAIRED_DISTANCES.items())
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
-def test__paired_distances(metric, func, csr_container):
+def test_paired_distances(metric, func, csr_container):
     # Test the pairwise_distance helper function.
     rng = np.random.RandomState(0)
     # Euclidean distance should be equivalent to calling the function.
@@ -461,6 +629,9 @@ def test_paired_distances_callable(global_dtype):
         _paired_distances(X, Y)
 
 
+# XXX: thread-safety bug tracked at:
+# https://github.com/scikit-learn/scikit-learn/issues/31884
+@pytest.mark.thread_unsafe
 @pytest.mark.parametrize("dok_container", DOK_CONTAINERS)
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_pairwise_distances_argmin_min(dok_container, csr_container, global_dtype):
@@ -719,6 +890,25 @@ def test_parallel_pairwise_distances_diagonal(metric, global_dtype):
     X = rng.normal(size=(1000, 10), scale=1e10).astype(global_dtype, copy=False)
     distances = pairwise_distances(X, metric=metric, n_jobs=2)
     assert_allclose(np.diag(distances), 0, atol=1e-10)
+
+
+def test_parallel_pairwise_distances_y_norm_squared():
+    """Check that Y_norm_squared is correctly sliced alongside Y.
+
+    Non-regression test for issue #33877.
+    """
+    rng = np.random.RandomState(42)
+    X = rng.rand(13, 4)
+    Y = rng.rand(15, 4)
+    Y_norm_squared = (Y**2).sum(axis=1)
+
+    D_single = pairwise_distances(
+        X, Y, metric="euclidean", n_jobs=1, Y_norm_squared=Y_norm_squared
+    )
+    D_parallel = pairwise_distances(
+        X, Y, metric="euclidean", n_jobs=2, Y_norm_squared=Y_norm_squared
+    )
+    assert_allclose(D_parallel, D_single)
 
 
 @pytest.mark.filterwarnings("ignore:Could not adhere to working_memory config")
@@ -1064,7 +1254,7 @@ def test_nan_euclidean_distances_complete_nan(missing_value):
 
 
 @pytest.mark.parametrize("missing_value", [np.nan, -1])
-def test_nan_euclidean_distances_not_trival(missing_value):
+def test_nan_euclidean_distances_not_trivial(missing_value):
     X = np.array(
         [
             [1.0, missing_value, 3.0, 4.0, 2.0],
@@ -1194,7 +1384,7 @@ def test_haversine_distances():
 # Paired distances
 
 
-def test__paired_euclidean_distances():
+def test_paired_euclidean_distances():
     # Check the paired Euclidean distances computation
     X = [[0], [0]]
     Y = [[1], [2]]
@@ -1202,7 +1392,7 @@ def test__paired_euclidean_distances():
     assert_allclose(D, [1.0, 2.0])
 
 
-def test__paired_manhattan_distances():
+def test_paired_manhattan_distances():
     # Check the paired manhattan distances computation
     X = [[0], [0]]
     Y = [[1], [2]]
@@ -1210,8 +1400,8 @@ def test__paired_manhattan_distances():
     assert_allclose(D, [1.0, 2.0])
 
 
-def test__paired_cosine_distances():
-    # Check the paired manhattan distances computation
+def test_paired_cosine_distances():
+    # Check the paired cosine distances computation
     X = [[0], [0]]
     Y = [[1], [2]]
     D = _paired_cosine_distances(X, Y)
@@ -1324,7 +1514,7 @@ def test_rbf_kernel():
     rng = np.random.RandomState(0)
     X = rng.random_sample((5, 4))
     K = rbf_kernel(X, X)
-    # the diagonal elements of a rbf kernel are 1
+    # the diagonal elements of an rbf kernel are 1
     assert_allclose(K.flat[::6], np.ones(5))
 
 
@@ -1536,11 +1726,12 @@ def test_pairwise_distances_data_derived_params_error(metric):
 
     with pytest.raises(
         ValueError,
-        match=rf"The '(V|VI)' parameter is required for the " rf"{metric} metric",
+        match=rf"The '(V|VI)' parameter is required for the {metric} metric",
     ):
         pairwise_distances(X, Y, metric=metric)
 
 
+@skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize(
     "metric",
     [
@@ -1665,6 +1856,9 @@ def test_pairwise_dist_custom_metric_for_bool():
     assert_allclose(actual_distance, expected_distance)
 
 
+# TODO: remove mark once loky bug is fixed:
+# https://github.com/joblib/loky/issues/458
+@pytest.mark.thread_unsafe
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_sparse_manhattan_readonly_dataset(csr_container):
     # Non-regression test for: https://github.com/scikit-learn/scikit-learn/issues/7981
@@ -1677,75 +1871,26 @@ def test_sparse_manhattan_readonly_dataset(csr_container):
     )
 
 
-# TODO(1.9): Remove in 1.9
-def test_paired_distances_deprecation():
-    """Check that we issue the FutureWarning regarding the deprecation of
-    paired_distances for gh-26982"""
-
+# TODO(1.13): Remove
+@pytest.mark.parametrize(
+    "public_func, private_func",
+    [
+        (paired_distances, _paired_distances),
+        (paired_euclidean_distances, _paired_euclidean_distances),
+        (paired_manhattan_distances, _paired_manhattan_distances),
+        (paired_cosine_distances, _paired_cosine_distances),
+    ],
+)
+def test_paired_distances_deprecation(public_func, private_func):
     rng = np.random.RandomState(0)
     X = rng.random_sample((5, 4))
     Y = rng.random_sample((5, 4))
 
-    warn_msg = "The public function `sklearn.pairwise.paired_distances`"
-    " has been deprecated in 1.7 and will be removed in 1.9."
-    with pytest.warns(FutureWarning, match=warn_msg):
-        paired_distances(X, Y)
-
-
-# TODO(1.9): Remove in 1.9
-def test_paired_cosine_distances_deprecation():
-    """Check that we issue the FutureWarning regarding the deprecation of
-    paired_cosine_distances for gh-26982"""
-
-    rng = np.random.RandomState(0)
-    X = rng.random_sample((5, 4))
-    Y = rng.random_sample((5, 4))
-
-    warn_msg = "The public function `sklearn.pairwise.paired_cosine_distances`"
-    " has been deprecated in 1.7 and will be removed in 1.9."
-    with pytest.warns(FutureWarning, match=warn_msg):
-        paired_cosine_distances(X, Y)
-
-
-# TODO(1.9): Remove in 1.9
-def test_paired_euclidean_distances_deprecation():
-    """Check that we issue the FutureWarning regarding the deprecation of
-    paired_euclidean_distances for gh-26982"""
-
-    rng = np.random.RandomState(0)
-    X = rng.random_sample((5, 4))
-    Y = rng.random_sample((5, 4))
-
-    warn_msg = "The public function `sklearn.pairwise.paired_euclidean_distances`"
-    " has been deprecated in 1.7 and will be removed in 1.9."
-    with pytest.warns(FutureWarning, match=warn_msg):
-        paired_euclidean_distances(X, Y)
-
-
-# TODO(1.9): Remove in 1.9
-def test_paired_manhattan_distances_deprecation():
-    """Check that we issue the FutureWarning regarding the deprecation of
-    paired_manhattan_distances for gh-26982"""
-
-    rng = np.random.RandomState(0)
-    X = rng.random_sample((5, 4))
-    Y = rng.random_sample((5, 4))
-
-    warn_msg = "The public function `sklearn.pairwise.paired_manhattan_distances`"
-    " has been deprecated in 1.7 and will be removed in 1.9."
-    with pytest.warns(FutureWarning, match=warn_msg):
-        paired_manhattan_distances(X, Y)
-
-
-# TODO(1.8): remove
-def test_force_all_finite_rename_warning():
-    X = np.random.uniform(size=(10, 10))
-    Y = np.random.uniform(size=(10, 10))
-
-    msg = "'force_all_finite' was renamed to 'ensure_all_finite'"
-
-    with pytest.warns(FutureWarning, match=msg):
-        check_pairwise_arrays(X, Y, force_all_finite=True)
-
-    with pytest.warns(FutureWarning, match=msg):
-        pairwise_distances(X, Y, force_all_finite=True)
+    warn_msg = (
+        rf"`sklearn\.metrics\.pairwise\.{public_func.__name__}` is deprecated "
+        r"in version 1\.11 and will be removed in 1\.13\."
+    )
+    with pytest.warns(FutureWarning, match=warn_msg) as record:
+        res = public_func(X, Y)
+    assert len(record) == 1
+    assert_allclose(res, private_func(X, Y))

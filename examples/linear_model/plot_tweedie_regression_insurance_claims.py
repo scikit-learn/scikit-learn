@@ -68,7 +68,7 @@ def load_mtpl2(n_samples=None):
     # freMTPL2freq dataset from https://www.openml.org/d/41214
     df_freq = fetch_openml(data_id=41214, as_frame=True).data
     df_freq["IDpol"] = df_freq["IDpol"].astype(int)
-    df_freq.set_index("IDpol", inplace=True)
+    df_freq = df_freq.set_index("IDpol")
 
     # freMTPL2sev dataset from https://www.openml.org/d/41215
     df_sev = fetch_openml(data_id=41215, as_frame=True).data
@@ -239,7 +239,9 @@ column_trans = ColumnTransformer(
     [
         (
             "binned_numeric",
-            KBinsDiscretizer(n_bins=10, random_state=0),
+            KBinsDiscretizer(
+                n_bins=10, quantile_method="averaged_inverted_cdf", random_state=0
+            ),
             ["VehAge", "DrivAge"],
         ),
         (
@@ -604,8 +606,9 @@ for subset_label, X, df in [
             "predicted, frequency*severity model": np.sum(
                 exposure * glm_freq.predict(X) * glm_sev.predict(X)
             ),
-            "predicted, tweedie, power=%.2f"
-            % glm_pure_premium.power: np.sum(exposure * glm_pure_premium.predict(X)),
+            "predicted, tweedie, power=%.2f" % glm_pure_premium.power: np.sum(
+                exposure * glm_pure_premium.predict(X)
+            ),
         }
     )
 
@@ -689,8 +692,7 @@ ax.plot([0, 1], [0, 1], linestyle="--", color="black", label="Random baseline")
 ax.set(
     title="Lorenz Curves",
     xlabel=(
-        "Cumulative proportion of exposure\n"
-        "(ordered by model from safest to riskiest)"
+        "Cumulative proportion of exposure\n(ordered by model from safest to riskiest)"
     ),
     ylabel="Cumulative proportion of claim amounts",
 )
