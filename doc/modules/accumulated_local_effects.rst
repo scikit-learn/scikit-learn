@@ -58,10 +58,10 @@ not interact, the two-way ALE is zero everywhere, even when each feature has a s
 one-way effect. To read the total effect of the two features, keep their one-way ALE
 plots in mind. In the above figure, the number of bike rentals is higher than the
 one-way effects of the temperature and the humidity suggest on days above 26 degrees
-Celsius with a humidity between 0.4 and 0.65 (yellow cells), and lower on days
-between 20 and 25 degrees with a humidity above 0.85 (purple cells). Each cell is
-estimated with the samples that fall into it, so cells with few samples give less
-reliable estimates.
+Celsius with a humidity below 0.5 (yellow cells), and lower on days between 20 and
+25 degrees with a humidity above 0.85 (purple cells). Each cell is estimated with
+the samples that fall into it, so cells with few samples give less reliable
+estimates.
 
 Some cells of the two-way plot are white. These cells contain no samples: for
 example, there are no days that are both very hot and very humid. There is no data
