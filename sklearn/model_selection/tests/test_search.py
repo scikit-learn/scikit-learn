@@ -232,6 +232,26 @@ def test_parameter_grid():
     assert_grid_iter_equals_getitem(has_empty)
 
 
+def test_parameter_grid_negative_index():
+    for params in (
+        [{"a": [0, 1]}, {"b": [3]}],
+        [{"a": [0, 1]}, {}, {"c": [4, 5]}],
+        {"a": [1, 2], "b": [3, 4]},
+    ):
+        grid = ParameterGrid(params)
+        points = list(grid)
+        assert [grid[i] for i in range(-len(grid), 0)] == points
+        with pytest.raises(IndexError):
+            grid[-len(grid) - 1]
+        with pytest.raises(IndexError):
+            grid[len(grid)]
+
+    empty = ParameterGrid({})
+    assert empty[-1] == {}
+    with pytest.raises(IndexError):
+        empty[-2]
+
+
 def test_grid_search():
     # Test that the best estimator contains the right value for foo_param
     clf = MockClassifier()

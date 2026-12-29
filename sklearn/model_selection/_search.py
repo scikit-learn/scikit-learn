@@ -193,6 +193,10 @@ class ParameterGrid:
         """
         # This is used to make discrete sampling without replacement memory
         # efficient.
+        if ind < 0:
+            ind += len(self)
+            if ind < 0:
+                raise IndexError("ParameterGrid index out of range")
         for sub_grid in self.param_grid:
             # XXX: could memoize information used here
             if not sub_grid:
