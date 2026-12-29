@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 import scipy.sparse
 from scipy.special import comb
+from scipy.stats import norm
 
 import sklearn
 from sklearn import clone, datasets
@@ -299,12 +300,12 @@ def test_probability(name):
     "name, criterion",
     itertools.chain(
         product(FOREST_CLASSIFIERS, ["gini", "log_loss"]),
-        product(FOREST_REGRESSORS, ["squared_error", "absolute_error"]),
+        product(FOREST_REGRESSORS, ["squared_error", "absolute_error", "quantile"]),
     ),
 )
 def test_importances(dtype, name, criterion):
     tolerance = 0.01
-    if name in FOREST_REGRESSORS and criterion == "absolute_error":
+    if name in FOREST_REGRESSORS and criterion in {"absolute_error", "quantile"}:
         tolerance = 0.05
 
     # cast as dtype
@@ -342,6 +343,43 @@ def test_importances(dtype, name, criterion):
         est.fit(X, y, sample_weight=scale * sample_weight)
         importances_bis = est.feature_importances_
         assert np.abs(importances - importances_bis).mean() < tolerance
+
+
+@pytest.mark.parametrize("name", FOREST_REGRESSORS)
+@pytest.mark.parametrize("quantile", [0.15, 0.75, 0.9])
+def test_quantile_criterion_calibration(name, quantile, global_random_seed):
+    """Check that P(y < predicted quantile | X) is close to the requested level.
+
+    y is Gaussian with a constant mean and a scale that is constant in each region
+    of X: the conditional mean and median are the same everywhere, so only the
+    pinball loss at a level other than 0.5 can find the boundaries between the
+    regions.
+    """
+    rng = np.random.default_rng(global_random_seed)
+    mean, scales = 1.234, np.array([1.0, 4.0, 2.0, 8.0])
+    n_regions, n_samples_per_region, n_features = scales.size, 2000, 10
+    region = np.repeat(np.arange(n_regions), n_samples_per_region)
+    # Each feature is drawn independently within the region of the sample. With
+    # several features, ExtraTreesRegressor picks the best of several random
+    # thresholds in each node, so it can get close to the boundaries.
+    X = region[:, None] + rng.uniform(0.0, 1.0, size=(region.size, n_features))
+    y = mean + scales[region] * rng.standard_normal(region.size)
+
+    forest = FOREST_REGRESSORS[name](
+        criterion="quantile",
+        quantile=quantile,
+        n_estimators=10,
+        # Keep the number of leaves small: leaves smaller than a region would mostly
+        # contain samples from a single region, whatever the criterion.
+        max_leaf_nodes=6,
+        random_state=global_random_seed,
+    ).fit(X, y)
+
+    # The noise is Gaussian, so the level reached by the prediction in each region,
+    # P(y < prediction), is known exactly.
+    X_centers = np.repeat(np.arange(n_regions)[:, None] + 0.5, n_features, axis=1)
+    levels = norm.cdf((forest.predict(X_centers) - mean) / scales)
+    assert_allclose(levels, quantile, atol=0.05)
 
 
 def test_importances_asymptotic():
@@ -2055,19 +2093,20 @@ def test_invalid_categorical(name, categorical_features, match):
         )
 
 
-def test_categorical_absolute_error():
-    """Categorical features with criterion='absolute_error' are only supported by
-    the random splitter: ExtraTrees fit, RandomForest raises.
+@pytest.mark.parametrize("criterion", ["absolute_error", "quantile"])
+def test_categorical_absolute_error(criterion):
+    """Categorical features with criterion='absolute_error' or 'quantile' are only
+    supported by the random splitter: ExtraTrees fit, RandomForest raises.
     """
     X = np.array([[0.0], [1.0], [0.0], [1.0]], dtype=np.float64)
     y = np.array([0.0, 1.0, 0.0, 1.0])
-    params = dict(categorical_features=[0], criterion="absolute_error", random_state=0)
+    params = dict(categorical_features=[0], criterion=criterion, random_state=0)
 
     with pytest.raises(
         ValueError,
         match=(
             "Categorical features with splitter='best' are not supported with "
-            "criterion='absolute_error'"
+            f"criterion='{criterion}'"
         ),
     ):
         RandomForestRegressor(**params).fit(X, y)

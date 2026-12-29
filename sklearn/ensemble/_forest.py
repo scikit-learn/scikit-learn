@@ -1561,20 +1561,25 @@ class RandomForestRegressor(ForestRegressor):
     n_estimators : int, default=100
         The number of trees in the forest.
 
-    criterion : {"squared_error", "absolute_error", "poisson"}, default="squared_error"
+    criterion : {"squared_error", "absolute_error", "quantile", "poisson"}, \
+            default="squared_error"
         The function to measure the quality of a split. Supported criteria
         are "squared_error" for the mean squared error, which is equal to
         variance reduction as feature selection criterion and minimizes the L2
         loss using the mean of each terminal node, "absolute_error" for the mean
         absolute error, which minimizes the L1 loss using the median of each terminal
-        node, and "poisson" which uses reduction in Poisson deviance to find splits,
-        also using the mean of each terminal node.
+        node, "quantile" which minimizes the pinball loss using the quantile of each
+        terminal node (controlled by ``quantile``), and "poisson" which uses reduction
+        in Poisson deviance to find splits, also using the mean of each terminal node.
 
         .. versionadded:: 1.0
            Poisson criterion.
 
         .. versionchanged:: 1.9
             Criterion `"friedman_mse"` was deprecated.
+
+        .. versionadded:: 1.11
+           Quantile/Pinball loss criterion
 
     max_depth : int, default=None
         The maximum depth of the tree. If None, then nodes are expanded until
@@ -1659,6 +1664,10 @@ class RandomForestRegressor(ForestRegressor):
         Provide a callable with signature `metric(y_true, y_pred)` to use a
         custom metric. Only available if `bootstrap=True`.
 
+        The default metric is not meaningful with ``criterion="quantile"``. Pass
+        a callable instead, e.g. ``partial(mean_pinball_loss, alpha=quantile)``.
+        Note that ``oob_score_`` is then a loss, i.e. lower is better.
+
         For an illustration of out-of-bag (OOB) error estimation, see the example
         :ref:`sphx_glr_auto_examples_ensemble_plot_ensemble_oob.py`.
 
@@ -1722,6 +1731,21 @@ class RandomForestRegressor(ForestRegressor):
 
         .. versionadded:: 1.4
 
+    quantile : float, default=0.5
+        The quantile to predict when ``criterion="quantile"``. It must be strictly
+        between 0 and 1.
+
+        For quantiles far from 0.5, small leaves (especially leaves smaller than
+        ``1 / min(quantile, 1 - quantile)``) bias the predictions towards the
+        center of the distribution. See
+        :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_with_trees.py`
+        for a discussion on tuning the tree-growth parameters.
+
+        ``quantile=0.5`` gives the same splits and predictions as
+        ``criterion="absolute_error"``, but impurities half as large.
+
+        .. versionadded:: 1.11
+
     categorical_features : array-like of {bool, int, str} of shape (n_features,) or \
         (n_categorical_features,), or "from_dtype", default=None
         Indicates which features are treated as categorical.
@@ -1744,7 +1768,7 @@ class RandomForestRegressor(ForestRegressor):
 
         Trees in the forest use the best split strategy, so categorical
         features are only supported for single-output regression, and not with
-        `criterion="absolute_error"`.
+        `criterion="absolute_error"` or `criterion="quantile"`.
 
         ``warm_start`` is not supported when categorical features are used.
 
@@ -1833,6 +1857,11 @@ class RandomForestRegressor(ForestRegressor):
     rather than ``n_features / 3``. The latter was originally suggested in
     [1]_, whereas the former was more recently justified empirically in [2]_.
 
+    With ``criterion="quantile"``, the forest estimates a single quantile, at the
+    level set by ``quantile``, by averaging the leaf quantiles of trees grown to
+    minimize the pinball loss. In contrast, the "Quantile Regression Forests" of
+    [3]_ can predict all quantile levels with a single fit based on the squared error.
+
     References
     ----------
     .. [1] :doi:`L. Breiman, "Random Forests", Machine Learning, 45(1), 5-32, 2001.
@@ -1840,6 +1869,9 @@ class RandomForestRegressor(ForestRegressor):
 
     .. [2] P. Geurts, D. Ernst., and L. Wehenkel, "Extremely randomized
            trees", Machine Learning, 63(1), 3-42, 2006.
+
+    .. [3] N. Meinshausen, "Quantile Regression Forests", Journal of Machine
+           Learning Research, 7, 983-999, 2006.
 
     Examples
     --------
@@ -1881,6 +1913,7 @@ class RandomForestRegressor(ForestRegressor):
         ccp_alpha=0.0,
         max_samples=None,
         monotonic_cst=None,
+        quantile=0.5,
         categorical_features=None,  # TODO(1.13): change default to "from_dtype"
     ):
         super().__init__(
@@ -1898,6 +1931,7 @@ class RandomForestRegressor(ForestRegressor):
                 "random_state",
                 "ccp_alpha",
                 "monotonic_cst",
+                "quantile",
                 "categorical_features",
             ),
             bootstrap=bootstrap,
@@ -1929,6 +1963,7 @@ class RandomForestRegressor(ForestRegressor):
         self.min_impurity_decrease = min_impurity_decrease
         self.ccp_alpha = ccp_alpha
         self.monotonic_cst = monotonic_cst
+        self.quantile = quantile
         self.categorical_features = categorical_features
 
 
@@ -2362,17 +2397,22 @@ class ExtraTreesRegressor(ForestRegressor):
     n_estimators : int, default=100
         The number of trees in the forest.
 
-    criterion : {"squared_error", "absolute_error", "poisson"}, default="squared_error"
+    criterion : {"squared_error", "absolute_error", "quantile", "poisson"}, \
+            default="squared_error"
         The function to measure the quality of a split. Supported criteria
         are "squared_error" for the mean squared error, which is equal to
         variance reduction as feature selection criterion and minimizes the L2
         loss using the mean of each terminal node, "absolute_error" for the mean
         absolute error, which minimizes the L1 loss using the median of each terminal
-        node, and "poisson" which uses reduction in Poisson deviance to find splits,
-        also using the mean of each terminal node.
+        node, "quantile" which minimizes the pinball loss using the quantile of each
+        terminal node (controlled by ``quantile``), and "poisson" which uses reduction
+        in Poisson deviance to find splits, also using the mean of each terminal node.
 
         .. versionchanged:: 1.9
             Criterion `"friedman_mse"` was deprecated.
+
+        .. versionadded:: 1.11
+           Quantile/Pinball loss criterion
 
     max_depth : int, default=None
         The maximum depth of the tree. If None, then nodes are expanded until
@@ -2457,6 +2497,10 @@ class ExtraTreesRegressor(ForestRegressor):
         Provide a callable with signature `metric(y_true, y_pred)` to use a
         custom metric. Only available if `bootstrap=True`.
 
+        The default metric is not meaningful with ``criterion="quantile"``. Pass
+        a callable instead, e.g. ``partial(mean_pinball_loss, alpha=quantile)``.
+        Note that ``oob_score_`` is then a loss, i.e. lower is better.
+
         For an illustration of out-of-bag (OOB) error estimation, see the example
         :ref:`sphx_glr_auto_examples_ensemble_plot_ensemble_oob.py`.
 
@@ -2523,6 +2567,21 @@ class ExtraTreesRegressor(ForestRegressor):
         Read more in the :ref:`User Guide <monotonic_cst_gbdt>`.
 
         .. versionadded:: 1.4
+
+    quantile : float, default=0.5
+        The quantile to predict when ``criterion="quantile"``. It must be strictly
+        between 0 and 1.
+
+        For quantiles far from 0.5, small leaves (especially leaves smaller than
+        ``1 / min(quantile, 1 - quantile)``) bias the predictions towards the
+        center of the distribution. See
+        :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_with_trees.py`
+        for a discussion on tuning the tree-growth parameters.
+
+        ``quantile=0.5`` gives the same splits and predictions as
+        ``criterion="absolute_error"``, but impurities half as large.
+
+        .. versionadded:: 1.11
 
     categorical_features : array-like of {bool, int, str} of shape (n_features,) or \
         (n_categorical_features,), or "from_dtype", default=None
@@ -2620,10 +2679,18 @@ class ExtraTreesRegressor(ForestRegressor):
     reduce memory consumption, the complexity and size of the trees should be
     controlled by setting those parameter values.
 
+    With ``criterion="quantile"``, the forest estimates a single quantile, at the
+    level set by ``quantile``, by averaging the leaf quantiles of trees grown to
+    minimize the pinball loss. In contrast, the "Quantile Regression Forests" of
+    [2]_ can predict all quantile levels with a single fit based on the squared error.
+
     References
     ----------
     .. [1] P. Geurts, D. Ernst., and L. Wehenkel, "Extremely randomized trees",
            Machine Learning, 63(1), 3-42, 2006.
+
+    .. [2] N. Meinshausen, "Quantile Regression Forests", Journal of Machine
+           Learning Research, 7, 983-999, 2006.
 
     Examples
     --------
@@ -2666,6 +2733,7 @@ class ExtraTreesRegressor(ForestRegressor):
         ccp_alpha=0.0,
         max_samples=None,
         monotonic_cst=None,
+        quantile=0.5,
         categorical_features=None,  # TODO(1.13): change default to "from_dtype"
     ):
         super().__init__(
@@ -2683,6 +2751,7 @@ class ExtraTreesRegressor(ForestRegressor):
                 "random_state",
                 "ccp_alpha",
                 "monotonic_cst",
+                "quantile",
                 "categorical_features",
             ),
             bootstrap=bootstrap,
@@ -2714,6 +2783,7 @@ class ExtraTreesRegressor(ForestRegressor):
         self.min_impurity_decrease = min_impurity_decrease
         self.ccp_alpha = ccp_alpha
         self.monotonic_cst = monotonic_cst
+        self.quantile = quantile
         self.categorical_features = categorical_features
 
 
