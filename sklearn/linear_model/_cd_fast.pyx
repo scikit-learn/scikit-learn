@@ -520,6 +520,14 @@ def enet_coordinate_descent(
         y_norm2 = _dot(n_samples, &y[0], 1, &y[0], 1)
         tol *= y_norm2
 
+        if alpha > 0 or beta > 0:
+            # A feature with zero norm is never updated and its penalized coefficient is
+            # zero at the optimum. A non-zero value from a warm start contributes to
+            # the penalty, but not to R, and would prevent convergence.
+            for j in range(n_features):
+                if norm2_cols_X[j] == 0:
+                    w[j] = 0
+
         # Check convergence before entering the main loop.
         # We want to avoid stopping too early and set gap_smaller_eps=False.
         gap, dual_norm_XtA = gap_enet(
@@ -536,7 +544,6 @@ def enet_coordinate_descent(
             n_active = 0
             for j in range(n_features):
                 if norm2_cols_X[j] == 0:
-                    w[j] = 0
                     excluded_set[j] = 1
                     continue
                 Xj_theta = XtA[j] / fmax(alpha, dual_norm_XtA)  # X[:,j] @ dual_theta
@@ -1067,6 +1074,13 @@ def enet_coordinate_descent_sparse(
         y_norm2 = _dot(n_samples, &y[0], 1, &yw[0], 1)
         tol *= y_norm2
 
+        if alpha > 0 or beta > 0:
+            # Set coefficients of features with zero norm to zero, see
+            # enet_coordinate_descent.
+            for j in range(n_features):
+                if norm2_cols_X[j] == 0:
+                    w[j] = 0
+
         # Check convergence before entering the main loop.
         # We want to avoid stopping too early and set gap_smaller_eps=False.
         gap, dual_norm_XtA = gap_enet_sparse(
@@ -1098,7 +1112,6 @@ def enet_coordinate_descent_sparse(
             n_active = 0
             for j in range(n_features):
                 if norm2_cols_X[j] == 0:
-                    w[j] = 0
                     excluded_set[j] = 1
                     continue
                 Xj_theta = XtA[j] / fmax(alpha, dual_norm_XtA)  # X[:,j] @ dual_theta
@@ -1469,6 +1482,13 @@ def enet_coordinate_descent_gram(
     with nogil:
         tol *= y_norm2
 
+        if alpha > 0 or beta > 0:
+            # Set coefficients of features with zero norm to zero, see
+            # enet_coordinate_descent.
+            for j in range(n_features):
+                if Q[j, j] == 0:
+                    w[j] = 0
+
         # Check convergence before entering the main loop.
         # We want to avoid stopping too early and set gap_smaller_eps=False.
         gap, dual_norm_XtA = gap_enet_gram(
@@ -1486,7 +1506,6 @@ def enet_coordinate_descent_gram(
             n_active = 0
             for j in range(n_features):
                 if Q[j, j] == 0:
-                    w[j] = 0
                     excluded_set[j] = 1
                     continue
                 Xj_theta = XtA[j] / fmax(alpha, dual_norm_XtA)  # X[:,j] @ dual_theta
@@ -2007,6 +2026,14 @@ def enet_coordinate_descent_multi_task(
         y_norm2 = _dot(n_samples * n_tasks, &Y[0, 0], 1, &Yw[0, 0], 1)
         tol *= y_norm2
 
+        if alpha > 0 or beta > 0:
+            # Set coefficients of features with zero norm to zero, see
+            # enet_coordinate_descent.
+            for j in range(n_features):
+                if norm2_cols_X[j] == 0:
+                    for t in range(n_tasks):
+                        W[t, j] = 0
+
         # Check convergence before entering the main loop.
         # We want to avoid stopping too early and set gap_smaller_eps=False.
         gap, dual_norm_XtA = gap_enet_multi_task(
@@ -2042,8 +2069,6 @@ def enet_coordinate_descent_multi_task(
             n_active = 0
             for j in range(n_features):
                 if norm2_cols_X[j] == 0:
-                    for t in range(n_tasks):
-                        W[t, j] = 0
                     excluded_set[j] = 1
                     continue
                 # Xj_theta = ||X[:,j] @ dual_theta||_2
