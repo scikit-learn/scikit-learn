@@ -20,7 +20,6 @@ from sklearn.utils._array_api import (
     _average,
     _find_matching_floating_dtype,
     _logsumexp,
-    _max_precision_float_dtype,
     get_namespace,
     get_namespace_and_device,
     move_to,
@@ -260,7 +259,7 @@ class GaussianNB(_BaseNB):
             Target values.
 
         sample_weight : array-like of shape (n_samples,), default=None
-            Non-negative weights applied to individual samples (1. for unweighted).
+            Weights applied to individual samples (1. for unweighted).
 
         Returns
         -------
@@ -317,16 +316,12 @@ class GaussianNB(_BaseNB):
         total_var : array-like of shape (number of Gaussians,)
             Updated variance for each Gaussian over the combined set.
         """
-        xp, _, device = get_namespace_and_device(X)
+        xp, _ = get_namespace(X)
         if X.shape[0] == 0:
             return mu, var
 
         # Compute (potentially weighted) mean and variance of new datapoints
         if sample_weight is not None:
-            # A normalized weight can underflow in float32 even when its
-            # contributions to the mean and variance are representable.
-            dtype = _max_precision_float_dtype(xp, device)
-            sample_weight = xp.astype(sample_weight, dtype, copy=False)
             sw_sum = xp.sum(sample_weight)
             n_new = float(sw_sum)
             if n_new == 0.0:
@@ -347,9 +342,6 @@ class GaussianNB(_BaseNB):
         if n_past == 0:
             return new_mu, new_var
 
-        if sample_weight is not None:
-            mu = xp.astype(mu, dtype, copy=False)
-            var = xp.astype(var, dtype, copy=False)
         n_total = n_past + n_new
 
         # Combine mean and variance of old and new data using normalized weights
@@ -395,7 +387,7 @@ class GaussianNB(_BaseNB):
             in subsequent calls.
 
         sample_weight : array-like of shape (n_samples,), default=None
-            Non-negative weights applied to individual samples (1. for unweighted).
+            Weights applied to individual samples (1. for unweighted).
 
         Returns
         -------
@@ -443,9 +435,7 @@ class GaussianNB(_BaseNB):
         xp, _, device = get_namespace_and_device(X)
         float_dtype = _find_matching_floating_dtype(X, xp=xp)
         if sample_weight is not None:
-            sample_weight = _check_sample_weight(
-                sample_weight, X, dtype=float_dtype, ensure_non_negative=True
-            )
+            sample_weight = _check_sample_weight(sample_weight, X, dtype=float_dtype)
 
         xp_y, _ = get_namespace(y)
         # If the ratio of data variance between dimensions is too small, it
@@ -521,9 +511,8 @@ class GaussianNB(_BaseNB):
                 self.class_count_[i], self.theta_[i, :], self.var_[i, :], X_i, sw_i
             )
 
-            # Weighted updates may use higher precision than the fitted arrays.
-            self.theta_[i, :] = xp.astype(new_theta, self.theta_.dtype, copy=False)
-            self.var_[i, :] = xp.astype(new_sigma, self.var_.dtype, copy=False)
+            self.theta_[i, :] = new_theta
+            self.var_[i, :] = new_sigma
             self.class_count_[i] += N_i
 
         self.var_[:, :] += self.epsilon_
