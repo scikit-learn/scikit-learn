@@ -1548,10 +1548,11 @@ but the linear predictor passed through an inverse link or response function
 
 .. math::    \hat{y}(w, X) = h(Xw).
 
-Second, the squared error is replaced by the unit deviance :math:`d` of a
-distribution of the exponential family, or more precisely, of a reproductive
-exponential dispersion model (EDM). As with the squared error, the target of the
-estimation remains the expectation of :math:`y` given :math:`X`.
+Second, the squared error, which is the unit deviance of the Normal distribution, is
+generalized to the unit deviance :math:`d` of a distribution of the exponential
+family, or more precisely, of a reproductive exponential dispersion model (EDM). As
+with the squared error, the target of the estimation remains the expectation of
+:math:`y` given :math:`X`.
 
 :class:`PoissonRegressor`, :class:`GammaRegressor` and :class:`TweedieRegressor`
 implement GLMs for regression::
