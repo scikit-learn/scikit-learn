@@ -60,6 +60,9 @@ def test_zero_variance_floating_point_error(sparse_container):
 @pytest.mark.parametrize(
     "sparse_container", [None] + BSR_CONTAINERS + CSC_CONTAINERS + CSR_CONTAINERS
 )
+# numpy warns about the variance of the feature with only NaN values
+@pytest.mark.filterwarnings("ignore:Degrees of freedom <= 0 for slice:RuntimeWarning")
+@pytest.mark.filterwarnings("ignore:All-NaN slice encountered:RuntimeWarning")
 def test_variance_nan(sparse_container):
     arr = np.array(data, dtype=np.float64)
     # add single NaN and feature should still be included
@@ -70,3 +73,21 @@ def test_variance_nan(sparse_container):
     X = arr if sparse_container is None else sparse_container(arr)
     sel = VarianceThreshold().fit(X)
     assert_array_equal([0, 3, 4], sel.get_support(indices=True))
+
+
+@pytest.mark.parametrize("non_finite", [np.nan, np.inf])
+def test_transform_dataframe_allow_nan(non_finite):
+    """Test that `VarianceThreshold` (only built-in selector with hardcoded nan
+    support) passes nan and inf if "pandas" is selected as an output, matching
+    the numpy path when allow_nan is True.
+    Regression test for https://github.com/scikit-learn/scikit-learn/issues/34500.
+    """
+    pd = pytest.importorskip("pandas")
+
+    X = pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": [4.0, 5.0, 6.0]})
+    sel = VarianceThreshold().set_output(transform="pandas").fit(X)
+
+    X_bad = X.copy()
+    X_bad.loc[0, "a"] = non_finite
+    output = sel.transform(X_bad)
+    np.testing.assert_equal(output.loc[0, "a"], non_finite)

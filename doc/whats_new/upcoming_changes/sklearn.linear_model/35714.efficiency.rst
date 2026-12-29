@@ -1,0 +1,8 @@
+- Coordinate descent with gap safe screening rules now computes the duality gap and
+  screens features at least every 10th iteration. This concerns
+  :class:`linear_model.Lasso`, :class:`linear_model.ElasticNet`, their multi-task and
+  CV variants, and the solvers `"newton-cd"` and `"newton-cd-gram"` of
+  :class:`linear_model.LogisticRegression`, :class:`linear_model.PoissonRegressor`,
+  :class:`linear_model.GammaRegressor` and :class:`linear_model.TweedieRegressor`.
+  It mainly speeds up fits on data with many features and sparse solutions.
+  By :user:`Christian Lorentzen <lorentzenchr>`.
