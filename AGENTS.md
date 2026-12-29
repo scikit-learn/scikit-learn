@@ -4,7 +4,7 @@ This file contains additional guidance for AI agents and other AI editors.
 
 ## **REQUIRED: AI/Agent Disclosure**
 
-**Every summary, pull request description, or work description MUST include this disclosure:**
+**Every pull request description on a generated PR MUST include this disclosure:**
 
 **If human review has *not yet* occurred (use this initially):**
 > This pull request includes code written with the assistance of AI.
