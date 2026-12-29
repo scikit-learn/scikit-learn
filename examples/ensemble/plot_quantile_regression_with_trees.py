@@ -81,7 +81,6 @@ all_models = {}
 common_params = dict(
     learning_rate=0.05,
     max_iter=200,
-    max_depth=2,
     min_samples_leaf=40,
 )
 for quantile in [0.05, 0.5, 0.95]:
@@ -137,10 +136,9 @@ plt.show()
 # values (large outliers). The median estimate also seems to be smoother
 # because of its natural robustness to outliers.
 #
-# Also observe that the inductive bias of gradient boosting trees is
-# unfortunately preventing our 0.05 quantile to fully capture the sinoisoidal
-# shape of the signal, in particular around x=8. Tuning hyper-parameters can
-# reduce this effect as shown later in this notebook.
+# Also observe that the upper bound of the interval is irregular where the noise is
+# large, in particular around x=8: it follows the outliers of the training set.
+# Tuning the hyper-parameters can reduce this effect, as shown later in this example.
 #
 # Analysis of the error metrics
 # -----------------------------
@@ -199,9 +197,9 @@ pd.DataFrame(results).set_index("model").style.apply(highlight_min)
 
 
 # %%
-# Most errors are lower than on the training set, because the largest outliers are
-# in the training set. For each pinball loss, the best model on the test set is still
-# the one trained by minimizing this same loss.
+# The errors are similar to the ones on the training set or lower, because the largest
+# outliers are in the training set. For each pinball loss, the best model on the test
+# set is still the one trained by minimizing this same loss.
 #
 # This is not the case for the MSE: the conditional median estimator is slightly
 # better than the squared error estimator on the test set. This can be explained by
@@ -214,9 +212,8 @@ pd.DataFrame(results).set_index("model").style.apply(highlight_min)
 # Tuning each quantile on the pinball loss
 # ----------------------------------------
 #
-# In the plot above, we observed that the 5th percentile regressor seems to
-# underfit and could not adapt to sinusoidal shape of the signal. There is no
-# reason that the same hyper-parameters are suitable for all the quantiles.
+# So far, we used the same hyper-parameters for all the models, but there is no reason
+# that they are suitable for all the quantiles.
 #
 # To get a good estimate of a given quantile, we can tune the hyper-parameters by
 # cross-validation on the pinball loss at this level. We do it separately for the
@@ -225,14 +222,14 @@ from sklearn.metrics import make_scorer
 from sklearn.model_selection import GridSearchCV
 
 param_grid = {
-    "learning_rate": [0.05, 0.1, 0.2],
+    "learning_rate": [0.05, 0.2],
     "max_iter": [50, 100, 200],
     "min_samples_leaf": [10, 40],
 }
 tuned_models = {}
 for quantile in [0.05, 0.95]:
     search = GridSearchCV(
-        HistGradientBoostingRegressor(loss="quantile", quantile=quantile, max_depth=2),
+        HistGradientBoostingRegressor(loss="quantile", quantile=quantile),
         param_grid,
         scoring=make_scorer(mean_pinball_loss, alpha=quantile, greater_is_better=False),
         n_jobs=2,
@@ -267,8 +264,8 @@ plot_interval(
 )
 
 # %%
-# The plot looks qualitatively better than for the untuned models, especially
-# for the shape of the lower quantile.
+# The upper bound is more regular than for the untuned models: the search selected
+# fewer trees for the 95th percentile, which is more sensitive to the outliers.
 #
 # .. _calibration-section:
 #
@@ -290,9 +287,9 @@ for name, X_eval, y_eval in [("train", X_train, y_train), ("test", X_test, y_tes
     print(f"{name} coverage: {coverage_fraction(y_eval, interval):.1%}")
 
 # %%
-# The coverage is close to 90% on the training set, but clearly below on the test
-# set, even if a test set of 250 samples only gives a rough estimate (its standard
-# error is about 2%).
+# The coverage is close to 90% on the training set, but lower on the test set. With
+# only 250 test samples, this is a rough estimate (its standard error is about 2%),
+# but the gap is unlikely to be explained by this uncertainty alone.
 #
 # Tuning on the pinball loss does not guarantee that the interval is
 # well-calibrated. This loss rewards both the calibration of the quantile and how
@@ -348,9 +345,7 @@ def narrowest_valid_interval(cv_results, min_coverage=0.9):
 # %%
 # We tune the number of trees (`max_iter`), and also the nominal `level` of the
 # interval: as seen above, the coverage on new data can be lower than the nominal
-# level, so a level above 90% can be needed to cover 90% of the observations. We do
-# not limit the depth of the trees, so that a few trees are enough to follow the
-# signal.
+# level, so a level above 90% can be needed to cover 90% of the observations.
 hgbr_search = GridSearchCV(
     PredictionIntervalRegressor(
         HistGradientBoostingRegressor(loss="quantile", min_samples_leaf=40)
