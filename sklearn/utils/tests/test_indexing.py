@@ -399,7 +399,7 @@ def test_safe_indexing_2d_mask(array_kwargs, indices_kwargs, axis, expected_subs
     ),
 )
 def test_safe_indexing_2d_scalar_axis_0(array_kwargs, expected_output_kwargs):
-    # TODO: Remove when SciPy 1.13 is the minimum supported version.
+    # TODO: Remove when scipy 1.13 is the minimum supported version.
     if array_kwargs.get("sparse_container") == "array" and sp_version < parse_version(
         "1.13"
     ):
@@ -444,7 +444,7 @@ def test_safe_indexing_2d_scalar_axis_1(array_kwargs, expected_output_kwargs, in
         with pytest.raises(ValueError, match=err_msg):
             safe_indexing(array, indices, axis=1)
     else:
-        # TODO: Remove when SciPy 1.13 is the minimum supported version.
+        # TODO: Remove when scipy 1.13 is the minimum supported version.
         if array_kwargs.get(
             "sparse_container"
         ) == "array" and sp_version < parse_version("1.13"):

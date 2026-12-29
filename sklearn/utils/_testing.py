@@ -1022,7 +1022,7 @@ def _convert_container(
         The type of the returned container.
 
     dtype : dtype, default=None
-        Force the dtype of the container (NumPy dtype). Does not apply when
+        Force the dtype of the container (numpy dtype). Does not apply when
         `constructor_type` is "slice".
 
     sparse_container : {"matrix", "array"}, default=None
