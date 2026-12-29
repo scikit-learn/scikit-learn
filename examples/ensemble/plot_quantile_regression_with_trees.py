@@ -418,7 +418,7 @@ plot_interval(
 # among the models that are close enough to the expected coverage.
 #
 # Prediction intervals from random forests
-# ---------------------------------------
+# ----------------------------------------
 #
 # :class:`~sklearn.ensemble.RandomForestRegressor` and
 # :class:`~sklearn.ensemble.ExtraTreesRegressor` also support quantile
