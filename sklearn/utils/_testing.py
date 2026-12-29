@@ -1022,8 +1022,8 @@ def _convert_container(
         The type of the returned container.
 
     dtype : dtype, default=None
-        Force the dtype of the container. Does not apply when `constructor_type` is
-        "slice".
+        Force the dtype of the container (NumPy dtype). Does not apply when
+        `constructor_type` is "slice".
 
     sparse_container : {"matrix", "array"}, default=None
         The sparse container to use. Only applies when `constructor_type` is "array"`.
@@ -1169,9 +1169,16 @@ def _convert_container_to_dataframe(
         names = ndf.columns if column_names is None else list(column_names)
         if constructor_lib != "pandas":
             names = [str(col) for col in names]
-        data = dict(zip(names, ndf.to_dict(as_series=False).values()))
-        schema = dict(zip(names, ndf.schema.values()))
-        df = nw.from_dict(data, schema=schema, backend=constructor_lib).to_native()
+        if dtype is not None and constructor_lib != "pandas":
+            df = nw.from_numpy(
+                np.asarray(container, dtype=dtype),
+                schema=names,
+                backend=constructor_lib,
+            ).to_native()
+        else:
+            data = dict(zip(names, ndf.to_dict(as_series=False).values()))
+            schema = dict(zip(names, ndf.schema.values()))
+            df = nw.from_dict(data, schema=schema, backend=constructor_lib).to_native()
     else:
         shape = np.asarray(container).shape
         if len(shape) != 2:
@@ -1184,16 +1191,13 @@ def _convert_container_to_dataframe(
         else:
             schema = list(column_names) if column_names is not None else None
             df = nw.from_numpy(
-                np.asarray(container), schema=schema, backend=constructor_lib
+                np.asarray(container, dtype=dtype),
+                schema=schema,
+                backend=constructor_lib,
             ).to_native()
 
-    if dtype is not None:
-        if constructor_lib == "pandas":
-            df = df.astype(dtype)
-        elif constructor_lib == "polars":
-            df = df.cast(dtype)
-        elif constructor_lib == "pyarrow":
-            df = df.cast(lib.schema([f.with_type(dtype) for f in df.schema]))
+    if dtype is not None and constructor_lib == "pandas":
+        df = df.astype(dtype)
 
     if categorical_feature_names is not None:
         df = (
@@ -1222,13 +1226,9 @@ def _convert_container_to_series(container, dtype, constructor_lib, minversion):
     if constructor_lib == "pandas":
         return lib.Series(container, dtype=dtype)
     series = nw.new_series(
-        "", np.asarray(container), backend=constructor_lib
+        "", np.asarray(container, dtype=dtype), backend=constructor_lib
     ).to_native()
-    if constructor_lib == "pyarrow":
-        series = series.combine_chunks()
-    if dtype is not None:
-        series = series.cast(dtype)
-    return series
+    return series.combine_chunks() if constructor_lib == "pyarrow" else series
 
 
 def _convert_container_to_index(container, dtype, constructor_lib, minversion):

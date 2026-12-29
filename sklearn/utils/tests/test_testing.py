@@ -957,32 +957,12 @@ def test_create_memmap_backed_data(monkeypatch):
     ],
 )
 @pytest.mark.parametrize(
-    "dtype, superdtype, polars_dtype, pyarrow_dtype",
+    "dtype, superdtype",
     [
-        (
-            np.int32,
-            np.integer,
-            lambda: pytest.importorskip("polars").Int32,
-            lambda: pytest.importorskip("pyarrow").int32(),
-        ),
-        (
-            np.int64,
-            np.integer,
-            lambda: pytest.importorskip("polars").Int64,
-            lambda: pytest.importorskip("pyarrow").int64(),
-        ),
-        (
-            np.float32,
-            np.floating,
-            lambda: pytest.importorskip("polars").Float32,
-            lambda: pytest.importorskip("pyarrow").float32(),
-        ),
-        (
-            np.float64,
-            np.floating,
-            lambda: pytest.importorskip("polars").Float64,
-            lambda: pytest.importorskip("pyarrow").float64(),
-        ),
+        (np.int32, np.integer),
+        (np.int64, np.integer),
+        (np.float32, np.floating),
+        (np.float64, np.floating),
     ],
 )
 def test_convert_container(
@@ -992,8 +972,6 @@ def test_convert_container(
     input_shape,
     dtype,
     superdtype,
-    polars_dtype,
-    pyarrow_dtype,
 ):
     """
     Check that we convert the container to the right type of array with the
@@ -1005,13 +983,7 @@ def test_convert_container(
         expected_output_type = expected_output_type()
 
     container = np.arange(12).reshape(input_shape)
-
-    target_dtype = dtype
     constructor_lib = constructor_kwargs.get("constructor_lib")
-    if constructor_lib == "polars":
-        target_dtype = polars_dtype()
-    elif constructor_lib == "pyarrow":
-        target_dtype = pyarrow_dtype()
 
     # Certain constructor types require specific-dimensional input containers
     # None stands for no constraint
@@ -1024,7 +996,7 @@ def test_convert_container(
     if desired_dimension is None or desired_dimension == len(input_shape):
         container_converted = _convert_container(
             input_type(container.tolist()),
-            dtype=target_dtype,
+            dtype=dtype,
             **constructor_kwargs,
         )
     else:  # dimension mismatch
@@ -1035,7 +1007,7 @@ def test_convert_container(
         with pytest.raises(ValueError, match=re.escape(msg)):
             _convert_container(
                 input_type(container.tolist()),
-                dtype=target_dtype,
+                dtype=dtype,
                 **constructor_kwargs,
             )
         return
@@ -1070,23 +1042,10 @@ def test_convert_container(
             else container_converted[0][0]
         )
         assert np.issubdtype(type(first_element), superdtype)
+    elif constructor_kwargs.get("sparse_container") is not None:
+        assert container_converted.dtype == dtype
     else:
-        # Determine the dtype of the converted container
-        if constructor_type == "dataframe" and constructor_lib == "pyarrow":
-            converted_dtype = container_converted.schema.types[0]
-        elif constructor_type == "series" and constructor_lib == "pyarrow":
-            converted_dtype = container_converted.type
-        elif hasattr(container_converted, "dtype"):
-            converted_dtype = container_converted.dtype
-        elif hasattr(container_converted, "dtypes"):
-            converted_dtype = container_converted.dtypes[0]
-        else:
-            assert False, (
-                f"{type(container_converted).__name__} has no dtype"
-            )  # pragma: no cover
-        assert converted_dtype == target_dtype, (
-            f"Expected {target_dtype}, got {converted_dtype}"
-        )
+        assert np.asarray(container_converted).dtype == dtype
 
 
 def test_convert_container_slice():
@@ -1184,28 +1143,12 @@ def test_convert_container_sparse_to_sparse(
 @pytest.mark.parametrize("constructor_lib_from", ["pandas", "polars", "pyarrow"])
 @pytest.mark.parametrize("constructor_lib_to", ["pandas", "polars", "pyarrow"])
 @pytest.mark.parametrize("column_names", [None, ["C", "D"]])
-@pytest.mark.parametrize(
-    "dtype, polars_dtype, pyarrow_dtype",
-    [
-        (
-            np.int32,
-            lambda: pytest.importorskip("polars").Int32,
-            lambda: pytest.importorskip("pyarrow").int32(),
-        ),
-        (
-            np.float64,
-            lambda: pytest.importorskip("polars").Float64,
-            lambda: pytest.importorskip("pyarrow").float64(),
-        ),
-    ],
-)
+@pytest.mark.parametrize("dtype", [np.int32, np.float64])
 def test_convert_container_df_to_df(
     constructor_lib_from,
     constructor_lib_to,
     column_names,
     dtype,
-    polars_dtype,
-    pyarrow_dtype,
 ):
     """Check that we can convert a DataFrame to another DataFrame."""
     pytest.importorskip(constructor_lib_from)
@@ -1219,45 +1162,31 @@ def test_convert_container_df_to_df(
         column_names=column_names_from,
     )
 
-    target_dtype = dtype
-    if constructor_lib_to == "polars":
-        target_dtype = polars_dtype()
-    elif constructor_lib_to == "pyarrow":
-        target_dtype = pyarrow_dtype()
-
     df_to = _convert_container(
         df_from,
         "dataframe",
         column_names=column_names,
         constructor_lib=constructor_lib_to,
-        dtype=target_dtype,
+        dtype=dtype,
     )
     target_column_names = column_names_from if column_names is None else column_names
+    assert np.asarray(df_to).dtype == dtype
     if constructor_lib_to == "pandas":
         assert isinstance(df_to, lib_to.DataFrame)
-        assert df_to.dtypes.iloc[0] == target_dtype
         assert df_to.columns.to_list() == target_column_names
     elif constructor_lib_to == "polars":
         assert isinstance(df_to, lib_to.DataFrame)
-        assert df_to.dtypes[0] == target_dtype
         assert df_to.columns == target_column_names
     elif constructor_lib_to == "pyarrow":
         assert isinstance(df_to, lib_to.Table)
-        assert df_to.schema[0].type == target_dtype
         assert df_to.column_names == target_column_names
 
 
 @pytest.mark.parametrize("constructor_lib_from", ["pandas", "polars"])
 @pytest.mark.parametrize("constructor_lib_to", ["pandas", "polars"])
-@pytest.mark.parametrize(
-    "dtype, polars_dtype",
-    [
-        (np.int32, lambda: pytest.importorskip("polars").Int32),
-        (np.float64, lambda: pytest.importorskip("polars").Float64),
-    ],
-)
+@pytest.mark.parametrize("dtype", [np.int32, np.float64])
 def test_convert_container_series_to_series(
-    constructor_lib_from, constructor_lib_to, dtype, polars_dtype
+    constructor_lib_from, constructor_lib_to, dtype
 ):
     """Check that we can convert a Series to another Series."""
     lib_to = pytest.importorskip(constructor_lib_to)
@@ -1268,18 +1197,14 @@ def test_convert_container_series_to_series(
         constructor_lib=constructor_lib_from,
     )
 
-    target_dtype = dtype
-    if constructor_lib_to == "polars":
-        target_dtype = polars_dtype()
-
     ser_to = _convert_container(
         ser_from,
         "series",
         constructor_lib=constructor_lib_to,
-        dtype=target_dtype,
+        dtype=dtype,
     )
     assert isinstance(ser_to, lib_to.Series)
-    assert ser_to.dtype == target_dtype
+    assert np.asarray(ser_to).dtype == dtype
 
 
 def test_raises():
