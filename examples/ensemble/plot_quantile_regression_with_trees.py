@@ -8,7 +8,7 @@ intervals with :class:`~sklearn.ensemble.HistGradientBoostingRegressor`, and how
 tune them to reach a given coverage. The last part shows how the same idea applies to
 :class:`~sklearn.ensemble.RandomForestRegressor` and how, for forests, the
 calibration of the resulting interval is especially sensitive to the
-tree-growth parameters.
+size of the leaves.
 
 See :ref:`sphx_glr_auto_examples_ensemble_plot_hgbt_regression.py` for an
 example showcasing some other features of
@@ -242,15 +242,13 @@ for quantile in [0.05, 0.95]:
 
 
 # %%
-def plot_interval(y_low, y_high, title, y_median=None):
+def plot_interval(y_low, y_high, title):
     plt.figure(figsize=(10, 10))
     plt.plot(x_plot, f(x_plot), "black", linewidth=3, label=r"$f(x) = x\,\sin(x)$")
     plt.plot(
         X_train, y_train, ".", color="gray", markersize=5, label="Training samples"
     )
     plt.plot(X_test, y_test, "b.", markersize=10, label="Test observations")
-    if y_median is not None:
-        plt.plot(x_plot, y_median, "tab:orange", linewidth=3, label="Predicted median")
     plt.fill_between(
         x_plot.ravel(), y_low, y_high, alpha=0.4, label="Predicted 90% interval"
     )
@@ -350,12 +348,12 @@ def narrowest_valid_interval(cv_results, min_coverage=0.9):
 # %%
 # We tune the number of trees (`max_iter`), and also the nominal `level` of the
 # interval: as seen above, the coverage on new data can be lower than the nominal
-# level, so a level above 90% can be needed to cover 90% of the observations.
+# level, so a level above 90% can be needed to cover 90% of the observations. We do
+# not limit the depth of the trees, so that a few trees are enough to follow the
+# signal.
 hgbr_search = GridSearchCV(
     PredictionIntervalRegressor(
-        HistGradientBoostingRegressor(
-            loss="quantile", learning_rate=0.1, max_depth=2, min_samples_leaf=40
-        )
+        HistGradientBoostingRegressor(loss="quantile", min_samples_leaf=40)
     ),
     param_grid={
         "estimator__max_iter": [10, 25, 50, 100, 200],
@@ -367,24 +365,34 @@ hgbr_search = GridSearchCV(
 ).fit(X_train, y_train)
 print(hgbr_search.best_params_)
 
-cv_results = pd.DataFrame(hgbr_search.cv_results_).rename(
-    columns={
-        "param_estimator__max_iter": "max_iter",
-        "param_level": "level",
-        "mean_test_coverage": "coverage",
-        "mean_test_width": "width",
-    }
-)
-cv_results.pivot(
-    index="max_iter", columns="level", values=["coverage", "width"]
-).style.format("{:.1%}", subset=["coverage"]).format("{:.2f}", subset=["width"])
+
+def coverage_and_width_table(search, param_name):
+    """Mean coverage and width of the interval in cross-validation."""
+    cv_results = pd.DataFrame(search.cv_results_).rename(
+        columns={
+            f"param_estimator__{param_name}": param_name,
+            "param_level": "level",
+            "mean_test_coverage": "coverage",
+            "mean_test_width": "width",
+        }
+    )
+    table = cv_results.pivot(
+        index=param_name, columns="level", values=["coverage", "width"]
+    )
+    return table.style.format("{:.1%}", subset=["coverage"]).format(
+        "{:.2f}", subset=["width"]
+    )
+
+
+coverage_and_width_table(hgbr_search, "max_iter")
 
 # %%
 # For a given level, adding trees makes the interval narrower but decreases its
 # coverage, because the models overfit the training set. With `level=0.9`, only the
-# models with 10 or 25 trees reach 90% coverage. Larger models need a higher level
-# to reach it. Here this does not give a narrower interval, so the search selects 25
-# trees with `level=0.9`, but this depends on the dataset: tuning both is safer.
+# models with 10 or 25 trees reach 90% coverage. With 50 trees, a higher level is
+# needed, and larger models do not reach 90% at any of these levels. The search
+# selects 25 trees with `level=0.9` here, but a higher level can give a narrower
+# interval on other datasets: it is safer to tune both.
 #
 # We check the selected model on the test set, which was not used for the tuning:
 y_pred_interval = hgbr_search.predict(X_test)
@@ -414,100 +422,54 @@ plot_interval(
 # infinite, so it cannot be used to compare models: use the pinball loss instead,
 # among the models that are close enough to the expected coverage.
 #
-# Quantile regression with random forests
-# ----------------------------------------
+# Prediction intervals from random forests
+# ---------------------------------------
 #
 # :class:`~sklearn.ensemble.RandomForestRegressor` and
 # :class:`~sklearn.ensemble.ExtraTreesRegressor` also support quantile
-# regression, with one model per quantile level as above. The level is also set by
-# the ``quantile`` parameter, but the loss is selected with ``criterion="quantile"``
-# instead of ``loss="quantile"``.
+# regression, with ``criterion="quantile"`` and the ``quantile`` parameter. The
+# trees are independent: each leaf holds the empirical quantile of the target for
+# the training samples that reach it, and the forest predicts the average of those
+# per-tree quantile estimates.
 #
-# The trees are also fitted differently: they are independent, and each leaf
-# holds the empirical quantile of the target itself rather than of residuals. The
-# forest predicts the average of those per-tree quantile estimates.
+# For forests, the most important parameter to tune is the size of the leaves:
 from sklearn.ensemble import RandomForestRegressor
 
-rf_models = {}
-rf_common_params = dict(
-    n_estimators=200,
-    min_samples_leaf=40,  # same value as for gradient boosting
-    random_state=0,
-)
-for quantile in [0.05, 0.5, 0.95]:
-    rf = RandomForestRegressor(
-        criterion="quantile", quantile=quantile, **rf_common_params
-    )
-    rf_models["rf q %1.2f" % quantile] = rf.fit(X_train, y_train)
+rf_search = GridSearchCV(
+    PredictionIntervalRegressor(
+        RandomForestRegressor(criterion="quantile", n_estimators=100, random_state=0)
+    ),
+    param_grid={
+        "estimator__min_samples_leaf": [5, 10, 20, 40, 80],
+        "level": [0.9, 0.92, 0.94, 0.96],
+    },
+    scoring=interval_scoring,
+    refit=narrowest_valid_interval,
+    n_jobs=2,
+).fit(X_train, y_train)
+print(rf_search.best_params_)
+coverage_and_width_table(rf_search, "min_samples_leaf")
 
 # %%
+# With small leaves, the coverage is far below 90%, and increasing the level barely
+# helps: with fewer than `1 / min(q, 1 - q)` samples (20 for the 0.05 and 0.95
+# quantiles), the estimate is close to the most extreme sample of the leaf. This
+# biases it towards the center of the distribution, and averaging more trees does not
+# remove this bias. On the other hand, large leaves mix heterogeneous regions of the
+# input space, which gives wider intervals.
+#
+# `min_samples_leaf = 2 / min(q, 1 - q)`, i.e. 40 here, is a reasonable starting
+# point, but the best value depends on the dataset. Gradient boosting is less
+# sensitive to this parameter, because each tree corrects the errors of the previous
+# ones.
+#
+# Finally, we evaluate and plot the selected forest:
+y_pred_interval = rf_search.predict(X_test)
+print(
+    f"test coverage: {coverage_fraction(y_test, y_pred_interval):.1%}, "
+    f"mean width: {mean_width(y_test, y_pred_interval):.2f}"
+)
 plot_interval(
-    rf_models["rf q 0.05"].predict(x_plot),
-    rf_models["rf q 0.95"].predict(x_plot),
-    y_median=rf_models["rf q 0.50"].predict(x_plot),
-    title="Random forest quantile regression",
+    *rf_search.predict(x_plot).T,
+    title="Random forest, interval tuned for a 90% coverage",
 )
-
-# %%
-# The overall shape of the prediction interval is similar to the one obtained
-# with :class:`~sklearn.ensemble.HistGradientBoostingRegressor`.
-#
-# Calibration depends on the tree-growth parameters
-# ----------------------------------------------------
-#
-# A forest's quantile prediction averages many per-tree quantile estimates.
-# Whether the resulting interval is *valid* (close to 90% coverage) is a
-# different question from whether it is *useful* (as narrow as possible for
-# that coverage), and the tree-growth parameters (`max_depth`,
-# `min_samples_leaf`, `min_samples_split`, `max_leaf_nodes`, etc.) affect
-# these two aspects very differently.
-#
-# The forest above uses `max_depth=None` and `min_samples_leaf=40`. We compare it
-# with two other configurations by cross-validation, with a fixed `level=0.9`:
-from sklearn.model_selection import cross_validate
-
-for params in [
-    {"max_depth": None, "min_samples_leaf": 40},
-    {"max_depth": 1, "min_samples_leaf": 40},
-    {"max_depth": None, "min_samples_leaf": 5},
-]:
-    rf = RandomForestRegressor(
-        criterion="quantile", n_estimators=200, random_state=0, **params
-    )
-    scores = cross_validate(
-        PredictionIntervalRegressor(rf),
-        X_train,
-        y_train,
-        scoring=interval_scoring,
-        n_jobs=2,
-    )
-    print(
-        f"{params}: coverage = {scores['test_coverage'].mean():.1%}, "
-        f"interval width = {scores['test_width'].mean():.2f}"
-    )
-
-# %%
-# With `min_samples_leaf=40`, both `max_depth=1` and `max_depth=None` land close
-# to the target 90% coverage: on this dataset, depth alone has little effect on
-# the coverage. Where they do differ is efficiency: shallow trees produce leaves
-# that mix together heterogeneous regions of the input space, so their
-# (still valid) interval is needlessly wide.
-#
-# `min_samples_leaf=5` tells a different story: coverage drops to ~70%, well
-# short of the 90% target. Leaves this small do not contain enough samples to
-# estimate the 5th/95th percentiles, so the interval is both invalid and
-# (deceptively) narrower.
-#
-# For forests, small leaves bias extreme quantiles towards the center of the
-# distribution: with fewer than `1 / min(q, 1 - q)` samples at level `q` (20
-# for 0.05 and 0.95), the estimate is close to the most extreme sample of the
-# leaf. Averaging more trees does not remove this bias. Larger leaves reduce it,
-# but they also mix heterogeneous regions of the input space.
-#
-# `min_samples_leaf=40`, i.e. `2 / min(q, 1 - q)`, is a reasonable starting
-# point: about 2 samples of each leaf lie beyond the estimated quantile. The best
-# value depends on the dataset: to get a prediction interval, it can be tuned
-# together with `level`, as we did above for gradient boosting.
-#
-# Gradient boosting is less sensitive to the size of the leaves, because each tree
-# corrects the errors of the previous ones.
