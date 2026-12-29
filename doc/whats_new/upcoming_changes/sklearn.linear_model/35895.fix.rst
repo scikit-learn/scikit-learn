@@ -1,0 +1,6 @@
+- :class:`linear_model.ElasticNet` and :class:`linear_model.MultiTaskElasticNet` with
+  `l1_ratio=0` and `warm_start=True` now converge if a feature with zero norm, e.g. a
+  constant feature with `fit_intercept=True`, has a non-zero coefficient to start
+  with. Before, this coefficient was kept and the solver did not converge. The same
+  holds for :func:`linear_model.enet_path` with `coef_init`.
+  By :user:`Christian Lorentzen <lorentzenchr>`.
