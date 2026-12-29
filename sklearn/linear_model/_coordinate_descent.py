@@ -818,7 +818,10 @@ def enet_path(
         Qw = precompute @ coef_
     else:  # precompute is False
         algo = CD_Algo.ENET_CD
-        R, norm2_cols_X = cd_fast.R_and_X_colnorm2(w=coef_, X=X, y=y)
+        # X and y are already centered and rescaled by sqrt(sample_weight).
+        R, norm2_cols_X = cd_fast.R_and_X_colnorm2(
+            w=coef_, X=X, y=y, sample_weight=None, X_mean=None
+        )
 
     params = dict(
         max_iter=max_iter,
@@ -840,6 +843,8 @@ def enet_path(
                 beta=l2_reg,
                 X=X,
                 y=y,
+                sample_weight=None,
+                X_mean=None,
                 positive=positive,
                 R=R,
                 norm2_cols_X=norm2_cols_X,
