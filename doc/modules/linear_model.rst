@@ -2054,9 +2054,9 @@ predictable) variance or non-normal distribution.
 
 Based on minimizing the pinball loss, conditional quantiles can also be
 estimated by models other than linear models. For example,
-:class:`~sklearn.ensemble.GradientBoostingRegressor` can predict conditional
+:class:`~sklearn.ensemble.HistGradientBoostingRegressor` can predict conditional
 quantiles if its parameter ``loss`` is set to ``"quantile"`` and parameter
-``alpha`` is set to the quantile that should be predicted. See the example in
+``quantile`` is set to the quantile that should be predicted. See the example in
 :ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_with_trees.py`.
 
 Most implementations of quantile regression are based on linear programming
