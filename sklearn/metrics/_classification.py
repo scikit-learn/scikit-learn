@@ -70,6 +70,22 @@ def _check_zero_division(zero_division):
         return np.nan
 
 
+def _are_integer_vectors(y_true, y_pred):
+    """Check for non-empty 1d boolean or integer NumPy arrays of equal length.
+
+    Such targets are always binary or multiclass. Metrics that never look at the
+    set of labels can then skip the search for unique values in `_check_targets`.
+    """
+    return (
+        type(y_true) is type(y_pred) is np.ndarray
+        and y_true.ndim == 1
+        and y_true.shape == y_pred.shape
+        and y_true.size > 0
+        and y_true.dtype.kind in "biu"
+        and y_pred.dtype.kind in "biu"
+    )
+
+
 def _check_targets(y_true, y_pred, sample_weight=None, xp=None, device=None):
     """Check that y_true and y_pred belong to the same classification task.
 
@@ -416,6 +432,9 @@ def accuracy_score(y_true, y_pred, *, normalize=True, sample_weight=None):
     0.5
     """
     xp, _, device = get_namespace_and_device(y_pred)
+    if sample_weight is None and _are_integer_vectors(y_true, y_pred):
+        return float(_average(y_true == y_pred, normalize=normalize, xp=xp))
+
     # Compute accuracy for each possible representation
     y_type, _, y_true, y_pred, sample_weight = _check_targets(
         y_true, y_pred, sample_weight, xp=xp, device=device
@@ -3279,6 +3298,9 @@ def hamming_loss(y_true, y_pred, *, sample_weight=None):
     >>> hamming_loss(np.array([[0, 1], [1, 1]]), np.zeros((2, 2)))
     0.75
     """
+    if sample_weight is None and _are_integer_vectors(y_true, y_pred):
+        return float(_average(y_true != y_pred, normalize=True))
+
     y_type, _, y_true, y_pred, sample_weight = _check_targets(
         y_true, y_pred, sample_weight
     )
