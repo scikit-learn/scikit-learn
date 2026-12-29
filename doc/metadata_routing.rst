@@ -48,19 +48,78 @@ splitters using :term:`meta-estimators` (such as :class:`~pipeline.Pipeline` or
 :class:`~model_selection.GridSearchCV`) or functions such as
 :func:`~model_selection.cross_validate` which route data to other objects. In order to
 pass metadata to a method like ``fit`` or ``score``, the object consuming the metadata,
-must *request* it. This is done via `set_{method}_request()` methods, where `{method}`
-is substituted by the name of the method that requests the metadata. For instance,
+must *request* it. For `sample_weight`, `groups` and validation sets (`X_val`, `y_val`,
+`sample_weight_val`) this happens automatically inside scikit-learn, for other use cases
+requests can be set via `set_{method}_request()` methods, where `{method}` is
+substituted by the name of the method that requests the metadata. For instance,
 estimators that use the metadata in their `fit()` method would use `set_fit_request()`,
 and scorers would use `set_score_request()`. These methods allow us to specify which
 metadata to request, for instance `set_fit_request(sample_weight=True)`. For grouped
-splitters such as :class:`~model_selection.GroupKFold`, a ``groups`` parameter is
+splitters such as :class:`~model_selection.GroupKFold`, a `groups` parameter is always
 requested by default.
 
-Usage Examples
-**************
-For convenience and a faster start into metadata routing, see
-:ref:`auto-requested metadata <metadata_routing_auto_request_user>`.
-For this section, we disable auto-requests (which are enabled by default)::
+.. _metadata_routing_auto_request_user:
+
+Auto-requested metadata
+***********************
+
+:term:`Consumers <consumer>` **auto-request** selected metadata by default when metadata
+routing is enabled.
+
+In scikit-learn, `sample_weight` is auto-requested on estimator methods that accept it
+(typically `fit` and `score`), on meta-estimators that also consume it themselves, and
+on scorers whose metric accepts `sample_weight` (for example those from
+:func:`~metrics.make_scorer` / :func:`~metrics.get_scorer`). Validation-set metadata
+(`X_val`, `y_val` and `sample_weight_val`) is auto-requested where those arguments are
+consumed (in :class:`~ensemble.HistGradientBoostingClassifier` and
+:class:`~ensemble.HistGradientBoostingRegressor`). (`groups` in `Group*Fold` is not an
+auto-request: it is requested by default whether auto-requests are on or off, because
+those splitters raise if `groups` is missing.)
+
+For most use cases it is enough to enable metadata routing and pass metadata such as
+`sample_weight` through a router while leaving request values unchanged. To override
+this behaviour, you can use `set_{method}_request` methods such as `set_fit_request` or
+`set_score_request`. These can (on method-level) opt out of receiving certain metadata,
+set an alias, or handle a consumer that does not yet auto-request the metadata you pass.
+Setting a request by hand will always overwrite any auto-request (or class level
+request) scikit-learn applies. In particular, `set_fit_request(sample_weight=False)`
+opts out of receiving `sample_weight` even when auto-requests are enabled.
+
+Auto-requested metadata is only routed to components that both accept and request it.
+For example, :class:`~neighbors.KNeighborsClassifier` accepts `sample_weight` in
+`score` but not in `fit`. You can inspect which components actually consume metadata
+with `get_metadata_routing()`::
+
+    >>> from sklearn.model_selection import GridSearchCV
+    >>> from sklearn.neighbors import KNeighborsClassifier
+    >>> search = GridSearchCV(
+    ...     KNeighborsClassifier(),
+    ...     param_grid={"n_neighbors": [3, 5]},
+    ... )
+    >>> search.estimator.get_metadata_routing()
+    {'score': {'sample_weight': True}}
+
+Here, `sample_weight` is requested by :meth:`~neighbors.KNeighborsClassifier.score`,
+while :meth:`~neighbors.KNeighborsClassifier.fit` does not appear because it does not
+accept `sample_weight`.
+
+If you pass metadata that no consumer requests the router raises an error. If at least
+one consuming method requests it, no error is raised.
+
+For an end-to-end example on routing a validation set (`X_val`, `y_val`), see
+:ref:`sphx_glr_auto_examples_compose_plot_metadata_routing_validation_set.py`.
+
+Note that auto-requests are subject to change and stability guarantees applied to the
+rest of the scikit-learn API do not apply here. They may grow or change over time.
+
+Developers who want to implement auto-requests in their own estimators should follow
+:ref:`metadata_routing_auto_request`.
+
+
+Explicit Routing Examples
+*************************
+To demonstrate explicit `set_{method}_request` calls in this section, we disable
+auto-requests (which are enabled by default)::
 
   >>> sklearn.set_config(enable_metadata_auto_requests=False)
 
@@ -209,6 +268,12 @@ consumers. In this example, we pass ``scoring_weight`` to the scorer, and
   ...     scoring=weighted_acc,
   ... )
 
+Finally, we reset the configuration flags to their default values::
+
+  >>> sklearn.set_config(
+  ...     enable_metadata_routing=False, enable_metadata_auto_requests=True
+  ... )
+
 API Interface
 *************
 
@@ -228,10 +293,10 @@ which accepts at least one metadata. For instance, if an estimator supports
 - ``True``: method requests a ``sample_weight``. This means if the metadata is provided,
   it will be used, otherwise no error is raised.
 - ``False``: method does not request a ``sample_weight``.
-- ``None``: router will raise an error if ``sample_weight`` is passed. This is in almost
-  all cases the default value when an object is instantiated and ensures the user sets
-  the metadata requests explicitly when a metadata is passed. The only exception are
-  ``Group*Fold`` splitters.
+- ``None``: router will raise an error if the metadata is passed. This is the default
+  for metadata that is not auto-requested (and not requested by default, such as
+  ``groups`` in ``Group*Fold`` splitters) and ensures the user sets those metadata
+  requests explicitly when passing them.
 - ``"param_name"``: alias for ``sample_weight`` if we want to pass different weights to
   different consumers. If aliasing is used the meta-estimator should not forward
   ``"param_name"`` to the consumer, but ``sample_weight`` instead, because the consumer
@@ -241,81 +306,6 @@ which accepts at least one metadata. For instance, if an estimator supports
   object itself.
 
 Metadata are requested in the same way for scorers using ``set_score_request``.
-
-If a metadata, e.g. ``sample_weight``, is passed by the user, the metadata request for
-all objects which potentially can consume ``sample_weight`` should be set by the user,
-otherwise an error is raised by the router object. For example, the following code
-raises an error, since it hasn't been explicitly specified whether ``sample_weight``
-should be passed to the estimator's scorer or not::
-
-    >>> param_grid = {"alpha": [10, 1]}
-    >>> lr = LogisticRegression().set_fit_request(sample_weight=True)
-    >>> try:
-    ...     GridSearchCV(
-    ...         estimator=lr, param_grid=param_grid
-    ...     ).fit(X, y, sample_weight=my_weights)
-    ... except ValueError as e:
-    ...     print(e)
-    [sample_weight] are passed but are not explicitly set as requested or not
-    requested for LogisticRegression.score, which is used within GridSearchCV.fit.
-    Call `LogisticRegression.set_score_request({metadata}=True/False)` for each metadata
-    you want to request/ignore. See the Metadata Routing User guide
-    <https://scikit-learn.org/stable/metadata_routing.html> for more information.
-
-The issue can be fixed by explicitly setting the request value::
-
-    >>> lr = LogisticRegression().set_fit_request(
-    ...     sample_weight=True
-    ... ).set_score_request(sample_weight=False)
-
-We reset ``enable_metadata_auto_requests=True`` (its default value) for the next section::
-
-  >>> sklearn.set_config(enable_metadata_auto_requests=True)
-
-.. _metadata_routing_auto_request_user:
-
-Auto-requested metadata
-***********************
-
-:term:`Consumers <consumer>` **auto-request** selected metadata by default
-when metadata routing is enabled.
-
-In scikit-learn, `sample_weight` is auto-requested on estimator methods that accept it
-(typically `fit` and `score`), on meta-estimators that also consume it themselves, and
-on scorers whose metric accepts `sample_weight` (for example those from
-:func:`~metrics.make_scorer` / :func:`~metrics.get_scorer`). Validation-set metadata
-(`X_val`, `y_val` and `sample_weight_val`) is auto-requested where those arguments are
-consumed (in :class:`~ensemble.HistGradientBoostingClassifier` and
-:class:`~ensemble.HistGradientBoostingRegressor`). (`groups` in `Group*Fold` is not an
-auto-request: it is requested by default whether auto-requests are on or off, because
-those splitters raise if `groups` is missing.)
-
-Note that auto-requests are subject to change and stability guarantees applied to the
-rest of the scikit-learn API do not apply here. They may grow or change over time.
-
-For most use cases it is enough to enable metadata routing and leave request values
-unchanged. Specifically, you can pass your ``sample_weight`` through a router without
-calling ``set_fit_request`` or ``set_score_request``. Use ``set_{method}_request`` only
-when you need to opt out, set an alias, or handle a consumer that does not yet
-auto-request the metadata you pass.
-
-You can still override any auto-request (or default request) with
-``set_{method}_request``. Values set that way take precedence. In particular,
-``set_fit_request(sample_weight=False)`` opts out of receiving ``sample_weight`` even
-when auto-requests are enabled.
-
-If you pass metadata that no consumer requests (including under auto-requests), the
-router still raises an error.
-
-For an end-to-end example on routing a validation set (`X_val`, `y_val`), see
-:ref:`sphx_glr_auto_examples_compose_plot_metadata_routing_validation_set.py`.
-
-Developers who implement auto-requests should follow
-:ref:`metadata_routing_auto_request`.
-
-Finally, we disable the configuration flag for metadata routing::
-
-    >>> sklearn.set_config(enable_metadata_routing=False)
 
 .. _metadata_routing_models:
 
