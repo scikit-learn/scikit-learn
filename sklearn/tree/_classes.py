@@ -1365,7 +1365,7 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
             StrOptions({"squared_error", "absolute_error", "poisson", "quantile"}),
             Hidden(Criterion),
         ],
-        "quantile": [Interval(RealNotInt, 0.0, 1.0, closed="neither")],
+        "quantile": [Interval(Real, 0, 1, closed="neither")],
     }
 
     def __init__(
