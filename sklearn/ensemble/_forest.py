@@ -1731,9 +1731,9 @@ class RandomForestRegressor(ForestRegressor):
 
         .. versionadded:: 1.4
 
-    quantile : float, default=0.5
-        The quantile to predict when ``criterion="quantile"``. It must be strictly
-        between 0 and 1.
+    quantile : float, default=None
+        The quantile to predict, strictly between 0 and 1. It must be set when
+        ``criterion="quantile"`` and is ignored for the other criteria.
 
         For quantiles far from 0.5, small leaves (especially leaves smaller than
         ``1 / min(quantile, 1 - quantile)``) bias the predictions towards the
@@ -1913,7 +1913,7 @@ class RandomForestRegressor(ForestRegressor):
         ccp_alpha=0.0,
         max_samples=None,
         monotonic_cst=None,
-        quantile=0.5,
+        quantile=None,
         categorical_features=None,  # TODO(1.13): change default to "from_dtype"
     ):
         super().__init__(
@@ -2568,9 +2568,9 @@ class ExtraTreesRegressor(ForestRegressor):
 
         .. versionadded:: 1.4
 
-    quantile : float, default=0.5
-        The quantile to predict when ``criterion="quantile"``. It must be strictly
-        between 0 and 1.
+    quantile : float, default=None
+        The quantile to predict, strictly between 0 and 1. It must be set when
+        ``criterion="quantile"`` and is ignored for the other criteria.
 
         For quantiles far from 0.5, small leaves (especially leaves smaller than
         ``1 / min(quantile, 1 - quantile)``) bias the predictions towards the
@@ -2733,7 +2733,7 @@ class ExtraTreesRegressor(ForestRegressor):
         ccp_alpha=0.0,
         max_samples=None,
         monotonic_cst=None,
-        quantile=0.5,
+        quantile=None,
         categorical_features=None,  # TODO(1.13): change default to "from_dtype"
     ):
         super().__init__(

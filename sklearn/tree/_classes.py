@@ -333,6 +333,11 @@ class BaseDecisionTree(
             else:
                 args = (self.n_outputs_, n_samples)
                 if self.criterion == "quantile":
+                    if self.quantile is None:
+                        raise ValueError(
+                            "The quantile parameter must be set when "
+                            "criterion='quantile'."
+                        )
                     args = (*args, self.quantile)
                 criterion = CRITERIA_REG[self.criterion](*args)
         else:
@@ -1236,9 +1241,9 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
 
         .. versionadded:: 1.4
 
-    quantile : float, default=0.5
-        The quantile to predict when ``criterion="quantile"``. It must be strictly
-        between 0 and 1.
+    quantile : float, default=None
+        The quantile to predict, strictly between 0 and 1. It must be set when
+        ``criterion="quantile"`` and is ignored for the other criteria.
 
         For quantiles far from 0.5, small leaves (especially leaves smaller than
         ``1 / min(quantile, 1 - quantile)``) bias the predictions towards the
@@ -1365,7 +1370,7 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
             StrOptions({"squared_error", "absolute_error", "poisson", "quantile"}),
             Hidden(Criterion),
         ],
-        "quantile": [Interval(Real, 0, 1, closed="neither")],
+        "quantile": [Interval(Real, 0, 1, closed="neither"), None],
     }
 
     def __init__(
@@ -1383,7 +1388,7 @@ class DecisionTreeRegressor(RegressorMixin, BaseDecisionTree):
         min_impurity_decrease=0.0,
         ccp_alpha=0.0,
         monotonic_cst=None,
-        quantile=0.5,
+        quantile=None,
         categorical_features=None,
     ):
         if isinstance(criterion, str) and criterion == "friedman_mse":
@@ -1916,9 +1921,9 @@ class ExtraTreeRegressor(DecisionTreeRegressor):
 
         .. versionadded:: 1.4
 
-    quantile : float, default=0.5
-        The quantile to predict when ``criterion="quantile"``. It must be strictly
-        between 0 and 1.
+    quantile : float, default=None
+        The quantile to predict, strictly between 0 and 1. It must be set when
+        ``criterion="quantile"`` and is ignored for the other criteria.
 
         For quantiles far from 0.5, small leaves (especially leaves smaller than
         ``1 / min(quantile, 1 - quantile)``) bias the predictions towards the
@@ -2042,7 +2047,7 @@ class ExtraTreeRegressor(DecisionTreeRegressor):
         max_leaf_nodes=None,
         ccp_alpha=0.0,
         monotonic_cst=None,
-        quantile=0.5,
+        quantile=None,
         categorical_features=None,
     ):
         super().__init__(

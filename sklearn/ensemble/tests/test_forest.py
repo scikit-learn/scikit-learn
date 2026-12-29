@@ -307,6 +307,9 @@ def test_importances(dtype, name, criterion):
     tolerance = 0.01
     if name in FOREST_REGRESSORS and criterion in {"absolute_error", "quantile"}:
         tolerance = 0.05
+    params = {"criterion": criterion}
+    if criterion == "quantile":
+        params["quantile"] = 0.3
 
     # cast as dtype
     X = X_large.astype(dtype, copy=False)
@@ -314,7 +317,7 @@ def test_importances(dtype, name, criterion):
 
     ForestEstimator = FOREST_ESTIMATORS[name]
 
-    est = ForestEstimator(n_estimators=10, criterion=criterion, random_state=0)
+    est = ForestEstimator(n_estimators=10, **params, random_state=0)
     est.fit(X, y)
     importances = est.feature_importances_
 
@@ -333,13 +336,13 @@ def test_importances(dtype, name, criterion):
 
     # Check with sample weights
     sample_weight = check_random_state(0).randint(1, 10, len(X))
-    est = ForestEstimator(n_estimators=10, random_state=0, criterion=criterion)
+    est = ForestEstimator(n_estimators=10, random_state=0, **params)
     est.fit(X, y, sample_weight=sample_weight)
     importances = est.feature_importances_
     assert np.all(importances >= 0.0)
 
     for scale in [0.5, 100]:
-        est = ForestEstimator(n_estimators=10, random_state=0, criterion=criterion)
+        est = ForestEstimator(n_estimators=10, random_state=0, **params)
         est.fit(X, y, sample_weight=scale * sample_weight)
         importances_bis = est.feature_importances_
         assert np.abs(importances - importances_bis).mean() < tolerance
@@ -2101,6 +2104,8 @@ def test_categorical_absolute_error(criterion):
     X = np.array([[0.0], [1.0], [0.0], [1.0]], dtype=np.float64)
     y = np.array([0.0, 1.0, 0.0, 1.0])
     params = dict(categorical_features=[0], criterion=criterion, random_state=0)
+    if criterion == "quantile":
+        params["quantile"] = 0.3
 
     with pytest.raises(
         ValueError,
@@ -2165,3 +2170,11 @@ def test_warm_start_with_categorical_features_raises(name):
     est.set_params(warm_start=False)
     est.fit(X, y)
     assert len(est.estimators_) == 4
+
+
+@pytest.mark.parametrize("name", FOREST_REGRESSORS)
+def test_quantile_criterion_requires_quantile(name):
+    """Check that criterion="quantile" raises when the quantile level is not set."""
+    msg = "The quantile parameter must be set when criterion='quantile'"
+    with pytest.raises(ValueError, match=msg):
+        FOREST_REGRESSORS[name](criterion="quantile", n_estimators=2).fit(X, y)

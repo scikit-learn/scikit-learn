@@ -85,6 +85,18 @@ REG_CRITERIONS = (
     "quantile",
 )
 
+
+def get_criterion_params(criterion, quantile=0.3):
+    """Return the parameters to set to fit a tree with the given criterion.
+
+    The default level is not 0.5 because it gives the same splits as
+    criterion="absolute_error".
+    """
+    if criterion == "quantile":
+        return {"criterion": criterion, "quantile": quantile}
+    return {"criterion": criterion}
+
+
 CLF_TREES = {
     "DecisionTreeClassifier": DecisionTreeClassifier,
     "ExtraTreeClassifier": ExtraTreeClassifier,
@@ -294,11 +306,11 @@ def test_regression_toy(Tree, criterion):
         y_train = y
         y_test = true_result
 
-    reg = Tree(criterion=criterion, random_state=1)
+    reg = Tree(**get_criterion_params(criterion), random_state=1)
     reg.fit(X, y_train)
     assert_allclose(reg.predict(T), y_test)
 
-    clf = Tree(criterion=criterion, max_features=1, random_state=1)
+    clf = Tree(**get_criterion_params(criterion), max_features=1, random_state=1)
     clf.fit(X, y_train)
     assert_allclose(reg.predict(T), y_test)
 
@@ -349,7 +361,7 @@ def test_iris():
 def test_diabetes_overfit(name, Tree, criterion):
     # check consistency of overfitted trees on the diabetes dataset
     # since the trees will overfit, we expect an MSE of 0
-    reg = Tree(criterion=criterion, random_state=0)
+    reg = Tree(**get_criterion_params(criterion), random_state=0)
     reg.fit(diabetes.data, diabetes.target)
     score = mean_squared_error(diabetes.target, reg.predict(diabetes.data))
     assert score == pytest.approx(0), (
@@ -881,7 +893,7 @@ def test_min_impurity_decrease(TreeEstimator, criterion, global_random_seed):
     for max_leaf_nodes in [None, 1000]:
         for expected_decrease in [0.05, 0.0001, 0.1]:
             est = TreeEstimator(
-                criterion=criterion,
+                **get_criterion_params(criterion),
                 max_leaf_nodes=max_leaf_nodes,
                 min_impurity_decrease=expected_decrease,
                 random_state=global_random_seed,
@@ -1028,7 +1040,7 @@ def test_multioutput(Tree, criterion):
         assert log_proba[1].shape == (4, 4)
     else:
         # toy regression problem
-        reg = Tree(random_state=0, criterion=criterion)
+        reg = Tree(random_state=0, **get_criterion_params(criterion))
         y_hat = reg.fit(X, y).predict(T)
         assert_almost_equal(y_hat, y_true)
         assert y_hat.shape == (4, 2)
@@ -1541,8 +1553,9 @@ def test_sparse_criteria(tree_type, dataset, csc_container, criterion):
     X_sparse = csc_container(X)
     y = DATASETS[dataset]["y"]
 
-    d = TreeEstimator(random_state=0, max_depth=3, criterion=criterion).fit(X, y)
-    s = TreeEstimator(random_state=0, max_depth=3, criterion=criterion).fit(X_sparse, y)
+    params = dict(random_state=0, max_depth=3, **get_criterion_params(criterion))
+    d = TreeEstimator(**params).fit(X, y)
+    s = TreeEstimator(**params).fit(X_sparse, y)
 
     assert_tree_equal(
         d.tree_,
@@ -2519,8 +2532,6 @@ def test_missing_values_best_splitter_on_equal_nodes_no_missing(
         )
     X = np.array([[0, 1, 2, 3, 8, 9, 11, 12, 15]]).T
     y = np.array([0.1, 0.2, 0.3, 0.2, 1.4, 1.4, 1.5, 1.6, 2.6])
-    # criterion="quantile" defaults to quantile=0.5, i.e. the median, same as
-    # criterion="absolute_error".
     node_value_func = (
         np.median if criterion in ("absolute_error", "quantile") else np.mean
     )
@@ -2528,8 +2539,8 @@ def test_missing_values_best_splitter_on_equal_nodes_no_missing(
     params = dict(
         random_state=42,
         max_depth=1,
-        criterion=criterion,
         categorical_features=categorical_features,
+        **get_criterion_params(criterion, quantile=0.5),
     )
     dtc = DecisionTreeRegressor(**params)
     dtc.fit(X, y)
@@ -2564,7 +2575,9 @@ def test_missing_values_random_splitter_on_equal_nodes_no_missing(criterion, see
     X = np.array([[0, 1, 2, 3, 8, 9, 11, 12, 15]]).T
     y = np.array([0.1, 0.2, 0.3, 0.2, 1.4, 1.4, 1.5, 1.6, 2.6])
 
-    etr = ExtraTreeRegressor(random_state=seed, max_depth=1, criterion=criterion)
+    etr = ExtraTreeRegressor(
+        random_state=seed, max_depth=1, **get_criterion_params(criterion)
+    )
     etr.fit(X, y)
 
     # Get the left and right children of the root node
@@ -2862,7 +2875,8 @@ def test_regression_tree_missing_values_toy(Tree, X, criterion, global_random_se
     X = X.reshape(-1, 1)
     y = np.arange(1, 7)
 
-    tree = Tree(criterion=criterion, random_state=global_random_seed).fit(X, y)
+    params = get_criterion_params(criterion)
+    tree = Tree(**params, random_state=global_random_seed).fit(X, y)
     tree_ref = clone(tree).fit(y.reshape(-1, 1), y)
 
     impurity = tree.tree_.impurity
@@ -3252,7 +3266,17 @@ def test_fit_categorical_with_quantile_based_splits(criterion):
             f"criterion='{criterion}'"
         ),
     ):
-        DecisionTreeRegressor(categorical_features=[0], criterion=criterion).fit(X, y)
+        DecisionTreeRegressor(
+            categorical_features=[0], **get_criterion_params(criterion)
+        ).fit(X, y)
+
+
+@pytest.mark.parametrize("Tree", REG_TREES.values())
+def test_quantile_criterion_requires_quantile(Tree):
+    """Check that criterion="quantile" raises when the quantile level is not set."""
+    msg = "The quantile parameter must be set when criterion='quantile'"
+    with pytest.raises(ValueError, match=msg):
+        Tree(criterion="quantile").fit(X, y)
 
 
 def test_predict_sparse_int64_indices_raises():
