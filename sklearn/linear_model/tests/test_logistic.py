@@ -2543,7 +2543,7 @@ def test_large_sparse_matrix(solver, csr_container):
     # Non-regression test for pull-request #21093.
 
     # generate sparse matrix with int64 indices
-    X = csr_container(_sparse_random_array((20, 10), random_state=42))
+    X = csr_container(_sparse_random_array((20, 10), rng=42))
     for attr in ["indices", "indptr"]:
         setattr(X, attr, getattr(X, attr).astype("int64"))
     rng = np.random.RandomState(42)

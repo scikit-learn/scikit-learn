@@ -1937,10 +1937,10 @@ class LogisticRegressionCV(LogisticRegression, LinearClassifierMixin, BaseEstima
            The default will change from None, i.e. accuracy, to 'neg_log_loss' in
            version 1.11.
 
-    solver : {'lbfgs', 'liblinear', 'newton-cd-gram', 'newton-cg', 'newton-cholesky', \
-            'sag', 'saga'}, default='lbfgs'
+    solver : {'auto', 'lbfgs', 'liblinear', 'newton-cd', 'newton-cd-gram', \
+            'newton-cg', 'newton-cholesky', 'sag', 'saga'}, default='auto'
 
-        Algorithm to use in the optimization problem. Default is 'lbfgs'.
+        Algorithm to use in the optimization problem.
         To choose a solver, you might want to consider the following aspects:
 
         'auto'

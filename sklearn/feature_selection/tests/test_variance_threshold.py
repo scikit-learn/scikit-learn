@@ -60,6 +60,9 @@ def test_zero_variance_floating_point_error(sparse_container):
 @pytest.mark.parametrize(
     "sparse_container", [None] + BSR_CONTAINERS + CSC_CONTAINERS + CSR_CONTAINERS
 )
+# numpy warns about the variance of the feature with only NaN values
+@pytest.mark.filterwarnings("ignore:Degrees of freedom <= 0 for slice:RuntimeWarning")
+@pytest.mark.filterwarnings("ignore:All-NaN slice encountered:RuntimeWarning")
 def test_variance_nan(sparse_container):
     arr = np.array(data, dtype=np.float64)
     # add single NaN and feature should still be included
