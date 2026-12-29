@@ -1374,7 +1374,8 @@ def test_no_user_warning_with_scoring():
         est.fit(X_df, y)
 
 
-def test_class_weights():
+@pytest.mark.parametrize("class_weight", [{0: 1.0, 1: 3.0}, {"a": 0.9, "b": 1.5}])
+def test_class_weights(class_weight):
     """High level test to check class_weights."""
     n_samples = 255
     n_features = 2
@@ -1394,19 +1395,18 @@ def test_class_weights():
     clf = HistGradientBoostingClassifier(
         min_samples_leaf=2, random_state=0, max_depth=2
     )
-    y_str = np.array(["a", "b"])[y]
-    sample_weight = np.array([1.0, 3.0])[y]
-    clf.fit(X, y_str, sample_weight=sample_weight)
+    y_labels = np.array(list(class_weight))[y]
+    sample_weight = np.array(list(class_weight.values()))[y]
+    clf.fit(X, y_labels, sample_weight=sample_weight)
 
-    class_weight = {"a": 1.0, "b": 3.0}
     clf_class_weighted = clone(clf).set_params(class_weight=class_weight)
-    clf_class_weighted.fit(X, y_str)
+    clf_class_weighted.fit(X, y_labels)
 
     assert_allclose(clf.decision_function(X), clf_class_weighted.decision_function(X))
 
     # Check that sample_weight and class_weight are multiplicative
-    clf.fit(X, y_str, sample_weight=sample_weight**2)
-    clf_class_weighted.fit(X, y_str, sample_weight=sample_weight)
+    clf.fit(X, y_labels, sample_weight=sample_weight**2)
+    clf_class_weighted.fit(X, y_labels, sample_weight=sample_weight)
     assert_allclose(clf.decision_function(X), clf_class_weighted.decision_function(X))
 
     # Make imbalanced dataset
