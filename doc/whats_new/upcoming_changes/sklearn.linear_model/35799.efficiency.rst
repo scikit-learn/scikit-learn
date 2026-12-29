@@ -7,4 +7,6 @@
   :class:`linear_model.GammaRegressor` and :class:`linear_model.TweedieRegressor`.
   It mainly speeds up fits on data with many features and sparse solutions. Fitted
   coefficients can change, while the duality gap still meets the tolerance `tol`.
+  For the squared error, the :ref:`User Guide <coordinate_descent>` now explains what
+  this guarantees for the predictions on the training data.
   By :user:`Christian Lorentzen <lorentzenchr>`.

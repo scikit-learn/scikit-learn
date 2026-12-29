@@ -448,6 +448,21 @@ It stops if the duality gap is smaller than the provided tolerance `tol`.
 
   .. math:: G(w, cr) \leq \text{tol} \frac{||y||_2^2}{n_{\text{samples}}}\,.
 
+  As the squared error is strongly convex in the predictions :math:`Xw`, the duality
+  gap also bounds the distance between the current predictions and the ones of the
+  solution :math:`w^\star` on the training data:
+
+  .. math::
+    \frac{1}{n_{\text{samples}}} ||Xw - Xw^\star||_2^2
+    \leq 2 (P(w) - P(w^\star)) \leq 2 G(w, v)\,.
+
+  If the solver has converged, the root mean squared difference of these predictions
+  is therefore at most :math:`\sqrt{2\,\text{tol}}` times the standard deviation of
+  :math:`y`, i.e. 1.4% for `tol=1e-4`. Without intercept, :math:`y` is not centered
+  and the root mean square of :math:`y` takes the place of the standard deviation.
+  Note that this is the accuracy of the optimization, it does not tell how well the
+  model predicts on new data.
+
 A clever method to speedup the coordinate descent algorithm is to screen features. The
 idea is to identify and exclude features with solution :math:`w_j = 0` as early as
 possible. Gap safe screening rules are such a tool. At any point during the
