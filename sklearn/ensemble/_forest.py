@@ -1859,9 +1859,7 @@ class RandomForestRegressor(ForestRegressor):
     With ``criterion="quantile"``, the forest estimates a single quantile, at the
     level set by ``quantile``, by averaging the leaf quantiles of trees grown to
     minimize the pinball loss. In contrast, the "Quantile Regression Forests" of
-    [3]_ can predict all quantile levels with a single fit: the trees are grown
-    with the squared error, and quantiles are computed at prediction time from the
-    training targets pooled over the leaves of all the trees.
+    [3]_ can predict all quantile levels with a single fit based on the squared error.
 
     References
     ----------
