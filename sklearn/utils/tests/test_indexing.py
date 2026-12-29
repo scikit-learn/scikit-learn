@@ -91,6 +91,10 @@ def test_polars_indexing():
         (["col_0", "col_1", "col_2"], "str"),
         (("col_0", "col_1", "col_2"), "str"),
         (slice("begin", "end"), "str"),
+        (np.str_("col_0"), "str"),
+        ([np.str_("col_0"), np.str_("col_1"), np.str_("col_2")], "str"),
+        ((np.str_("col_0"), np.str_("col_1"), np.str_("col_2")), "str"),
+        (slice(np.str_("begin"), np.str_("end")), "str"),
         (np.array(["col_0", "col_1", "col_2"]), "str"),
         (np.array(["col_0", "col_1", "col_2"], dtype=object), "str"),
     ],
@@ -107,6 +111,25 @@ def test_determine_key_type_error():
 def test_determine_key_type_slice_error():
     with pytest.raises(TypeError, match="Only array-like or scalar are"):
         _determine_key_type(slice(0, 2, 1), accept_slice=False)
+
+
+@pytest.mark.parametrize("array_type", ["pandas", "polars", "pyarrow"])
+@pytest.mark.parametrize(
+    "key, expected_key",
+    [
+        (np.str_("col_1"), "col_1"),
+        ([np.str_("col_0"), np.str_("col_2")], ["col_0", "col_2"]),
+        (slice(np.str_("col_0"), np.str_("col_1")), slice("col_0", "col_1")),
+    ],
+)
+def test_safe_indexing_np_str_key(array_type, key, expected_key):
+    # Check that numpy string scalars work end-to-end with safe_indexing.
+    df = _convert_container(
+        [[1, 2, 3], [4, 5, 6]], array_type, column_names=["col_0", "col_1", "col_2"]
+    )
+    assert_allclose_dense_sparse(
+        safe_indexing(df, key, axis=1), safe_indexing(df, expected_key, axis=1)
+    )
 
 
 @skip_if_array_api_compat_not_configured
