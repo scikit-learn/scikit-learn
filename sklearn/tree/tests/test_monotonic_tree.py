@@ -169,6 +169,9 @@ def test_monotonic_constraints_regressions(
             criterion=criterion,
             max_leaf_nodes=n_samples_train,
         )
+    if criterion == "quantile":
+        # quantile=0.5 gives the same tree as criterion="absolute_error".
+        est.set_params(quantile=0.8)
     if hasattr(est, "random_state"):
         est.set_params(random_state=global_random_seed)
     if hasattr(est, "n_estimators"):
@@ -365,6 +368,9 @@ def test_1d_tree_nodes_values(
             criterion=criterion,
             random_state=global_random_seed,
         )
+    if criterion == "quantile":
+        # quantile=0.5 gives the same tree as criterion="absolute_error".
+        clf.set_params(quantile=0.8)
     if with_missing:
         generator = np.random.default_rng(seed=global_random_seed)
         mask = generator.choice(2, size=X.shape, p=[0.8, 0.2]).astype(bool)
@@ -533,6 +539,9 @@ def test_nd_tree_nodes_values(
             criterion=criterion,
             random_state=global_random_seed,
         )
+    if criterion == "quantile":
+        # quantile=0.5 gives the same tree as criterion="absolute_error".
+        clf.set_params(quantile=0.8)
     if with_missing:
         generator = np.random.default_rng(seed=global_random_seed)
         mask = generator.choice(2, size=X.shape, p=[0.8, 0.2]).astype(bool)

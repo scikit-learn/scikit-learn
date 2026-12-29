@@ -637,10 +637,7 @@ class BaseForest(
         tags = super().__sklearn_tags__()
         # Only the criterion is required to determine if the tree supports
         # missing values
-        estimator_kwargs = {"criterion": self.criterion}
-        if self.criterion == "quantile":
-            estimator_kwargs["quantile"] = self.quantile
-        estimator = type(self.estimator)(**estimator_kwargs)
+        estimator = type(self.estimator)(criterion=self.criterion)
         tags.input_tags.allow_nan = get_tags(estimator).input_tags.allow_nan
         return tags
 
@@ -1743,6 +1740,11 @@ class RandomForestRegressor(ForestRegressor):
         ``quantile=0.5`` gives the same splits and predictions as
         ``criterion="absolute_error"``, but impurities half as large.
 
+        With ``criterion="quantile"``, the default metric of ``oob_score``,
+        :func:`~sklearn.metrics.r2_score`, is not meaningful. Pass a callable
+        instead, e.g. ``partial(mean_pinball_loss, alpha=quantile)``. Note that
+        ``oob_score_`` is then a loss, i.e. lower is better.
+
         .. versionadded:: 1.11
 
     categorical_features : array-like of {bool, int, str} of shape (n_features,) or \
@@ -2576,6 +2578,11 @@ class ExtraTreesRegressor(ForestRegressor):
         ``quantile=0.5`` gives the same splits and predictions as
         ``criterion="absolute_error"``, but impurities half as large.
 
+        With ``criterion="quantile"``, the default metric of ``oob_score``,
+        :func:`~sklearn.metrics.r2_score`, is not meaningful. Pass a callable
+        instead, e.g. ``partial(mean_pinball_loss, alpha=quantile)``. Note that
+        ``oob_score_`` is then a loss, i.e. lower is better.
+
         .. versionadded:: 1.11
 
     categorical_features : array-like of {bool, int, str} of shape (n_features,) or \
@@ -2677,9 +2684,7 @@ class ExtraTreesRegressor(ForestRegressor):
     With ``criterion="quantile"``, the forest estimates a single quantile, at the
     level set by ``quantile``, by averaging the leaf quantiles of trees grown to
     minimize the pinball loss. In contrast, the "Quantile Regression Forests" of
-    [2]_ can predict all quantile levels with a single fit: the trees are grown
-    with the squared error, and quantiles are computed at prediction time from the
-    training targets pooled over the leaves of all the trees.
+    [2]_ can predict all quantile levels with a single fit based on the squared error.
 
     References
     ----------

@@ -3000,12 +3000,13 @@ def test_build_pruned_tree_infinite_loop():
 @pytest.mark.parametrize("alpha", [0.5, 0.1, 0.75])
 def test_pinball_loss_precomputation_function(alpha, global_random_seed):
     """
-    Test the main bit of logic of the MAE(RegressionCriterion) class
-    (used by DecisionTreeRegressor(criterion="absolute_error")).
+    Test the main bit of logic of the Pinball(Criterion) class
+    (used by DecisionTreeRegressor with criterion="quantile" and, with alpha=0.5,
+    with criterion="absolute_error").
 
     The implementation of the criterion relies on an efficient precomputation
-    of left/right children absolute error for each split. This test verifies this
-    part of the computation, in case of major refactor of the MAE class,
+    of left/right children pinball losses for each split. This test verifies this
+    part of the computation, in case of major refactor of the Pinball class,
     it can be safely removed.
     """
 
