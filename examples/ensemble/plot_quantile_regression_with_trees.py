@@ -199,12 +199,12 @@ pd.DataFrame(results).set_index("model").style.apply(highlight_min)
 
 
 # %%
-# Errors are higher meaning the models slightly overfitted the data. It still
-# shows that the best test metric is obtained when the model is trained by
-# minimizing this same metric.
+# Most errors are lower than on the training set, because the largest outliers are
+# in the training set. For each pinball loss, the best model on the test set is still
+# the one trained by minimizing this same loss.
 #
-# Note that the conditional median estimator is competitive with the squared
-# error estimator in terms of MSE on the test set: this can be explained by
+# This is not the case for the MSE: the conditional median estimator is slightly
+# better than the squared error estimator on the test set. This can be explained by
 # the fact the squared error estimator is very sensitive to large outliers
 # which can cause significant overfitting. This can be seen on the right hand
 # side of the previous plot. The conditional median estimator is biased
