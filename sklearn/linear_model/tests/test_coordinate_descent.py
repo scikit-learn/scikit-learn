@@ -208,7 +208,7 @@ def test_cython_solver_equivalence(sparse_csc_type, y_mean):
 
 
 def _cd_solve(cd, X, y, **params):
-    """Return the Cython solver `cd` as function of the coefficients and a start."""
+    """Return the Cython solver `cd` as function of w, and zeros as start value of w."""
     X_mean = X.mean(axis=0)
     X_centered = np.asfortranarray(X - X_mean)
     params = {
@@ -259,8 +259,7 @@ def _cd_solve(cd, X, y, **params):
                 Y=np.asfortranarray(np.c_[y, y]),
                 sample_weight=None,
                 X_mean=None,
-                **params,
-                **kwargs,
+                **(params | kwargs),
             )
 
     return cd_solve, coef

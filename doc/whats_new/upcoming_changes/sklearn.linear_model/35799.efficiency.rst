@@ -5,6 +5,6 @@
   CV variants, and the solvers `"newton-cd"` and `"newton-cd-gram"` of
   :class:`linear_model.LogisticRegression`, :class:`linear_model.PoissonRegressor`,
   :class:`linear_model.GammaRegressor` and :class:`linear_model.TweedieRegressor`.
-  It mainly speeds up fits on data with many features and sparse solutions. Results
-  can change within the tolerance `tol`.
+  It mainly speeds up fits on data with many features and sparse solutions. Fitted
+  coefficients can change, while the duality gap still meets the tolerance `tol`.
   By :user:`Christian Lorentzen <lorentzenchr>`.

@@ -1049,10 +1049,10 @@ class ElasticNet(RegressorMixin, MultiOutputLinearModel):
 
     The precise stopping criterion based on `tol` is the following: The solver stops if
     the dual gap is smaller or equal to `tol` times
-    :math:`||y||_2^2 / n_{\\text{samples}}`. The dual gap is computed at the latest
-    every 10th iteration, and earlier if the maximum coordinate update, i.e.
-    :math:`\\max_j |w_j^{new} - w_j^{old}|`, is smaller or equal to `tol` times the
-    maximum absolute coefficient, :math:`\\max_j |w_j|`.
+    :math:`||y||_2^2 / n_{\\text{samples}}`. The dual gap is computed if the maximum
+    coordinate update, i.e. :math:`\\max_j |w_j^{new} - w_j^{old}|`, is smaller or equal
+    to `tol` times the maximum absolute coefficient, :math:`\\max_j |w_j|`. With an L1
+    penalty, i.e. `l1_ratio > 0`, it is computed at the latest every 10th iteration.
 
     The underlying coordinate descent solver uses gap safe screening rules to speedup
     fitting time, see :ref:`User Guide on coordinate descent <coordinate_descent>`.
