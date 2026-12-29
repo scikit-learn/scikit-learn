@@ -2109,7 +2109,7 @@ def test_SGDClassifier_fit_for_all_backends(backend):
     # Create a classification problem with 50000 features and 20 classes. Using
     # loky or multiprocessing this make the clf.coef_ exceed the threshold
     # above which memmaping is used in joblib and loky (1MB as of 2018/11/1).
-    X = _sparse_random_array((500, 2000), density=0.02, format="csr", rng=random_state)
+    X = _sparse_random_array((500, 2000), density=0.02, format="csr", rng=42)
     y = random_state.choice(20, 500)
 
     # Begin by fitting an SGD classifier sequentially

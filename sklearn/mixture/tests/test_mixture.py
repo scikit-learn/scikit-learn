@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from sklearn.base import clone
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.mixture import BayesianGaussianMixture, GaussianMixture
 
 
@@ -16,7 +17,8 @@ def test_gaussian_mixture_n_iter(estimator):
     X = rng.rand(10, 5)
     max_iter = 1
     estimator.set_params(max_iter=max_iter)
-    estimator.fit(X)
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        estimator.fit(X)
     assert estimator.n_iter_ == max_iter
 
 

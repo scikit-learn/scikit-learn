@@ -2,6 +2,7 @@
 
 import sys
 from io import StringIO
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,10 +13,12 @@ from sklearn import config_context, datasets
 from sklearn.covariance import (
     GraphicalLasso,
     GraphicalLassoCV,
+    _graph_lasso,
     empirical_covariance,
     graphical_lasso,
 )
 from sklearn.datasets import make_sparse_spd_matrix
+from sklearn.linear_model import _cd_fast as cd_fast
 from sklearn.model_selection import GroupKFold
 from sklearn.utils import check_random_state
 from sklearn.utils._testing import (
@@ -23,6 +26,21 @@ from sklearn.utils._testing import (
     assert_array_almost_equal,
     assert_array_less,
 )
+
+
+def _make_emp_cov(n_features, n_samples, alpha_ratio, random_state):
+    """Empirical covariance of data from a sparse multivariate normal.
+
+    Returns the empirical covariance and alpha, which is `alpha_ratio` times the
+    largest absolute off-diagonal element of the empirical covariance.
+    """
+    random_state = check_random_state(random_state)
+    prec = make_sparse_spd_matrix(n_features, alpha=0.95, random_state=random_state)
+    cov = linalg.inv(prec)
+    X = random_state.multivariate_normal(np.zeros(n_features), cov, size=n_samples)
+    emp_cov = empirical_covariance(X)
+    alpha = alpha_ratio * np.max(np.abs(emp_cov - np.diag(np.diag(emp_cov))))
+    return emp_cov, alpha
 
 
 def test_graphical_lassos(global_random_seed):
@@ -180,6 +198,136 @@ def test_graphical_lasso_iris_singular(method):
     cov, icov = graphical_lasso(emp_cov, alpha=0.01, return_costs=False, mode=method)
     assert_allclose(cov, cov_R, atol=1e-6)
     assert_allclose(icov, icov_R, atol=1e-5)
+
+
+@pytest.mark.parametrize("scale", [1e-2, 1e2])
+def test_graphical_lasso_cd_scale_equivariance(scale, global_random_seed):
+    """Check that mode="cd" is equivariant under a rescaling of the data.
+
+    Multiplying the data by `scale` multiplies the empirical covariance by
+    `scale**2`. With alpha multiplied by `scale**2`, the covariance is multiplied by
+    `scale**2`, the precision is divided by it and the number of iterations stays
+    the same.
+
+    Non-regression test: The tolerance of the coordinate descent solver used to
+    depend on the scale of the data.
+    """
+    emp_cov, alpha = _make_emp_cov(
+        n_features=20, n_samples=100, alpha_ratio=0.1, random_state=global_random_seed
+    )
+    cov, prec, n_iter = graphical_lasso(
+        emp_cov, alpha=alpha, mode="cd", return_n_iter=True
+    )
+    cov_scaled, prec_scaled, n_iter_scaled = graphical_lasso(
+        scale**2 * emp_cov, alpha=scale**2 * alpha, mode="cd", return_n_iter=True
+    )
+    assert n_iter_scaled == n_iter
+    rtol = 1e-7
+    assert_allclose(
+        cov_scaled / scale**2, cov, rtol=rtol, atol=rtol * np.abs(cov).max()
+    )
+    assert_allclose(
+        prec_scaled * scale**2, prec, rtol=rtol, atol=rtol * np.abs(prec).max()
+    )
+
+
+@pytest.mark.filterwarnings("error::sklearn.exceptions.ConvergenceWarning")
+def test_graphical_lasso_cd_convergence_iris():
+    """Check that mode="cd" converges fast with default tolerances.
+
+    Non-regression test: The tolerance of the coordinate descent solver used to be
+    too loose compared to `tol`. The iterations then made no progress while the dual
+    gap was still larger than `tol`.
+    """
+    emp_cov = empirical_covariance(datasets.load_iris().data)
+    _, _, costs, n_iter = graphical_lasso(
+        emp_cov, alpha=0.1, mode="cd", return_costs=True, return_n_iter=True
+    )
+    assert n_iter <= 5
+    assert abs(costs[-1][1]) < 1e-4
+
+
+@pytest.mark.parametrize("enet_tol", [1e-12, 1e-4, np.inf])
+def test_graphical_lasso_cd_enet_tol_upper_bound(enet_tol, monkeypatch):
+    """Check that enet_tol is an upper bound for the tolerance of the CD solver."""
+    cd_tols = []
+
+    def enet_coordinate_descent_gram(**kwargs):
+        cd_tols.append(kwargs["tol"])
+        return cd_fast.enet_coordinate_descent_gram(**kwargs)
+
+    monkeypatch.setattr(
+        _graph_lasso,
+        "cd_fast",
+        SimpleNamespace(enet_coordinate_descent_gram=enet_coordinate_descent_gram),
+    )
+    emp_cov = empirical_covariance(datasets.load_iris().data)
+    graphical_lasso(emp_cov, alpha=0.1, mode="cd", enet_tol=enet_tol)
+
+    assert len(cd_tols) > 0
+    assert np.all(np.isfinite(cd_tols))
+    assert np.max(cd_tols) <= enet_tol
+    if enet_tol == 1e-12:
+        # The tolerance derived from tol is much larger.
+        assert np.max(cd_tols) == enet_tol
+
+
+def test_graphical_lasso_lars_solves_lasso(global_random_seed):
+    """Check that mode="lars" and mode="cd" agree for small alpha.
+
+    Non-regression test: mode="lars" used to solve the lasso problem of each column
+    by least angle regression without the lasso modification. This is not the lasso
+    solution if a coefficient changes its sign along the regularization path, which
+    is more likely for small alpha.
+    """
+    emp_cov, alpha = _make_emp_cov(
+        n_features=20, n_samples=100, alpha_ratio=0.005, random_state=global_random_seed
+    )
+    params = dict(alpha=alpha, tol=1e-8, max_iter=100)
+    cov_cd, prec_cd = graphical_lasso(emp_cov, mode="cd", **params)
+    cov_lars, prec_lars = graphical_lasso(emp_cov, mode="lars", **params)
+    rtol = 1e-6
+    assert_allclose(cov_lars, cov_cd, rtol=rtol, atol=rtol * np.abs(cov_cd).max())
+    assert_allclose(prec_lars, prec_cd, rtol=rtol, atol=rtol * np.abs(prec_cd).max())
+
+
+@pytest.mark.filterwarnings("error::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("seed", [22, 75])
+def test_graphical_lasso_cd_no_stalling(seed):
+    """Check that mode="cd" does not stall at a dual gap slightly above tol.
+
+    Non-regression test: For these data, the coordinate descent solver accepted its
+    warm start for every column such that the dual gap stayed at about -1.1e-4 and
+    -1.7e-4, respectively, which is larger than tol=1e-4 in absolute value.
+    """
+    emp_cov, alpha = _make_emp_cov(
+        n_features=20, n_samples=100, alpha_ratio=0.3, random_state=seed
+    )
+    _, _, n_iter = graphical_lasso(emp_cov, alpha=alpha, mode="cd", return_n_iter=True)
+    assert n_iter <= 10
+
+
+@pytest.mark.filterwarnings("error::sklearn.exceptions.ConvergenceWarning")
+def test_graphical_lasso_cd_no_inner_convergence_warning():
+    """Check that mode="cd" does not warn if only the inner solver hits max_iter.
+
+    For these data, coordinate descent does not reach its tolerance within its
+    maximum number of iterations for several columns, while the graphical lasso
+    itself converges.
+    """
+    emp_cov, alpha = _make_emp_cov(
+        n_features=20, n_samples=100, alpha_ratio=0.01, random_state=10
+    )
+    _, _, costs, n_iter = graphical_lasso(
+        emp_cov,
+        alpha=alpha,
+        mode="cd",
+        max_iter=20,
+        return_costs=True,
+        return_n_iter=True,
+    )
+    assert n_iter < 20
+    assert abs(costs[-1][1]) < 1e-4
 
 
 def test_graphical_lasso_cv(global_random_seed):

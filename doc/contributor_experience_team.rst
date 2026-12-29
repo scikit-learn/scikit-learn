@@ -18,10 +18,6 @@
     <p>Juan Carlos Alfaro Jiménez</p>
     </div>
     <div>
-    <a href='https://github.com/cakedev0'><img src='https://avatars.githubusercontent.com/u/25986961?v=4' class='avatar' /></a> <br />
-    <p>Arthur Lacote</p>
-    </div>
-    <div>
     <a href='https://github.com/MaxwellLZH'><img src='https://avatars.githubusercontent.com/u/16646940?v=4' class='avatar' /></a> <br />
     <p>Maxwell Liu</p>
     </div>
