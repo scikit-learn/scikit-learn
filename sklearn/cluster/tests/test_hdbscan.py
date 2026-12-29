@@ -63,7 +63,7 @@ def test_outlier_data(outlier_type):
     X_outlier = X.copy()
     X_outlier[0] = [outlier, 1]
     X_outlier[5] = [outlier, outlier]
-    model = HDBSCAN().fit(X_outlier)
+    model = HDBSCAN(store_centers="both").fit(X_outlier)
 
     (missing_labels_idx,) = (model.labels_ == label).nonzero()
     assert_array_equal(missing_labels_idx, [0, 5])
@@ -72,8 +72,11 @@ def test_outlier_data(outlier_type):
     assert_array_equal(missing_probs_idx, [0, 5])
 
     clean_indices = list(range(1, 5)) + list(range(6, 200))
-    clean_model = HDBSCAN().fit(X_outlier[clean_indices])
+    clean_model = HDBSCAN(store_centers="both").fit(X_outlier[clean_indices])
     assert_array_equal(clean_model.labels_, model.labels_[clean_indices])
+    # The centers only depend on the samples without missing or infinite values.
+    assert_allclose(model.centroids_, clean_model.centroids_)
+    assert_allclose(model.medoids_, clean_model.medoids_)
 
 
 def test_hdbscan_distance_matrix():

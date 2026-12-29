@@ -24,6 +24,7 @@ from sklearn.datasets import (
     make_regression,
 )
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.exceptions import FitFailedWarning, UnsetMetadataPassedError
 from sklearn.impute import SimpleImputer
@@ -879,6 +880,57 @@ def test_permutation_score(coo_container):
 
     assert score < 0.5
     assert pvalue > 0.2
+
+
+def test_permutation_test_score_rounding_errors():
+    """Check that permuted scores equal to the true score up to floating point
+    rounding errors are counted as ties."""
+    X = np.arange(10).reshape(-1, 1)
+    y = [0.5, 1.0, 0.7, 0.6, 1.3, 0.7, 0.3, 0.2, 1.0, 0.3]
+
+    score, perm_scores, pvalue = permutation_test_score(
+        DummyRegressor(strategy="constant", constant=0),
+        X,
+        y,
+        scoring="neg_mean_squared_error",
+        cv=5,
+        n_permutations=999,
+        random_state=0,
+    )
+
+    # The permuted scores are not exactly the true score, only equal up to
+    # rounding errors (the folds have equal sizes and the predictions are
+    # constant, so the exact score does not depend on the order of y).
+    assert np.any(perm_scores != score)
+    assert_allclose(perm_scores, score, rtol=1e-14)
+    assert pvalue == 1.0
+
+
+def test_permutation_test_score_nan_scores_pvalue():
+    """Check that NaN permutation scores do not affect the tolerance and the
+    remaining scores are still counted correctly."""
+    X = np.zeros((8, 1))
+    y = np.array([1, 0, 1, 0, 1, 0, 1, 0])
+
+    def scorer(estimator, X_test, y_test):
+        return np.nan if y_test[0] == 0 else 1.0
+
+    n_permutations = 50
+    score, perm_scores, pvalue = permutation_test_score(
+        DummyClassifier(),
+        X,
+        y,
+        scoring=scorer,
+        cv=2,
+        n_permutations=n_permutations,
+        random_state=0,
+    )
+    assert score == 1.0
+    assert np.isnan(perm_scores).any()
+
+    n_valid = np.sum(perm_scores >= score)
+    assert n_valid > 0
+    assert pvalue == (n_valid + 1) / (n_permutations + 1)
 
 
 def test_permutation_test_score_allow_nans():
