@@ -776,6 +776,11 @@ def enet_path(
         coef_ = np.zeros(coefs.shape[:-1], dtype=X.dtype, order="F")
     else:
         coef_ = np.asfortranarray(coef_init, dtype=X.dtype)
+        # The solvers read and write `coef_` according to the shape of the data.
+        if coef_.shape != coefs.shape[:-1]:
+            raise ValueError(
+                f"coef_init has shape {coef_.shape}, expected {coefs.shape[:-1]}."
+            )
 
     if X_is_sparse:
         X_data = X.data
@@ -1266,6 +1271,12 @@ class ElasticNet(RegressorMixin, MultiOutputLinearModel):
             coef_ = self.coef_
             if coef_.ndim == 1:
                 coef_ = coef_[np.newaxis, :]
+            if coef_.shape != (n_targets, n_features):
+                expected = (n_features,) if n_targets == 1 else (n_targets, n_features)
+                raise ValueError(
+                    f"With warm_start=True, coef_ has shape {self.coef_.shape} but "
+                    f"the data requires shape {expected}."
+                )
 
         dual_gaps_ = np.zeros(n_targets, dtype=X.dtype)
         self.n_iter_ = []
@@ -2812,6 +2823,11 @@ class MultiTaskElasticNet(ElasticNet):
         if not self.warm_start or not hasattr(self, "coef_"):
             self.coef_ = np.zeros((n_targets, n_features), dtype=X.dtype, order="F")
         else:
+            if np.shape(self.coef_) != (n_targets, n_features):
+                raise ValueError(
+                    f"With warm_start=True, coef_ has shape {np.shape(self.coef_)} "
+                    f"but the data requires shape {(n_targets, n_features)}."
+                )
             self.coef_ = np.asfortranarray(self.coef_)  # coef F-contiguous in memory
 
         X_is_sparse = sparse.issparse(X)
