@@ -1076,12 +1076,13 @@ def _convert_container(
         return tuple(np.asarray(container, dtype=dtype).tolist())
 
     if constructor_type == "slice":
-        container = np.asarray(container, dtype=dtype)
+        container = np.asarray(container)
         if container.shape != (2,):
             raise ValueError(
                 "Only 1D containers with exactly 2 elements can be converted to slice; "
                 f"got shape {container.shape} instead"
             )
+        # Ensure slice bounds are converted to python scalars rather than numpy scalars.
         return slice(*container.tolist())
 
     if constructor_type == "array":
@@ -1187,6 +1188,9 @@ def _convert_container_to_dataframe(
                 f"{shape} instead"
             )
         if constructor_lib == "pandas":
+            # Use pd.DataFrame directly so column_names=None keeps an integer
+            # RangeIndex, non-string column names work, and mixed-type Python
+            # lists are not coerced by np.asarray.
             df = lib.DataFrame(container, columns=column_names)
         else:
             schema = list(column_names) if column_names is not None else None
@@ -1200,14 +1204,24 @@ def _convert_container_to_dataframe(
         df = df.astype(dtype)
 
     if categorical_feature_names is not None:
-        df = (
-            nw.from_native(df)
-            .with_columns(
-                nw.col(col_name).cast(nw.Categorical)
-                for col_name in categorical_feature_names
+        if constructor_lib == "pyarrow":
+            # TODO: Remove when pyarrow 15.0 is the minimum supported version.
+            # pyarrow < 15 does not support pc.cast from string to dictionary
+            # which narwhals cast(nw.Categorical) uses.
+            for col_name in categorical_feature_names:
+                col_idx = df.schema.get_field_index(col_name)
+                df = df.set_column(
+                    col_idx, col_name, df.column(col_name).dictionary_encode()
+                )
+        else:
+            df = (
+                nw.from_native(df)
+                .with_columns(
+                    nw.col(col_name).cast(nw.Categorical)
+                    for col_name in categorical_feature_names
+                )
+                .to_native()
             )
-            .to_native()
-        )
     return df
 
 
@@ -1224,10 +1238,13 @@ def _convert_container_to_series(container, dtype, constructor_lib, minversion):
         )
 
     if constructor_lib == "pandas":
+        # Use pd.Series directly so mixed-type Python lists are not coerced by
+        # np.asarray before Series construction.
         return lib.Series(container, dtype=dtype)
     series = nw.new_series(
         "", np.asarray(container, dtype=dtype), backend=constructor_lib
     ).to_native()
+    # pyarrow.ChunkedArray needs to be combined into pyarrow.Array.
     return series.combine_chunks() if constructor_lib == "pyarrow" else series
 
 

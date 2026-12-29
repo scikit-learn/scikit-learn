@@ -30,7 +30,7 @@ from sklearn.utils._testing import (
     assert_array_equal,
     skip_if_array_api_compat_not_configured,
 )
-from sklearn.utils.fixes import CSC_CONTAINERS, CSR_CONTAINERS
+from sklearn.utils.fixes import CSC_CONTAINERS, CSR_CONTAINERS, sp_version
 
 # toy array
 X_toy = np.arange(9).reshape((3, 3))
@@ -399,6 +399,12 @@ def test_safe_indexing_2d_mask(array_kwargs, indices_kwargs, axis, expected_subs
     ),
 )
 def test_safe_indexing_2d_scalar_axis_0(array_kwargs, expected_output_kwargs):
+    # TODO: Remove when SciPy 1.13 is the minimum supported version.
+    if array_kwargs.get("sparse_container") == "array" and sp_version < parse_version(
+        "1.13"
+    ):
+        pytest.skip("1D sparse array slicing requires scipy >= 1.13")
+
     array = _convert_container([[1, 2, 3], [4, 5, 6], [7, 8, 9]], **array_kwargs)
     indices = 2
     subset = safe_indexing(array, indices, axis=0)
@@ -438,6 +444,12 @@ def test_safe_indexing_2d_scalar_axis_1(array_kwargs, expected_output_kwargs, in
         with pytest.raises(ValueError, match=err_msg):
             safe_indexing(array, indices, axis=1)
     else:
+        # TODO: Remove when SciPy 1.13 is the minimum supported version.
+        if array_kwargs.get(
+            "sparse_container"
+        ) == "array" and sp_version < parse_version("1.13"):
+            pytest.skip("1D sparse array slicing requires scipy >= 1.13")
+
         subset = safe_indexing(array, indices, axis=1)
         expected_output = [3, 6, 9]
         if expected_output_kwargs.get("sparse_container") == "matrix":
