@@ -167,8 +167,9 @@ def test_safe_indexing_array_api_support(
         indexed_array_xp = safe_indexing(array_to_index_xp, indexing_key, axis=axis)
         assert array_device(indexed_array_xp) == array_device(array_to_index_xp)
         assert indexed_array_xp.dtype == array_to_index_xp.dtype
+        indexed_array_np = move_to(indexed_array_xp, xp=np, device="cpu")
 
-    assert_allclose(move_to(indexed_array_xp, xp=np, device="cpu"), expected_result)
+    assert_allclose(indexed_array_np, expected_result)
 
 
 @pytest.mark.parametrize(

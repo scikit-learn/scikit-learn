@@ -2886,8 +2886,11 @@ def test_array_api_mixed_pandas_integer_input(metric_name):
     if metric_name in METRICS_WITH_POS_LABEL:
         kwargs["pos_label"] = 1
 
+    with config_context(array_api_dispatch=True):
+        y_pred_np = move_to(y_pred, xp=np, device="cpu")
+
     with config_context(array_api_dispatch=False):
-        metric_disabled = metric(y_true, move_to(y_pred, xp=np, device="cpu"), **kwargs)
+        metric_disabled = metric(y_true, y_pred_np, **kwargs)
 
     with config_context(array_api_dispatch=True):
         metric_enabled = metric(y_true, y_pred, **kwargs)

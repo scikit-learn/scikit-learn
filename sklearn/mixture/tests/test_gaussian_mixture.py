@@ -1570,26 +1570,27 @@ def test_gaussian_mixture_array_api_compliance(
     increased_rtol = 1e-3 if dtype_name == "float32" else 1e-7
 
     # Check fitted attributes
-    assert_allclose(gmm.means_, move_to(gmm_xp.means_, xp=np, device="cpu"))
-    assert_allclose(gmm.weights_, move_to(gmm_xp.weights_, xp=np, device="cpu"))
-    assert_allclose(
-        gmm.covariances_,
-        move_to(gmm_xp.covariances_, xp=np, device="cpu"),
-        atol=increased_atol,
-        rtol=increased_rtol,
-    )
-    assert_allclose(
-        gmm.precisions_cholesky_,
-        move_to(gmm_xp.precisions_cholesky_, xp=np, device="cpu"),
-        atol=increased_atol,
-        rtol=increased_rtol,
-    )
-    assert_allclose(
-        gmm.precisions_,
-        move_to(gmm_xp.precisions_, xp=np, device="cpu"),
-        atol=increased_atol,
-        rtol=increased_rtol,
-    )
+    with sklearn.config_context(array_api_dispatch=True):
+        assert_allclose(gmm.means_, move_to(gmm_xp.means_, xp=np, device="cpu"))
+        assert_allclose(gmm.weights_, move_to(gmm_xp.weights_, xp=np, device="cpu"))
+        assert_allclose(
+            gmm.covariances_,
+            move_to(gmm_xp.covariances_, xp=np, device="cpu"),
+            atol=increased_atol,
+            rtol=increased_rtol,
+        )
+        assert_allclose(
+            gmm.precisions_cholesky_,
+            move_to(gmm_xp.precisions_cholesky_, xp=np, device="cpu"),
+            atol=increased_atol,
+            rtol=increased_rtol,
+        )
+        assert_allclose(
+            gmm.precisions_,
+            move_to(gmm_xp.precisions_, xp=np, device="cpu"),
+            atol=increased_atol,
+            rtol=increased_rtol,
+        )
 
     # Check methods
     with sklearn.config_context(array_api_dispatch=False):
@@ -1601,29 +1602,28 @@ def test_gaussian_mixture_array_api_compliance(
         bic_np = gmm.bic(X)
         sample_X, sample_y = gmm.sample(10)
 
-    assert (
-        adjusted_rand_score(predict_np, move_to(predict_xp, xp=np, device="cpu")) > 0.95
-    )
+    with sklearn.config_context(array_api_dispatch=True):
+        predict_xp_np = move_to(predict_xp, xp=np, device="cpu")
+        predict_proba_xp_np = move_to(predict_proba_xp, xp=np, device="cpu")
+        score_samples_xp_np = move_to(score_samples_xp, xp=np, device="cpu")
+        sample_X_xp_np = move_to(sample_X_xp, xp=np, device="cpu")
+        sample_y_xp_np = move_to(sample_y_xp, xp=np, device="cpu")
+
+    assert adjusted_rand_score(predict_np, predict_xp_np) > 0.95
     assert_allclose(
         predict_proba_np,
-        move_to(predict_proba_xp, xp=np, device="cpu"),
+        predict_proba_xp_np,
         rtol=increased_rtol,
         atol=increased_atol,
     )
-    assert_allclose(
-        score_samples_np,
-        move_to(score_samples_xp, xp=np, device="cpu"),
-        rtol=increased_rtol,
-    )
+    assert_allclose(score_samples_np, score_samples_xp_np, rtol=increased_rtol)
     # comparing Python float so need explicit rtol when X has dtype float32
     assert_allclose(score_np, score_xp, rtol=default_rtol)
     assert_allclose(aic_np, aic_xp, rtol=default_rtol)
     assert_allclose(bic_np, bic_xp, rtol=default_rtol)
     # generated samples are float64 so need explicit rtol when X has dtype float32
-    assert_allclose(
-        sample_X, move_to(sample_X_xp, xp=np, device="cpu"), rtol=default_rtol
-    )
-    assert_allclose(sample_y, move_to(sample_y_xp, xp=np, device="cpu"))
+    assert_allclose(sample_X, sample_X_xp_np, rtol=default_rtol)
+    assert_allclose(sample_y, sample_y_xp_np)
 
 
 @skip_if_array_api_compat_not_configured

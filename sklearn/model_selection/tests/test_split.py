@@ -1392,19 +1392,16 @@ def test_array_api_train_test_split(
         assert array_device(X_test_xp) == array_device(X_xp)
         assert array_device(y_test_xp) == array_device(y_xp)
 
+        X_train_xp_np = move_to(X_train_xp, xp=np, device="cpu")
+        X_test_xp_np = move_to(X_test_xp, xp=np, device="cpu")
+
     assert X_train_xp.dtype == X_xp.dtype
     assert y_train_xp.dtype == y_xp.dtype
     assert X_test_xp.dtype == X_xp.dtype
     assert y_test_xp.dtype == y_xp.dtype
 
-    assert_allclose(
-        move_to(X_train_xp, xp=np, device="cpu"),
-        X_train_np,
-    )
-    assert_allclose(
-        move_to(X_test_xp, xp=np, device="cpu"),
-        X_test_np,
-    )
+    assert_allclose(X_train_xp_np, X_train_np)
+    assert_allclose(X_test_xp_np, X_test_np)
 
 
 @pytest.mark.parametrize("coo_container", COO_CONTAINERS)

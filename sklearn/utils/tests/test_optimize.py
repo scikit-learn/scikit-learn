@@ -67,12 +67,9 @@ def test_newton_cg_array_api_compliance(array_namespace, device_name, dtype_name
 
     with config_context(array_api_dispatch=True):
         res = _newton_cg(grad_hess, func, grad, x0, tol=1e-10)
+        x_np = move_to(res[0], xp=np, device="cpu")
 
-    assert_allclose(
-        move_to(res[0], xp=np, device="cpu"),
-        [1 / 2, 3 / 2],
-        atol=1e-10,
-    )
+    assert_allclose(x_np, [1 / 2, 3 / 2], atol=1e-10)
 
 
 @pytest.mark.parametrize("verbose", [0, 1, 2])

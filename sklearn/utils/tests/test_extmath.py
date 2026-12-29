@@ -729,8 +729,9 @@ def test_incremental_weighted_mean_and_variance_array_api(
     assert array_device(var_xp) == array_device(X_xp)
     assert var_xp.dtype == _max_precision_float_dtype(xp, device=device)
 
-    mean_xp = move_to(mean_xp, xp=np, device="cpu")
-    var_xp = move_to(var_xp, xp=np, device="cpu")
+    with config_context(array_api_dispatch=True):
+        mean_xp = move_to(mean_xp, xp=np, device="cpu")
+        var_xp = move_to(var_xp, xp=np, device="cpu")
 
     assert_allclose(mean, mean_xp)
     assert_allclose(var, var_xp)

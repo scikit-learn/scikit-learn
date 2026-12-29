@@ -1061,9 +1061,9 @@ def test_confusion_matrix_at_thresholds_float32_only_unweighted_large_n():
     y_score = xp.asarray(y_score_np, dtype=xp.float32, device=device)
     with config_context(array_api_dispatch=True):
         _, fps, _, tps, _ = confusion_matrix_at_thresholds(y_true, y_score)
+        tps_np = move_to(tps, xp=np, device="cpu")
+        fps_np = move_to(fps, xp=np, device="cpu")
 
-    tps_np = move_to(tps, xp=np, device="cpu")
-    fps_np = move_to(fps, xp=np, device="cpu")
     # Exact integer counts before the final float cast; allow float32 rounding
     # of integers above 2**24, after which two consecutive float32 numbers are
     # spaced by more than 2.
