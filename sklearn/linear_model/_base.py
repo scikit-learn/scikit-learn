@@ -541,7 +541,9 @@ class LinearRegression(RegressorMixin, MultiOutputLinearModel):
         specifies the convergence criterion of the underlying solver. `tol` is
         set as `atol` and `btol` of :func:`scipy.sparse.linalg.lsqr` when
         fitting on sparse training data. `tol` is set as `cond` of
-        :func:`scipy.linalg.lstsq` when fitting on dense training data.
+        :func:`scipy.linalg.lstsq` when fitting on dense training data, unless
+        the columns of `X` have full rank once scaled to unit norm: then no
+        singular value is truncated.
 
         .. versionadded:: 1.7
         .. versionchanged:: 1.9
@@ -747,12 +749,42 @@ class LinearRegression(RegressorMixin, MultiOutputLinearModel):
             self.coef_, _, self.rank_, self.singular_ = linalg.lstsq(
                 X, y, cond=self.tol
             )
+            if self.rank_ < min(X.shape):
+                self._solve_if_only_scale_truncates(X, y, sample_weight_sqrt)
             self.coef_ = self.coef_.T
 
         if y.ndim == 1:
             self.coef_ = np.ravel(self.coef_)
         self._set_intercept(X_offset, y_offset)
         return self
+
+    def _solve_if_only_scale_truncates(self, X, y, sample_weight_sqrt):
+        """Refit when `tol` truncated only because of the units of the columns.
+
+        Singular values depend on the scale of the columns, the column rank does
+        not. If the columns have full rank once they have unit norm, the least
+        squares solution is unique and nothing should have been truncated.
+        Otherwise the truncated solution is kept.
+        """
+        norms = np.linalg.norm(X, axis=0)
+        informative = norms > 0
+        if self.fit_intercept:
+            # Centering leaves rounding errors of a constant feature: they are
+            # proportional to the (weighted) intercept column.
+            ones = sample_weight_sqrt
+            if ones is None:
+                ones = np.ones(X.shape[0], dtype=X.dtype)
+            informative &= np.abs(ones @ X) < 0.5 * np.linalg.norm(ones) * norms
+        n_informative = np.count_nonzero(informative)
+        if not self.rank_ < n_informative <= X.shape[0]:
+            return
+
+        norms[~informative] = np.inf
+        cond = max(self.tol, max(X.shape) * np.finfo(X.dtype).eps)
+        coef, _, rank, _ = linalg.lstsq(X / norms, y, cond=cond)
+        if rank == n_informative:
+            self.coef_ = (coef.T / norms).T
+            self.rank_ = rank
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()

@@ -85,6 +85,67 @@ def test_linear_regression_vs_lstsq(dtype):
     assert rmse_sklearn == pytest.approx(rmse_scipy, rel=1e-6)
 
 
+@pytest.mark.parametrize("scale", [1e-8, 1e8])
+@pytest.mark.parametrize("fit_intercept", [True, False])
+@pytest.mark.parametrize("weighted", [True, False])
+def test_linear_regression_column_scale(scale, fit_intercept, weighted):
+    """A column must not be dropped because of the units of another one.
+
+    The columns are not collinear, so the least squares solution is unique and
+    rescaling a column only rescales its coefficient.
+    """
+    rng = np.random.RandomState(0)
+    X = rng.normal(size=(100, 3))
+    y = X @ [1.0, 0.5, -2.0] + rng.normal(size=100)
+    sample_weight = rng.uniform(0.5, 2, size=100) if weighted else None
+    scales = np.array([scale, 1.0, 1.0])
+
+    reg = LinearRegression(fit_intercept=fit_intercept)
+    expected = reg.fit(X, y, sample_weight=sample_weight)
+    expected_coef, expected_pred = expected.coef_, expected.predict(X)
+    reg.fit(X * scales, y, sample_weight=sample_weight)
+
+    assert reg.rank_ == 3
+    assert_allclose(reg.coef_ * scales, expected_coef)
+    assert_allclose(reg.predict(X * scales), expected_pred)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("weighted", [True, False])
+@pytest.mark.parametrize("constant", [0.0, 0.1, 1 / 3])
+def test_linear_regression_column_scale_constant_feature(dtype, weighted, constant):
+    """Rounding errors of a centered constant feature are not a signal."""
+    rng = np.random.RandomState(0)
+    X = rng.normal(size=(100, 3))
+    y = (X @ [1.0, 0.0, -2.0] + rng.normal(size=100)).astype(dtype)
+    X[:, 1] = constant
+    X = X.astype(dtype)
+    sample_weight = rng.uniform(0.5, 2, size=100) if weighted else None
+    scales = np.array([1e8, 1.0, 1.0], dtype=dtype)
+
+    reg = LinearRegression().fit(X[:, [0, 2]], y, sample_weight=sample_weight)
+    expected_coef = reg.coef_
+    reg.fit(X * scales, y, sample_weight=sample_weight)
+
+    assert reg.rank_ == 2
+    assert reg.coef_[1] == 0
+    assert_allclose((reg.coef_ * scales)[[0, 2]], expected_coef, rtol=1e-5)
+
+
+def test_linear_regression_collinear_column_scale():
+    """Collinear columns still give the truncated solution of `lstsq`."""
+    rng = np.random.RandomState(0)
+    X = rng.normal(size=(100, 2))
+    X = np.column_stack([X, X[:, 0] + X[:, 1]]) * [1e3, 1.0, 1e3]
+    y = rng.normal(size=100)
+
+    reg = LinearRegression(fit_intercept=False).fit(X, y)
+    coef, _, rank, _ = linalg.lstsq(X, y, cond=reg.tol)
+
+    assert reg.rank_ == rank == 2
+    assert_allclose(reg.coef_, coef)
+
+
 @pytest.mark.parametrize("sparse_container", [None] + CSR_CONTAINERS)
 @pytest.mark.parametrize("fit_intercept", [True, False])
 def test_linear_regression_sample_weights(
