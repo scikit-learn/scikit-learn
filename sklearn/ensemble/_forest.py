@@ -1664,6 +1664,10 @@ class RandomForestRegressor(ForestRegressor):
         Provide a callable with signature `metric(y_true, y_pred)` to use a
         custom metric. Only available if `bootstrap=True`.
 
+        The default metric is not meaningful with ``criterion="quantile"``. Pass
+        a callable instead, e.g. ``partial(mean_pinball_loss, alpha=quantile)``.
+        Note that ``oob_score_`` is then a loss, i.e. lower is better.
+
         For an illustration of out-of-bag (OOB) error estimation, see the example
         :ref:`sphx_glr_auto_examples_ensemble_plot_ensemble_oob.py`.
 
@@ -1739,11 +1743,6 @@ class RandomForestRegressor(ForestRegressor):
 
         ``quantile=0.5`` gives the same splits and predictions as
         ``criterion="absolute_error"``, but impurities half as large.
-
-        With ``criterion="quantile"``, the default metric of ``oob_score``,
-        :func:`~sklearn.metrics.r2_score`, is not meaningful. Pass a callable
-        instead, e.g. ``partial(mean_pinball_loss, alpha=quantile)``. Note that
-        ``oob_score_`` is then a loss, i.e. lower is better.
 
         .. versionadded:: 1.11
 
@@ -2498,6 +2497,10 @@ class ExtraTreesRegressor(ForestRegressor):
         Provide a callable with signature `metric(y_true, y_pred)` to use a
         custom metric. Only available if `bootstrap=True`.
 
+        The default metric is not meaningful with ``criterion="quantile"``. Pass
+        a callable instead, e.g. ``partial(mean_pinball_loss, alpha=quantile)``.
+        Note that ``oob_score_`` is then a loss, i.e. lower is better.
+
         For an illustration of out-of-bag (OOB) error estimation, see the example
         :ref:`sphx_glr_auto_examples_ensemble_plot_ensemble_oob.py`.
 
@@ -2577,11 +2580,6 @@ class ExtraTreesRegressor(ForestRegressor):
 
         ``quantile=0.5`` gives the same splits and predictions as
         ``criterion="absolute_error"``, but impurities half as large.
-
-        With ``criterion="quantile"``, the default metric of ``oob_score``,
-        :func:`~sklearn.metrics.r2_score`, is not meaningful. Pass a callable
-        instead, e.g. ``partial(mean_pinball_loss, alpha=quantile)``. Note that
-        ``oob_score_`` is then a loss, i.e. lower is better.
 
         .. versionadded:: 1.11
 
