@@ -71,15 +71,9 @@ X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=0)
 # average, there should be the same number of target observations above and
 # below the predicted values.
 #
-# We set `min_samples_leaf=40`, a good value for the 5% and 95% levels both
-# theoretically and empirically:
-#
-# - in theory, about 2 of the 40 samples of a leaf are expected below its 5%
-#   quantile (or above its 95% quantile), so the value of the leaf does not only
-#   depend on its most extreme sample;
-# - in practice, leaf sizes around 40 to 80 are typically selected on real-world
-#   datasets when tuning for the narrowest interval with a coverage close to 90%,
-#   for gradient boosting as well as for random forests.
+# We set `min_samples_leaf=40`: about 2 of the 40 samples of a leaf are then
+# expected below its 5% quantile (or above its 95% quantile), so the value of the
+# leaf does not only depend on its most extreme sample.
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.metrics import mean_pinball_loss, mean_squared_error
 
@@ -536,12 +530,13 @@ for max_depth, min_samples_leaf in [(1, 40), (None, 40), (None, 5)]:
 # leaf. Averaging more trees does not remove this bias. Larger leaves reduce it,
 # but they also mix heterogeneous regions of the input space.
 #
-# `min_samples_leaf=40`, i.e. `2 / min(alpha, 1 - alpha)`, is a good compromise
-# both theoretically (about 2 samples of each leaf lie beyond the estimated
-# quantile) and empirically (it is in the range typically selected by tuning on
-# real-world datasets). The best value still depends on the dataset: tune it by
-# cross-validation, looking at both the coverage and the width of the interval.
+# `min_samples_leaf=40`, i.e. `2 / min(alpha, 1 - alpha)`, is a reasonable starting
+# point: about 2 samples of each leaf lie beyond the estimated quantile. The best
+# value depends on the dataset. To get a prediction interval, tune it by
+# cross-validation for the narrowest interval that reaches a minimal coverage.
+# Tuning each quantile on the pinball loss does not control the coverage of the
+# interval: this is what we did for gradient boosting above, and its coverage on
+# the test set is well below 90%.
 #
 # Gradient boosting is less sensitive to the size of the leaves, because each tree
-# corrects the errors of the previous ones. The coverage of its intervals on unseen
-# data mostly depends on the number of trees: it decreases as trees are added.
+# corrects the errors of the previous ones.
