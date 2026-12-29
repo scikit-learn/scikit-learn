@@ -86,14 +86,19 @@ def test_set_order_sparse(order, input_order, coo_container):
     assert sparse.issparse(y2) and y2.format == format
 
 
+@pytest.mark.parametrize("y_mean", [0, 10])
 @pytest.mark.parametrize("sparse_csc_type", [sparse.csc_array, sparse.csc_matrix])
-def test_cython_solver_equivalence(sparse_csc_type):
-    """Test that all 3 Cython solvers for 1-d targets give same results."""
+def test_cython_solver_equivalence(sparse_csc_type, y_mean):
+    """Test that all 4 Cython solvers for 1-d targets give same results.
+
+    X is centered, either explicitly or implicitly via X_mean. Then, the solvers must
+    also work for a y that is not centered.
+    """
     X, y = make_regression()
     X_mean = X.mean(axis=0)
     X_centered = np.asfortranarray(X - X_mean)
-    y -= y.mean()
-    alpha_max = np.linalg.norm(X.T @ y, ord=np.inf)
+    y += y_mean - y.mean()
+    alpha_max = np.linalg.norm(X_centered.T @ y, ord=np.inf)
     alpha = alpha_max / 10
     params = {
         "beta": 0,
@@ -163,11 +168,43 @@ def test_cython_solver_equivalence(sparse_csc_type):
             alpha=alpha,
             Q=X_centered.T @ X_centered,
             q=X_centered.T @ y,
-            y=y,
+            y_norm2=y @ y,
             **params,
             do_screening=do_screening,
         )
         assert_allclose(coef_4, coef_1)
+
+    # Multi-task with a single task, for which the L21 penalty equals the L1 penalty
+    del params["positive"]
+    X_dense = {
+        "X": X_centered,
+        "X_is_sparse": False,
+        "X_data": None,
+        "X_indices": None,
+        "X_indptr": None,
+        "X_mean": None,
+    }
+    X_sparse = {
+        "X": None,
+        "X_is_sparse": True,
+        "X_data": Xs.data,
+        "X_indices": Xs.indices,
+        "X_indptr": Xs.indptr,
+        "X_mean": X_mean,
+    }
+    for X_params in [X_dense, X_sparse]:
+        for do_screening in [True, False]:
+            coef_5 = np.zeros((1, X.shape[1]), order="F")
+            cd_fast.enet_coordinate_descent_multi_task(
+                W=coef_5,
+                alpha=alpha,
+                **X_params,
+                Y=np.asfortranarray(y[:, None]),
+                sample_weight=None,
+                **params,
+                do_screening=do_screening,
+            )
+            assert_allclose(coef_5[0], coef_1)
 
 
 @pytest.mark.parametrize("cd", ["enet", "sparse_enet", "enet_gram", "enet_multi"])
@@ -210,7 +247,7 @@ def test_cython_solver_early_stopping(cd, global_random_seed):
             cd_fast.enet_coordinate_descent_gram,
             Q=X_centered.T @ X_centered,
             q=X_centered.T @ y,
-            y=y,
+            y_norm2=y @ y,
             **params,
         )
     elif cd == "enet_multi":
@@ -365,22 +402,113 @@ def test_enet_toy():
     assert_almost_equal(clf.dual_gap_, 0)
 
 
-def test_lasso_dual_gap():
-    """
-    Check that Lasso.dual_gap_ matches its objective formulation, with the
-    datafit normalized by n_samples
-    """
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+# max_iter=3 stops early with a clearly positive gap, max_iter=1000 converges.
+@pytest.mark.parametrize("max_iter", [3, 1000])
+@pytest.mark.parametrize("X_type", ["dense", "sparse", "gram"])
+# l1_ratio=1 is the Lasso, and 0 is ridge.
+@pytest.mark.parametrize("l1_ratio", [1.0, 0.5, 0.0])
+def test_enet_dual_gap(l1_ratio, X_type, max_iter):
+    """Check that dual_gap_ matches primal - dual of the objective."""
     X, y, _, _ = build_dataset(n_samples=10, n_features=30)
     n_samples = len(y)
     alpha = 0.01 * np.max(np.abs(X.T @ y)) / n_samples
-    clf = Lasso(alpha=alpha, fit_intercept=False).fit(X, y)
+    clf = ElasticNet(
+        alpha=alpha,
+        l1_ratio=l1_ratio,
+        fit_intercept=False,
+        precompute=X_type == "gram",
+        max_iter=max_iter,
+    )
+    clf.fit(sparse.csc_array(X) if X_type == "sparse" else X, y)
+
+    # The dual gap is non-negative by weak duality. We test that this holds also
+    # numerically with floating point arithmetic.
+    assert clf.dual_gap_ >= 0
+
+    # The coordinate descent solvers minimize n_samples times the objective of
+    # ElasticNet, i.e. with:
+    #     l1_reg = alpha * l1_ratio * n_samples
+    #     l2_reg = alpha * (1 - l1_ratio) * n_samples
+    #     primal = 1/2 ||y - Xw||^2 + l1_reg ||w||_1 + l2_reg/2 ||w||^2
     w = clf.coef_
+    l1_reg = alpha * l1_ratio * n_samples
+    l2_reg = alpha * (1 - l1_ratio) * n_samples
     R = y - X @ w
-    primal = 0.5 * np.mean(R**2) + clf.alpha * np.sum(np.abs(w))
-    # dual pt: R / n_samples, dual constraint: norm(X.T @ theta, inf) <= alpha
-    R /= np.max(np.abs(X.T @ R) / (n_samples * alpha))
-    dual = 0.5 * (np.mean(y**2) - np.mean((y - R) ** 2))
-    assert_allclose(clf.dual_gap_, primal - dual)
+    primal = 0.5 * (R @ R + l2_reg * (w @ w)) + l1_reg * np.sum(np.abs(w))
+
+    # Formulation A (e.g., Lasso)
+    if l1_reg > 0:
+        scale = min(1.0, l1_reg / np.max(np.abs(X.T @ R - l2_reg * w)))
+        dual = -0.5 * scale**2 * (R @ R + l2_reg * (w @ w)) + scale * (R @ y)
+
+    # Formulation B (ridge)
+    else:
+        # dual point theta = R.
+        XtR = X.T @ R
+        dual = -0.5 * (R @ R) + R @ y - (XtR @ XtR) / (2 * l2_reg)
+
+    gap = (primal - dual) / n_samples
+
+    # primal - dual is only accurate up to rounding errors of order eps * y @ y.
+    atol = 10 * np.finfo(np.float64).eps * (y @ y) / n_samples
+    assert_allclose(clf.dual_gap_, gap, atol=atol)
+
+
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("solver", ["dense", "sparse", "gram", "multi_task"])
+def test_enet_ridge_dual_gap_non_negative(solver):
+    """Test that the dual gap of ridge regression, i.e. alpha=0, is not negative.
+
+    Coordinate descent starts at the solution, where the dual gap is zero up to
+    rounding errors.
+    Non-regression test: the gap used to be computed as primal - dual, which gave
+    negative values for almost half of the seeds.
+    """
+    n_samples, n_features = 30, 50
+    beta = 1.0
+    for seed in range(10):
+        rng = np.random.RandomState(seed)
+        X = rng.standard_normal((n_samples, n_features))
+        X *= rng.uniform(0.1, 100, size=n_features)
+        X = np.asfortranarray(X)
+        y = X @ rng.standard_normal(n_features) + 1000 + rng.standard_normal(n_samples)
+        w = np.linalg.solve(X.T @ X + beta * np.eye(n_features), X.T @ y)
+        params = dict(alpha=0.0, beta=beta, max_iter=100, tol=1e-20, rng=rng)
+        if solver == "dense":
+            _, gap, _, _ = cd_fast.enet_coordinate_descent(w=w, X=X, y=y, **params)
+        elif solver == "sparse":
+            X_csc = sparse.csc_array(X)
+            _, gap, _, _ = cd_fast.enet_coordinate_descent_sparse(
+                w=w,
+                X_data=X_csc.data,
+                X_indices=X_csc.indices,
+                X_indptr=X_csc.indptr,
+                y=y,
+                sample_weight=None,
+                X_mean=np.zeros(n_features),
+                **params,
+            )
+        elif solver == "gram":
+            _, gap, _, _ = cd_fast.enet_coordinate_descent_gram(
+                w=w, Q=np.ascontiguousarray(X.T @ X), q=X.T @ y, y_norm2=y @ y, **params
+            )
+        else:
+            # Use 2 different targets, y and -2 * y.
+            y = np.asfortranarray(np.c_[y, -2 * y])
+            _, gap, _, _ = cd_fast.enet_coordinate_descent_multi_task(
+                W=np.asfortranarray(np.vstack([w, -2 * w])),
+                X=X,
+                X_is_sparse=False,
+                X_data=None,
+                X_indices=None,
+                X_indptr=None,
+                Y=y,
+                sample_weight=None,
+                X_mean=None,
+                **params,
+            )
+        assert 0 <= gap < 1e-12 * np.sum(y**2)
 
 
 def build_dataset(n_samples=50, n_features=200, n_informative_features=10, n_targets=1):

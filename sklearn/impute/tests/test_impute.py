@@ -33,6 +33,11 @@ from sklearn.utils.fixes import (
     SCIPY_VERSION_BELOW_1_12,
 )
 
+# For tests with data that contains features without any observed values.
+ignore_empty_features_warning = pytest.mark.filterwarnings(
+    "ignore:Skipping features without any observed values"
+)
+
 
 def _assert_array_equal_and_same_dtype(x, y):
     assert_array_equal(x, y)
@@ -166,6 +171,7 @@ def safe_mean(arr, *args, **kwargs):
     return np.nan if length == 0 else np.mean(arr, *args, **kwargs)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
 def test_imputation_mean_median(csc_container):
     # Test imputation using the mean and median strategies, when
@@ -315,6 +321,7 @@ def test_imputation_const_mostf_error_invalid_types(strategy, dtype):
         imputer.fit(X).transform(X)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
 def test_imputation_most_frequent(csc_container):
     # Test imputation using the most-frequent strategy.
@@ -343,6 +350,7 @@ def test_imputation_most_frequent(csc_container):
     _check_statistics(X, X_true, "most_frequent", [np.nan, 2, 3, 3], -1, csc_container)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("marker", [None, np.nan, "NAN", "", 0])
 def test_imputation_most_frequent_objects(marker):
     # Test imputation using the most-frequent strategy.
@@ -372,6 +380,7 @@ def test_imputation_most_frequent_objects(marker):
     assert_array_equal(X_trans, X_true)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("dtype", [object, "category"])
 def test_imputation_most_frequent_pandas(dtype):
     # Test imputation using the most frequent strategy on pandas df
@@ -407,6 +416,7 @@ def test_imputation_constant_error_invalid_type(X_data, missing_value):
         imputer.fit_transform(X)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("keep_empty_features", [True, False])
 def test_imputation_constant_integer(keep_empty_features):
     # Test imputation using the constant strategy on integers
@@ -427,6 +437,7 @@ def test_imputation_constant_integer(keep_empty_features):
     assert_array_equal(X_trans, X_true)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("array_constructor", CSR_CONTAINERS + [np.asarray])
 @pytest.mark.parametrize("keep_empty_features", [True, False])
 def test_imputation_constant_float(array_constructor, keep_empty_features):
@@ -458,6 +469,7 @@ def test_imputation_constant_float(array_constructor, keep_empty_features):
     assert_allclose_dense_sparse(X_trans, X_true)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("marker", [None, np.nan, "NAN", "", 0])
 @pytest.mark.parametrize("keep_empty_features", [True, False])
 def test_imputation_constant_object(marker, keep_empty_features):
@@ -495,6 +507,7 @@ def test_imputation_constant_object(marker, keep_empty_features):
     assert_array_equal(X_trans, X_true)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("dtype", [object, "category"])
 @pytest.mark.parametrize("keep_empty_features", [True, False])
 def test_imputation_constant_pandas(dtype, keep_empty_features):
@@ -637,6 +650,7 @@ def test_iterative_imputer_verbose():
     imputer.transform(X)
 
 
+@ignore_empty_features_warning
 def test_iterative_imputer_all_missing():
     n = 100
     d = 3
@@ -860,6 +874,7 @@ def test_iterative_imputer_transform_stochasticity():
     assert_allclose(X_fitted_1a, X_fitted_2)
 
 
+@ignore_empty_features_warning
 def test_iterative_imputer_no_missing():
     rng = np.random.RandomState(0)
     X = rng.rand(100, 100)
@@ -1570,6 +1585,7 @@ def test_iterative_imputer_keep_empty_features(initial_strategy):
     assert_allclose(X_imputed[:, 1], 0)
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("keep_empty_features", [True, False])
 def test_iterative_imputer_constant_fill_value(keep_empty_features):
     """Check that we propagate properly the parameter `fill_value`."""
@@ -1592,6 +1608,7 @@ def test_iterative_imputer_constant_fill_value(keep_empty_features):
         assert np.isnan(imputer.initial_imputer_.statistics_[-1])
 
 
+@ignore_empty_features_warning
 def test_iterative_imputer_min_max_value_remove_empty():
     """Check that we properly apply the empty feature mask to `min_value` and
     `max_value`.
@@ -1768,6 +1785,7 @@ def test_imputer_transform_preserves_numeric_dtype(dtype_test):
     assert X_trans.dtype == dtype_test
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("array_type", ["array", "sparse"])
 @pytest.mark.parametrize("strategy", ["mean", "median", "most_frequent"])
 @pytest.mark.parametrize("keep_empty_features", [True, False])
@@ -1891,6 +1909,7 @@ def test_iterative_imputer_no_empty_features(strategy):
     )
 
 
+@ignore_empty_features_warning
 @pytest.mark.parametrize("strategy", ["mean", "median", "most_frequent", "constant"])
 @pytest.mark.parametrize(
     "X_test",
