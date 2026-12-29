@@ -68,8 +68,8 @@ cdef floating _euclidean_sparse_dense(
     """Euclidean distance between a sparse and b dense
 
     The non-zero values of a are a_data[a_start:a_end], at the indices
-    a_indices[a_start:a_end]. They are passed as indices because slicing
-    memoryviews in a parallel region makes Cython take the GIL in every thread.
+    a_indices[a_start:a_end]. They are passed as indices for the same
+    reason as in lloyd_iter_chunked_dense.
     """
     cdef:
         int i

@@ -128,8 +128,10 @@ def lloyd_iter_chunked_dense(
             else:
                 end = start + n_samples_chunk
 
-            # Pass the chunk as indices: slicing memoryviews here would make
-            # Cython take the GIL in every thread of the parallel region.
+            # Pass the chunk as indices: with Cython < 3.4, slicing memoryviews
+            # here would take the GIL in every thread of the parallel region.
+            # TODO: pass slices again when the minimum Cython version has the fix
+            # (https://github.com/cython/cython/pull/8218, planned for 3.4).
             _update_chunk_dense(
                 X,
                 sample_weight,
