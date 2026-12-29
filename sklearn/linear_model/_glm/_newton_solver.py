@@ -1208,11 +1208,8 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
             )
 
         # Set self.coef_newton and compute intercept terms.
-        if n_inner_iter == 0:
-            # Safeguard: if nothing changed, nothing should change in this iter.
-            # Without it, intercept terms might change.
-            self.coef_newton = np.zeros_like(self.coef)
-        elif self.is_multinomial_no_penalty:
+        # Note that n_inner_iter == 0 cannot happen because of early_stopping=False.
+        if self.is_multinomial_no_penalty:
             if self.linear_loss.fit_intercept:
                 # Add intercept terms, except for the intercept of the last class.
                 intercepts = Q00_inv @ (q0 - Q0 @ w)
@@ -1232,9 +1229,7 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
 
         # Tighten inner stopping criterion, see Section 5.2, Eq. (28), of
         # Yuan, Ho, Lin (2012).
-        if n_inner_iter == 0:
-            self.inner_tol *= 0.1
-        elif n_inner_iter <= GAP_CHECK_FREQ:
+        if n_inner_iter <= GAP_CHECK_FREQ:
             # The inner solver stopped at its first opportunity, i.e. at the latest at
             # its first periodic check of the dual gap. Without tightening, the outer
             # iterations can stall. Yuan, Ho, Lin (2012) use n_inner_iter <= 1.
@@ -1511,11 +1506,7 @@ class NewtonCDSolver(NewtonSolver):
                         early_stopping=False,
                     )
             # Set self.coef_newton and compute intercept terms.
-            if n_inner_iter == 0:
-                # Safeguard: if nothing changed nothing should change in this iter.
-                # Without it, intercept terms might change.
-                self.coef_newton = np.zeros_like(self.coef)
-            elif self.linear_loss.fit_intercept:
+            if self.linear_loss.fit_intercept:
                 # Intercept treatment as in class ElasticNet, i.e. mean centering and
                 # scaling.
                 if X_scale is not None:
@@ -1589,9 +1580,8 @@ class NewtonCDSolver(NewtonSolver):
 
         # Tighten inner stopping criterion, see Section 5.2, Eq. (28), of
         # Yuan, Ho, Lin (2012).
-        if n_inner_iter == 0:
-            self.inner_tol *= 0.1
-        elif n_inner_iter <= GAP_CHECK_FREQ:
+        # Note that n_inner_iter == 0 cannot happen because of early_stopping=False.
+        if n_inner_iter <= GAP_CHECK_FREQ:
             # The inner solver stopped at its first opportunity, i.e. at the latest at
             # its first periodic check of the dual gap. Without tightening, the outer
             # iterations can stall. Yuan, Ho, Lin (2012) use n_inner_iter <= 1.
