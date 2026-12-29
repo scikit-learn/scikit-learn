@@ -1395,10 +1395,10 @@ class RandomForestClassifier(ForestClassifier):
     oob_decision_function_ : ndarray of shape (n_samples, n_classes) or \
             (n_samples, n_classes, n_outputs)
         Decision function computed with out-of-bag estimate on the training
-        set. If n_estimators is small it might be possible that a data point
-        was never left out during the bootstrap. In this case,
-        `oob_decision_function_` might contain NaN. This attribute exists
-        only when ``oob_score`` is True.
+        set. If ``n_estimators`` is small it might be possible that a data
+        point was never left out during the bootstrap. In this case, the
+        predicted probabilities for such data points are 0. This attribute
+        exists only when ``oob_score`` is True.
 
     estimators_samples_ : list of arrays
         The subset of drawn samples (i.e., the in-bag samples) for each base
@@ -1790,8 +1790,11 @@ class RandomForestRegressor(ForestRegressor):
         This attribute exists only when ``oob_score`` is True.
 
     oob_prediction_ : ndarray of shape (n_samples,) or (n_samples, n_outputs)
-        Prediction computed with out-of-bag estimate on the training set.
-        This attribute exists only when ``oob_score`` is True.
+        Prediction computed with out-of-bag estimate on the training set. If
+        ``n_estimators`` is small it might be possible that a data point was
+        never left out during the bootstrap. In this case, the predictions
+        for such data points are 0. This attribute exists only when
+        ``oob_score`` is True.
 
     estimators_samples_ : list of arrays
         The subset of drawn samples (i.e., the in-bag samples) for each base
@@ -2214,10 +2217,10 @@ class ExtraTreesClassifier(ForestClassifier):
     oob_decision_function_ : ndarray of shape (n_samples, n_classes) or \
             (n_samples, n_classes, n_outputs)
         Decision function computed with out-of-bag estimate on the training
-        set. If n_estimators is small it might be possible that a data point
-        was never left out during the bootstrap. In this case,
-        `oob_decision_function_` might contain NaN. This attribute exists
-        only when ``oob_score`` is True.
+        set. If ``n_estimators`` is small it might be possible that a data
+        point was never left out during the bootstrap. In this case, the
+        predicted probabilities for such data points are 0. This attribute
+        exists only when ``oob_score`` is True.
 
     estimators_samples_ : list of arrays
         The subset of drawn samples (i.e., the in-bag samples) for each base
@@ -2591,8 +2594,11 @@ class ExtraTreesRegressor(ForestRegressor):
         This attribute exists only when ``oob_score`` is True.
 
     oob_prediction_ : ndarray of shape (n_samples,) or (n_samples, n_outputs)
-        Prediction computed with out-of-bag estimate on the training set.
-        This attribute exists only when ``oob_score`` is True.
+        Prediction computed with out-of-bag estimate on the training set. If
+        ``n_estimators`` is small it might be possible that a data point was
+        never left out during the bootstrap. In this case, the predictions
+        for such data points are 0. This attribute exists only when
+        ``oob_score`` is True.
 
     estimators_samples_ : list of arrays
         The subset of drawn samples (i.e., the in-bag samples) for each base

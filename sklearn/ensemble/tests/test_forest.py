@@ -605,6 +605,21 @@ def test_forest_oob_warning(ForestEstimator):
     with pytest.warns(UserWarning, match="Some inputs do not have OOB scores"):
         estimator.fit(iris.data, iris.target)
 
+    # With a single tree, the in-bag samples are never out-of-bag. Their OOB
+    # values are 0, not NaN. See gh-21490.
+    never_oob = np.unique(estimator.estimators_samples_[0])
+    if hasattr(estimator, "oob_decision_function_"):
+        oob_values = estimator.oob_decision_function_
+        assert not np.isnan(oob_values).any()
+        assert_array_equal(oob_values[never_oob], 0)
+        oob_rows = np.ones(len(iris.target), dtype=bool)
+        oob_rows[never_oob] = False
+        assert_allclose(oob_values[oob_rows].sum(axis=1), 1)
+    else:
+        oob_values = estimator.oob_prediction_
+        assert not np.isnan(oob_values).any()
+        assert_array_equal(oob_values[never_oob], 0)
+
 
 @pytest.mark.parametrize("ForestEstimator", FOREST_CLASSIFIERS_REGRESSORS.values())
 def test_forest_oob_score_requires_bootstrap(ForestEstimator):
