@@ -10,9 +10,11 @@ import pytest
 from scipy import sparse
 
 from sklearn._loss import HalfMultinomialLoss, HalfPoissonLoss, HalfSquaredError
+from sklearn.datasets import make_classification, make_low_rank_matrix
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import LogisticRegression
 from sklearn.linear_model._cd_fast import (
+    GAP_CHECK_FREQ,
     enet_coordinate_descent_gram,
     enet_coordinate_descent_multinomial,
 )
@@ -275,6 +277,24 @@ def test_newton_solver_line_search_rejects_null_step(l1_reg_strength):
     assert sol.use_fallback_lbfgs_solve
 
 
+@pytest.mark.parametrize("solver", ["newton-cd", "newton-cd-gram"])
+def test_newton_cd_tightens_inner_tol(solver):
+    """Test that newton-cd tightens the inner tolerance after early inner stops.
+
+    On this data, the inner coordinate descent solver stops at its first periodic
+    check of the dual gap, i.e. after GAP_CHECK_FREQ iterations. Without tightening
+    the inner tolerance in this case, the Newton iterations stall.
+    """
+    X, y = make_classification(
+        n_samples=6, n_features=20, n_informative=3, random_state=42
+    )
+    X, y = X[:3], y[:3]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        clf = LogisticRegression(solver=solver, alpha=1, l1_ratio=1).fit(X, y)
+    assert clf.n_iter_[0] < 10
+
+
 @pytest.mark.skipif(
     sp_version < parse_version("1.17"),
     reason="scipy version 1.17 required for sparse slicing",
@@ -497,6 +517,47 @@ def test_cd_multinomial_screening(sparse_X, fit_intercept):
         )
     assert w[True][k, j] == 0
     assert_allclose(w[True], w[False], atol=1e-12)
+
+
+def test_cd_multinomial_stops_at_periodic_gap_check():
+    """Test that enet_coordinate_descent_multinomial stops at a periodic gap check.
+
+    Same as test_cython_solver_stops_at_periodic_gap_check for the other solvers.
+    """
+    n_samples, n_features, n_classes = 50, 200, 3
+    X = make_low_rank_matrix(n_samples, n_features, effective_rank=5, random_state=0)
+    X = np.asfortranarray(X / X.std())
+    y = np.random.RandomState(0).permutation(np.arange(n_samples) % n_classes)
+    raw = np.zeros((n_samples, n_classes), order="F")
+    grad_pointwise, proba = HalfMultinomialLoss(n_classes=n_classes).gradient_proba(
+        y_true=y.astype(np.float64), raw_prediction=raw
+    )
+    grad_pointwise /= n_samples
+    alpha_max = np.abs((X - X.mean(axis=0)).T @ grad_pointwise).max()
+
+    n_iter = {}
+    for do_screening in [True, False]:
+        W = np.zeros((n_classes, n_features + 1), order="F")
+        _, gap, tol, n_iter[do_screening] = enet_coordinate_descent_multinomial(
+            W=W,
+            alpha=alpha_max / 2,
+            beta=0,
+            X=X,
+            sample_weight=None,
+            raw_prediction=raw.copy(order="F"),
+            grad_pointwise=np.asfortranarray(grad_pointwise),
+            proba=np.asfortranarray(proba),
+            fit_intercept=True,
+            max_iter=100,
+            tol=1e-4,
+            do_screening=do_screening,
+            early_stopping=False,
+        )
+        assert gap <= tol
+        # Assert meaningful test setup by avoiding that all coef are zero.
+        assert np.sum(W[:, :-1] != 0) > 2
+    assert n_iter[True] == GAP_CHECK_FREQ
+    assert n_iter[False] > GAP_CHECK_FREQ
 
 
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
