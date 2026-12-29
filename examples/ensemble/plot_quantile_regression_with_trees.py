@@ -404,9 +404,10 @@ plot_interval(
 
 # %%
 # The coverage is now at least 90%, but the lower bound follows the signal less
-# closely than when it was tuned on the pinball loss: the same hyper-parameters are
-# used for both bounds, and only the average coverage is controlled. The interval
-# can still be too wide for some values of `X` and too narrow for others.
+# closely than when it was tuned on the pinball loss: the search selects few trees,
+# because adding more makes the interval narrower but decreases its coverage. Only
+# the average coverage is controlled, so the interval can still be too wide for some
+# values of `X` and too narrow for others.
 #
 # To summarize, tune on the pinball loss to estimate a given quantile, and on the
 # coverage and the width to get a prediction interval.
