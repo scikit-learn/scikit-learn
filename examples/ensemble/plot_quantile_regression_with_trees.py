@@ -4,7 +4,7 @@ Prediction intervals from regression trees
 ==========================================
 
 This example shows how quantile regression can be used to create prediction
-intervals with :class:`~sklearn.ensemble.GradientBoostingRegressor`, and how to
+intervals with :class:`~sklearn.ensemble.HistGradientBoostingRegressor`, and how to
 tune them to reach a given coverage. The last part shows how the same idea applies to
 :class:`~sklearn.ensemble.RandomForestRegressor` and how, for forests, the
 calibration of the resulting interval is especially sensitive to the
@@ -12,7 +12,7 @@ tree-growth parameters.
 
 See :ref:`sphx_glr_auto_examples_ensemble_plot_hgbt_regression.py` for an
 example showcasing some other features of
-:class:`~ensemble.HistGradientBoostingRegressor`.
+:class:`~sklearn.ensemble.HistGradientBoostingRegressor`.
 
 """
 
@@ -59,45 +59,46 @@ X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=0)
 # --------------------------------------------------------
 #
 # With ``loss="quantile"``, a gradient boosting model minimizes the pinball loss
-# to predict a single quantile, whose level is set by the ``alpha`` parameter. We
-# therefore fit one model per level: `alpha=0.05`, `alpha=0.5` and `alpha=0.95`.
+# to predict a single quantile, whose level is set by the ``quantile`` parameter. We
+# therefore fit one model per level: 0.05, 0.5 and 0.95.
 # In each model, the trees are fitted sequentially: each leaf holds the quantile
 # of the residuals of the previous trees, for the training samples that reach it.
 #
-# The models obtained for `alpha=0.05` and `alpha=0.95` produce a 90% coverage
-# interval (95% - 5% = 90%).
+# The models obtained for `quantile=0.05` and `quantile=0.95` produce a 90%
+# coverage interval (95% - 5% = 90%).
 #
-# The model trained with `alpha=0.5` produces a regression of the median: on
+# The model trained with `quantile=0.5` produces a regression of the median: on
 # average, there should be the same number of target observations above and
 # below the predicted values.
 #
 # We set `min_samples_leaf=40`: about 2 of the 40 samples of a leaf are then
 # expected below its 5% quantile (or above its 95% quantile), so the value of the
 # leaf does not only depend on its most extreme sample.
-from sklearn.ensemble import GradientBoostingRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_pinball_loss, mean_squared_error
 
 all_models = {}
 common_params = dict(
     learning_rate=0.05,
-    n_estimators=200,
+    max_iter=200,
     max_depth=2,
     min_samples_leaf=40,
 )
-for alpha in [0.05, 0.5, 0.95]:
-    gbr = GradientBoostingRegressor(loss="quantile", alpha=alpha, **common_params)
-    all_models["q %1.2f" % alpha] = gbr.fit(X_train, y_train)
+for quantile in [0.05, 0.5, 0.95]:
+    hgbr = HistGradientBoostingRegressor(
+        loss="quantile", quantile=quantile, **common_params
+    )
+    all_models["q %1.2f" % quantile] = hgbr.fit(X_train, y_train)
 
 # %%
-# Notice that :class:`~sklearn.ensemble.HistGradientBoostingRegressor` is much
-# faster than :class:`~sklearn.ensemble.GradientBoostingRegressor` starting with
-# intermediate datasets (`n_samples >= 10_000`), which is not the case of the
-# present example.
+# Notice that :class:`~sklearn.ensemble.GradientBoostingRegressor` also supports
+# ``loss="quantile"``, with the level set by its ``alpha`` parameter. However, it is
+# much slower on large datasets.
 #
 # For the sake of comparison, we also fit a baseline model trained with the
 # usual (mean) squared error (MSE).
-gbr_ls = GradientBoostingRegressor(loss="squared_error", **common_params)
-all_models["mse"] = gbr_ls.fit(X_train, y_train)
+hgbr_ls = HistGradientBoostingRegressor(loss="squared_error", **common_params)
+all_models["mse"] = hgbr_ls.fit(X_train, y_train)
 
 # %%
 # Create an evenly spaced evaluation set of input values spanning the [0, 10]
@@ -155,11 +156,13 @@ def highlight_min(x):
 
 
 results = []
-for name, gbr in sorted(all_models.items()):
+for name, model in sorted(all_models.items()):
     metrics = {"model": name}
-    y_pred = gbr.predict(X_train)
-    for alpha in [0.05, 0.5, 0.95]:
-        metrics["pbl=%1.2f" % alpha] = mean_pinball_loss(y_train, y_pred, alpha=alpha)
+    y_pred = model.predict(X_train)
+    for quantile in [0.05, 0.5, 0.95]:
+        metrics["pbl=%1.2f" % quantile] = mean_pinball_loss(
+            y_train, y_pred, alpha=quantile
+        )
     metrics["MSE"] = mean_squared_error(y_train, y_pred)
     results.append(metrics)
 
@@ -182,11 +185,13 @@ pd.DataFrame(results).set_index("model").style.apply(highlight_min)
 #
 # We then do the same on the test set.
 results = []
-for name, gbr in sorted(all_models.items()):
+for name, model in sorted(all_models.items()):
     metrics = {"model": name}
-    y_pred = gbr.predict(X_test)
-    for alpha in [0.05, 0.5, 0.95]:
-        metrics["pbl=%1.2f" % alpha] = mean_pinball_loss(y_test, y_pred, alpha=alpha)
+    y_pred = model.predict(X_test)
+    for quantile in [0.05, 0.5, 0.95]:
+        metrics["pbl=%1.2f" % quantile] = mean_pinball_loss(
+            y_test, y_pred, alpha=quantile
+        )
     metrics["MSE"] = mean_squared_error(y_test, y_pred)
     results.append(metrics)
 
@@ -221,21 +226,19 @@ from sklearn.model_selection import GridSearchCV
 
 param_grid = {
     "learning_rate": [0.05, 0.1, 0.2],
-    "n_estimators": [50, 100, 200],
+    "max_iter": [50, 100, 200],
     "min_samples_leaf": [10, 40],
 }
 tuned_models = {}
-for alpha in [0.05, 0.95]:
+for quantile in [0.05, 0.95]:
     search = GridSearchCV(
-        GradientBoostingRegressor(
-            loss="quantile", alpha=alpha, max_depth=2, random_state=0
-        ),
+        HistGradientBoostingRegressor(loss="quantile", quantile=quantile, max_depth=2),
         param_grid,
-        scoring=make_scorer(mean_pinball_loss, alpha=alpha, greater_is_better=False),
+        scoring=make_scorer(mean_pinball_loss, alpha=quantile, greater_is_better=False),
         n_jobs=2,
     ).fit(X_train, y_train)
-    tuned_models[alpha] = search.best_estimator_
-    print(f"alpha={alpha}: {search.best_params_}")
+    tuned_models[quantile] = search.best_estimator_
+    print(f"quantile={quantile}: {search.best_params_}")
 
 
 # %%
@@ -285,7 +288,7 @@ def coverage_fraction(y, interval):
 
 
 for name, X_eval, y_eval in [("train", X_train, y_train), ("test", X_test, y_test)]:
-    interval = np.column_stack([tuned_models[a].predict(X_eval) for a in (0.05, 0.95)])
+    interval = np.column_stack([tuned_models[q].predict(X_eval) for q in (0.05, 0.95)])
     print(f"{name} coverage: {coverage_fraction(y_eval, interval):.1%}")
 
 # %%
@@ -313,17 +316,14 @@ from sklearn.base import BaseEstimator, RegressorMixin, clone
 
 
 class PredictionIntervalRegressor(RegressorMixin, BaseEstimator):
-    def __init__(self, estimator, quantile_param="quantile", level=0.9):
+    def __init__(self, estimator, level=0.9):
         self.estimator = estimator
-        self.quantile_param = quantile_param
         self.level = level
 
     def fit(self, X, y):
-        alpha = (1 - self.level) / 2
-        self.lower_, self.upper_ = [
-            clone(self.estimator).set_params(**{self.quantile_param: q}).fit(X, y)
-            for q in (alpha, 1 - alpha)
-        ]
+        q = (1 - self.level) / 2
+        self.lower_ = clone(self.estimator).set_params(quantile=q).fit(X, y)
+        self.upper_ = clone(self.estimator).set_params(quantile=1 - q).fit(X, y)
         return self
 
     def predict(self, X):
@@ -348,50 +348,46 @@ def narrowest_valid_interval(cv_results, min_coverage=0.9):
 
 
 # %%
-# We tune the number of trees, and also the nominal `level` of the interval: as seen
-# above, the coverage on new data can be lower than the nominal level, so a level
-# above 90% can be needed to cover 90% of the observations.
-gbr_search = GridSearchCV(
+# We tune the number of trees (`max_iter`), and also the nominal `level` of the
+# interval: as seen above, the coverage on new data can be lower than the nominal
+# level, so a level above 90% can be needed to cover 90% of the observations.
+hgbr_search = GridSearchCV(
     PredictionIntervalRegressor(
-        GradientBoostingRegressor(
-            loss="quantile",
-            learning_rate=0.1,
-            max_depth=2,
-            min_samples_leaf=40,
-            random_state=0,
-        ),
-        quantile_param="alpha",
+        HistGradientBoostingRegressor(
+            loss="quantile", learning_rate=0.1, max_depth=2, min_samples_leaf=40
+        )
     ),
     param_grid={
-        "estimator__n_estimators": [10, 25, 50, 100, 200],
+        "estimator__max_iter": [10, 25, 50, 100, 200],
         "level": [0.9, 0.92, 0.94, 0.96],
     },
     scoring=interval_scoring,
     refit=narrowest_valid_interval,
     n_jobs=2,
 ).fit(X_train, y_train)
-print(gbr_search.best_params_)
+print(hgbr_search.best_params_)
 
-cv_results = pd.DataFrame(gbr_search.cv_results_).rename(
+cv_results = pd.DataFrame(hgbr_search.cv_results_).rename(
     columns={
-        "param_estimator__n_estimators": "n_estimators",
+        "param_estimator__max_iter": "max_iter",
         "param_level": "level",
         "mean_test_coverage": "coverage",
         "mean_test_width": "width",
     }
 )
 cv_results.pivot(
-    index="n_estimators", columns="level", values=["coverage", "width"]
+    index="max_iter", columns="level", values=["coverage", "width"]
 ).style.format("{:.1%}", subset=["coverage"]).format("{:.2f}", subset=["width"])
 
 # %%
 # For a given level, adding trees makes the interval narrower but decreases its
 # coverage, because the models overfit the training set. With `level=0.9`, only the
-# smallest model reaches 90% coverage, with a wide interval. A slightly higher level
-# allows using more trees, and gives a narrower interval for the same coverage.
+# models with 10 or 25 trees reach 90% coverage. Larger models need a higher level
+# to reach it. Here this does not give a narrower interval, so the search selects 25
+# trees with `level=0.9`, but this depends on the dataset: tuning both is safer.
 #
 # We check the selected model on the test set, which was not used for the tuning:
-y_pred_interval = gbr_search.predict(X_test)
+y_pred_interval = hgbr_search.predict(X_test)
 print(
     f"test coverage: {coverage_fraction(y_test, y_pred_interval):.1%}, "
     f"mean width: {mean_width(y_test, y_pred_interval):.2f}"
@@ -399,7 +395,7 @@ print(
 
 # %%
 plot_interval(
-    *gbr_search.predict(x_plot).T,
+    *hgbr_search.predict(x_plot).T,
     title="Gradient boosting, interval tuned for a 90% coverage",
 )
 
@@ -413,8 +409,8 @@ plot_interval(
 # coverage and the width to get a prediction interval.
 #
 # The calibration of a single quantile can be checked in the same way: the quantile
-# at level `alpha` is the upper bound of an interval whose lower bound is `-inf`, and
-# the coverage of this interval should be `alpha`. The width of such an interval is
+# at level `q` is the upper bound of an interval whose lower bound is `-inf`, and
+# the coverage of this interval should be `q`. The width of such an interval is
 # infinite, so it cannot be used to compare models: use the pinball loss instead,
 # among the models that are close enough to the expected coverage.
 #
@@ -423,9 +419,9 @@ plot_interval(
 #
 # :class:`~sklearn.ensemble.RandomForestRegressor` and
 # :class:`~sklearn.ensemble.ExtraTreesRegressor` also support quantile
-# regression, with one model per quantile level as above. The parameters are
-# named differently: use ``criterion="quantile"`` instead of ``loss="quantile"``,
-# and ``quantile`` instead of ``alpha``.
+# regression, with one model per quantile level as above. The level is also set by
+# the ``quantile`` parameter, but the loss is selected with ``criterion="quantile"``
+# instead of ``loss="quantile"``.
 #
 # The trees are also fitted differently: they are independent, and each leaf
 # holds the empirical quantile of the target itself rather than of residuals. The
@@ -438,9 +434,11 @@ rf_common_params = dict(
     min_samples_leaf=40,  # same value as for gradient boosting
     random_state=0,
 )
-for alpha in [0.05, 0.5, 0.95]:
-    rf = RandomForestRegressor(criterion="quantile", quantile=alpha, **rf_common_params)
-    rf_models["rf q %1.2f" % alpha] = rf.fit(X_train, y_train)
+for quantile in [0.05, 0.5, 0.95]:
+    rf = RandomForestRegressor(
+        criterion="quantile", quantile=quantile, **rf_common_params
+    )
+    rf_models["rf q %1.2f" % quantile] = rf.fit(X_train, y_train)
 
 # %%
 plot_interval(
@@ -452,7 +450,7 @@ plot_interval(
 
 # %%
 # The overall shape of the prediction interval is similar to the one obtained
-# with :class:`~sklearn.ensemble.GradientBoostingRegressor`.
+# with :class:`~sklearn.ensemble.HistGradientBoostingRegressor`.
 #
 # Calibration depends on the tree-growth parameters
 # ----------------------------------------------------
@@ -501,12 +499,12 @@ for params in [
 # (deceptively) narrower.
 #
 # For forests, small leaves bias extreme quantiles towards the center of the
-# distribution: with fewer than `1 / min(alpha, 1 - alpha)` samples (20 for
-# `alpha=0.05`/`0.95`), the estimate is close to the most extreme sample of the
+# distribution: with fewer than `1 / min(q, 1 - q)` samples at level `q` (20
+# for 0.05 and 0.95), the estimate is close to the most extreme sample of the
 # leaf. Averaging more trees does not remove this bias. Larger leaves reduce it,
 # but they also mix heterogeneous regions of the input space.
 #
-# `min_samples_leaf=40`, i.e. `2 / min(alpha, 1 - alpha)`, is a reasonable starting
+# `min_samples_leaf=40`, i.e. `2 / min(q, 1 - q)`, is a reasonable starting
 # point: about 2 samples of each leaf lie beyond the estimated quantile. The best
 # value depends on the dataset: to get a prediction interval, it can be tuned
 # together with `level`, as we did above for gradient boosting.
