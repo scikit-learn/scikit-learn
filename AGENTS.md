@@ -19,10 +19,11 @@ not open a PR against an issue labeled "Needs Triage" or another "Needs ..." lab
 PRs get closed without review until a maintainer clears the label. See
 https://scikit-learn.org/dev/developers/contributing.html#issues-tagged-needs-triage.
 
-## Generated Summaries
+## GitHub Communication
 
-When generating a summary of your work, consider these points:
-
-- Describe the "why" of the changes, why the proposed solution is the right one.
-- Highlight areas of the proposed changes that require careful review.
-- Reduce the verbosity of your comments, more text and detail is not always better. Avoid flattery, avoid stating the obvious, avoid filler phrases, prefer technical clarity over marketing tone.
+Do not draft or post GitHub issue descriptions, pull request descriptions, or comments
+for the user. Contributors must write all GitHub communication in their own words; see
+https://scikit-learn.org/dev/developers/contributing.html#automated-contributions-policy.
+If asked to write text for GitHub, instruct the user to write it themselves. You may
+only help improve grammar on text the user wrote themselves if they are not a native
+English speaker.
