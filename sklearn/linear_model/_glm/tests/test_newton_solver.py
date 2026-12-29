@@ -18,8 +18,10 @@ from sklearn.linear_model._cd_fast import (
     enet_coordinate_descent_gram,
     enet_coordinate_descent_multinomial,
 )
+from sklearn.linear_model._glm import _newton_solver
 from sklearn.linear_model._glm._newton_solver import (
     NewtonCDGramSolver,
+    NewtonCDSolver,
     min_norm_subgradient,
 )
 from sklearn.linear_model._linear_loss import (
@@ -275,6 +277,55 @@ def test_newton_solver_line_search_rejects_null_step(l1_reg_strength):
     with pytest.warns(ConvergenceWarning, match=msg):
         sol.line_search(X=X, y=y, sample_weight=None)
     assert sol.use_fallback_lbfgs_solve
+
+
+@pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("with_sample_weight", [False, True])
+def test_newton_cd_gram_multinomial_y_norm2(
+    fit_intercept, with_sample_weight, monkeypatch
+):
+    """Test that NewtonCDGramSolver uses the same y_norm2 as NewtonCDSolver.
+
+    The inner solver of NewtonCDSolver computes y_norm2 = ||b||_2^2 itself. Both inner
+    solvers return their tolerance multiplied by y_norm2.
+    """
+    rng = np.random.RandomState(42)
+    n_samples, n_features, n_classes = 30, 4, 3
+    X = np.asfortranarray(rng.standard_normal((n_samples, n_features)))
+    y = rng.randint(n_classes, size=n_samples).astype(np.float64)
+    sw = rng.uniform(0.5, 2, size=n_samples) if with_sample_weight else None
+    linear_loss = LinearModelLoss(
+        base_loss=HalfMultinomialLoss(n_classes=n_classes), fit_intercept=fit_intercept
+    )
+    coef = rng.standard_normal(n_classes * (n_features + fit_intercept))
+
+    y_norm2 = {}
+    for Solver, cd_name in [
+        (NewtonCDGramSolver, "enet_coordinate_descent_gram"),
+        (NewtonCDSolver, "enet_coordinate_descent_multinomial"),
+    ]:
+        cd = getattr(_newton_solver, cd_name)
+
+        def cd_spy(*, tol, cd=cd, Solver=Solver, **kwargs):
+            result = cd(tol=tol, **kwargs)
+            y_norm2[Solver] = result[2] / tol
+            return result
+
+        monkeypatch.setattr(_newton_solver, cd_name, cd_spy)
+        sol = Solver(
+            coef=coef.copy(),
+            linear_loss=linear_loss,
+            l1_reg_strength=0.01,
+            l2_reg_strength=0.01,
+        )
+        sol.setup(X=X, y=y, sample_weight=sw)
+        sol.update_gradient_hessian(X=X, y=y, sample_weight=sw)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            sol.inner_solve(X=X, y=y, sample_weight=sw)
+
+    assert y_norm2[NewtonCDSolver] > 1
+    assert y_norm2[NewtonCDGramSolver] == pytest.approx(y_norm2[NewtonCDSolver])
 
 
 @pytest.mark.parametrize("solver", ["newton-cd", "newton-cd-gram"])
