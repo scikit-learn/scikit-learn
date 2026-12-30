@@ -1161,7 +1161,7 @@ def test_interp(x, xp, fp, left, right, namespace, device_name, dtype_name):
 )
 def test_interp_empty_x(namespace, device_name, dtype_name):
     # See https://github.com/numpy/numpy/issues/30316
-    xp_actual, device = _array_api_for_tests(namespace, device_name)
+    xp_actual, device = _array_api_for_tests(namespace, device_name, dtype_name)
 
     with config_context(array_api_dispatch=True):
         dtype = getattr(xp_actual, dtype_name) if dtype_name else None

@@ -1746,7 +1746,8 @@ def test_regression_metrics_float16_or_integer_predictions(
             if y_pred_dtype == "float16":
                 assert raw_values.dtype == xp.float32
             else:
-                assert raw_values.dtype == xp.asarray(0.0, device=device).dtype
+                # The default floating dtype of the namespace, whatever the device.
+                assert raw_values.dtype == xp.asarray(0.0).dtype
 
 
 @pytest.mark.parametrize(
