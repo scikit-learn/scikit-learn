@@ -34,10 +34,11 @@ Metadata is data that an estimator, scorer, or CV splitter takes into account if
 user explicitly passes it as a parameter. For instance, :class:`~cluster.KMeans` accepts
 `sample_weight` in its `fit()` method and considers it to calculate its centroids.
 `classes` are consumed by some classifiers and `groups` are used in some splitters, but
-any data that is passed into an object's methods apart from X and y can be considered as
-metadata. The most used metadata in scikit-learn is `sample_weight`. If you are new to
-it and want to understand when ``sample_weight`` is useful, see this tutorial on
-`Improving models via subsets <https://www.youtube.com/watch?v=REIg5NH2SNc>`__.
+any data that is passed into an object's methods apart from `X` and `y` can be
+considered as metadata. The most used metadata in scikit-learn is `sample_weight`. If
+you are new to it and want to understand when ``sample_weight`` is useful, see this
+tutorial on `Improving models via subsets
+<https://www.youtube.com/watch?v=REIg5NH2SNc>`__.
 
 Prior to scikit-learn version 1.3, there was no single API for passing metadata even if
 these were used in conjunction with other objects, e.g. a scorer accepting
@@ -118,18 +119,13 @@ Developers who want to implement auto-requests in their own estimators should fo
 
 Explicit Routing Examples
 *************************
-To demonstrate explicit `set_{method}_request` calls in this section, we disable
-auto-requests (which are enabled by default)::
+To demonstrate explicit `set_{method}_request` calls, we disable auto-requests (enabled
+by default)::
 
   >>> sklearn.set_config(enable_metadata_auto_requests=False)
 
-The following examples use explicit ``set_{method}_request`` calls and are designed to
-show some common use-cases. Our goal here is to pass `sample_weight` and `groups`
-through :func:`~model_selection.cross_validate`, which routes the metadata to
-:class:`~linear_model.LogisticRegressionCV` and to a custom scorer made with
-:func:`~metrics.make_scorer`, both of which *can* use the metadata in their methods. In
-these examples we want to individually set whether to use the metadata within the
-different :term:`consumers <consumer>`.
+Although explicit requests can also be set with auto-requests enabled, switching
+auto-requests off forces all requests to be set explicitly in the following examples.
 
 The examples in this section require the following imports and data::
 
@@ -146,6 +142,13 @@ The examples in this section require the following imports and data::
   >>> my_groups = rng.randint(0, 10, size=n_samples)
   >>> my_weights = rng.rand(n_samples)
   >>> my_other_weights = rng.rand(n_samples)
+
+Our goal here is to pass `sample_weight` and `groups` through
+:func:`~model_selection.cross_validate`, which routes the metadata to
+:class:`~linear_model.LogisticRegressionCV` and to a custom scorer made with
+:func:`~metrics.make_scorer`, both of which *can* use the metadata in their methods. In
+these examples we want to individually set whether to use the metadata within the
+different :term:`consumers <consumer>`.
 
 Weighted scoring and fitting
 ----------------------------
@@ -178,11 +181,32 @@ Note that in this example, :func:`~model_selection.cross_validate` routes ``my_w
 to both the scorer and :class:`~linear_model.LogisticRegressionCV`.
 
 If we would pass `sample_weight` in the params of
-:func:`~model_selection.cross_validate`, but not set any object to request it,
-`UnsetMetadataPassedError` would be raised, hinting to us that we need to explicitly set
-where to route it. The same applies if ``params={"sample_weights": my_weights, ...}``
-were passed (note the typo, i.e. ``weights`` instead of ``weight``), since
-``sample_weights`` was not requested by any of its underlying objects.
+:func:`~model_selection.cross_validate`, but not specify the requests on all the
+components than can consume it, :class:`~exceptions.UnsetMetadataPassedError` raises,
+hinting that we need to explicitly set where to route it. For example, omitting
+`set_fit_request` on :class:`~linear_model.LogisticRegressionCV` raises::
+
+    >>> lr = LogisticRegressionCV(alphas=10, cv=GroupKFold(), scoring=weighted_acc)
+    >>> try:
+    ...     cross_validate(
+    ...         lr,
+    ...         X,
+    ...         y,
+    ...         params={"sample_weight": my_weights, "groups": my_groups},
+    ...         cv=GroupKFold(),
+    ...         scoring=weighted_acc,
+    ...     )
+    ... except ValueError as e:
+    ...     print(e)
+    [sample_weight] are passed but are not explicitly set as requested or not requested
+    for LogisticRegressionCV.fit, which is used within cross_validate.
+    Call `LogisticRegressionCV.set_fit_request({metadata}=True/False)` for each metadata
+    you want to request/ignore. See the Metadata Routing User guide
+    <https://scikit-learn.org/stable/metadata_routing.html> for more information.
+
+The same applies if ``params={"sample_weights": my_weights, ...}`` were passed (note the
+typo, i.e. ``weights`` instead of ``weight``), since ``sample_weights`` was not
+requested by any of its underlying objects.
 
 Weighted scoring and unweighted fitting
 ---------------------------------------

@@ -629,13 +629,7 @@ class MethodMetadataRequest:
         obj : dict
             A serialized version of the instance in the form of a dictionary.
         """
-        if _auto_requests_enabled():
-            auto_keys = self._auto_requests - self._explicit_requests
-            if auto_keys:
-                res = dict(self._requests)
-                for param in auto_keys:
-                    res[param] = True
-                return res
+        self._actualize_auto_requests()
         return self._requests
 
     def __repr__(self):
