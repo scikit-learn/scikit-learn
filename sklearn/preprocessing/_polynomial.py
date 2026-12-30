@@ -770,8 +770,6 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
                 knots = np.nanpercentile(X, percentile_ranks, axis=0)
             else:
                 knots = _weighted_percentile(X, sample_weight, percentile_ranks).T
-                # _weighted_percentile keeps the dtype of X.
-                knots = knots.astype(np.float64, copy=False)
 
         else:
             # knots == 'uniform':
@@ -779,13 +777,15 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
             # `else` is therefore safe.
             # Disregard observations with zero weight.
             mask = slice(None, None, 1) if sample_weight is None else sample_weight > 0
-            # fmin and fmax ignore NaN values, unless a feature only has missing
-            # values, in which case it gets a [0, 0] base interval.
-            x_min = np.fmin.reduce(X[mask], axis=0, dtype=np.float64)
-            x_max = np.fmax.reduce(X[mask], axis=0, dtype=np.float64)
-            all_nan = np.isnan(x_min)
-            x_min[all_nan] = 0
-            x_max[all_nan] = 0
+            x_min = np.zeros(X.shape[1], dtype=np.float64)
+            x_max = np.zeros(X.shape[1], dtype=np.float64)
+            for feature_idx in range(X.shape[1]):
+                x = X[mask, feature_idx]
+                if np.all(np.isnan(x)):
+                    continue
+                else:
+                    x_min[feature_idx] = np.nanmin(x)
+                    x_max[feature_idx] = np.nanmax(x)
 
             knots = np.linspace(
                 start=x_min,
@@ -857,9 +857,7 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
                 accept_sparse=False,
                 ensure_min_samples=2,
                 ensure_2d=True,
-                ensure_all_finite="allow-nan"
-                if self.handle_missing == "zeros"
-                else True,
+                ensure_all_finite=(self.handle_missing != "zeros"),
             )
         except ValueError as e:
             if "Input X contains NaN." in str(e) and self.handle_missing == "error":
@@ -1006,7 +1004,7 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
             reset=False,
             accept_sparse=False,
             ensure_2d=True,
-            ensure_all_finite="allow-nan" if self.handle_missing == "zeros" else True,
+            ensure_all_finite=(self.handle_missing != "zeros"),
         )
         n_samples, n_features = X.shape
         n_splines = self.bsplines_[0].c.shape[1]

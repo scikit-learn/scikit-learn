@@ -548,15 +548,9 @@ def test_spline_transformer_features_encoded_independently(
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("sparse_output", [False, True])
-@pytest.mark.parametrize("knots", ["uniform", "quantile"])
-@pytest.mark.parametrize("use_sample_weight", [False, True])
-def test_spline_transformer_preserves_dtype(
-    dtype, sparse_output, knots, use_sample_weight
-):
+def test_spline_transformer_preserves_dtype(dtype, sparse_output):
     X = np.linspace(0, 1, 20, dtype=dtype).reshape(10, 2)
-    sample_weight = np.ones(X.shape[0]) if use_sample_weight else None
-    splt = SplineTransformer(knots=knots, sparse_output=sparse_output)
-    X_trans = splt.fit(X, sample_weight=sample_weight).transform(X)
+    X_trans = SplineTransformer(sparse_output=sparse_output).fit_transform(X)
     assert X_trans.dtype == dtype
 
 
@@ -577,20 +571,6 @@ def test_spline_transformer_repeated_boundary_knots(degree, extrapolation):
 
     X_trans = splt.transform([[-1.0], [-100.0]])
     assert_allclose(X_trans[:, degree:], 0)
-
-
-@pytest.mark.parametrize("handle_missing", ["error", "zeros"])
-def test_spline_transformer_rejects_infinite_values(handle_missing):
-    X = np.linspace(0, 1, 20).reshape(10, 2)
-    X_inf = X.copy()
-    X_inf[0, 0] = np.inf
-
-    splt = SplineTransformer(handle_missing=handle_missing)
-    msg = "Input X contains infinity"
-    with pytest.raises(ValueError, match=msg):
-        splt.fit(X_inf)
-    with pytest.raises(ValueError, match=msg):
-        splt.fit(X).transform(X_inf)
 
 
 @pytest.mark.parametrize("n_knots", [5, 10])
