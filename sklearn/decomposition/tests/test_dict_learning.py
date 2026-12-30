@@ -718,6 +718,7 @@ def test_update_dict():
     assert_allclose(newd_batch, newd_online)
 
 
+# The hard-coded tol=1e-8 of "lasso_cd" is too small for float32.
 @pytest.mark.filterwarnings("ignore:Objective did not converge")
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize(
