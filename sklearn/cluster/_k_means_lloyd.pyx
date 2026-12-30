@@ -130,8 +130,7 @@ def lloyd_iter_chunked_dense(
 
             # Pass the chunk as indices: with Cython < 3.4, slicing memoryviews
             # here would take the GIL in every thread of the parallel region.
-            # TODO: pass slices again when the minimum Cython version has the fix
-            # (https://github.com/cython/cython/pull/8218, planned for 3.4).
+            # TODO(Cython3.4): pass slices again (i.e. revert PR #35749)
             _update_chunk_dense(
                 X,
                 sample_weight,
