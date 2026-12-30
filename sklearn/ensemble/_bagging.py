@@ -917,7 +917,9 @@ class BaggingClassifier(ClassifierMixin, BaseBagging):
                 "to compute any reliable oob estimates."
             )
 
-        oob_decision_function = predictions / predictions.sum(axis=1)[:, np.newaxis]
+        # Inputs without OOB scores, see warning above, get NaN (0 / 0).
+        with np.errstate(invalid="ignore"):
+            oob_decision_function = predictions / predictions.sum(axis=1)[:, np.newaxis]
         oob_score = accuracy_score(y, np.argmax(predictions, axis=1))
 
         self.oob_decision_function_ = oob_decision_function

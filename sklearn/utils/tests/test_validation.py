@@ -302,6 +302,19 @@ def test_check_array_links_to_imputer_doc_only_for_X(input_name, retype):
         assert extended_msg in ctx.value.args[0]
 
 
+def test_check_array_inf_and_minus_inf_no_runtime_warning():
+    """Check that an array with both inf and -inf only raises the ValueError.
+
+    The sum of inf and -inf is NaN, for which numpy emits a RuntimeWarning that
+    should not be passed on.
+    """
+    X = np.array([[1.0, np.inf], [2.0, -np.inf]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="Input contains infinity"):
+            check_array(X)
+
+
 def test_check_array_ensure_all_finite_object():
     X = np.array([["a", "b", np.nan]], dtype=object).T
 

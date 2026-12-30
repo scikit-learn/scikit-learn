@@ -125,7 +125,8 @@ def _assert_all_finite(
     # everything is finite; fall back to O(n) space `np.isinf/isnan` or custom
     # Cython implementation to prevent false positives and provide a detailed
     # error message.
-    with np.errstate(over="ignore"):
+    # inf + (-inf) = nan is an invalid operation for numpy, but fine here.
+    with np.errstate(over="ignore", invalid="ignore"):
         first_pass_isfinite = xp.isfinite(xp.sum(X))
     if first_pass_isfinite:
         return
