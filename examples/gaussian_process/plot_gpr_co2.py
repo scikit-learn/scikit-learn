@@ -1,7 +1,7 @@
 """
-====================================================================================
-Forecasting of CO2 level on Mona Loa dataset using Gaussian process regression (GPR)
-====================================================================================
+=====================================================================================
+Forecasting of CO2 level on Mauna Loa dataset using Gaussian process regression (GPR)
+=====================================================================================
 
 This example is based on Section 5.4.3 of "Gaussian Processes for Machine
 Learning" [1]_. It illustrates an example of complex kernel engineering
