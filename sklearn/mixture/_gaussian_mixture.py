@@ -335,8 +335,11 @@ def _compute_precision_cholesky(covariances, covariance_type, xp=None):
     Returns
     -------
     precisions_cholesky : array-like
-        The Cholesky decomposition of sample precisions of the current
-        components. The shape depends of the covariance_type.
+        The upper-triangular Cholesky factor of the precision matrix of
+        each current component for 'full' or 'tied' covariance, such that
+        the precision matrix is `U @ U.T`, or the square root of the
+        precision for 'diag' or 'spherical' covariance. The shape depends
+        on the covariance_type.
     """
     xp, _, device = get_namespace_and_device(covariances, xp=xp)
 
@@ -693,8 +696,13 @@ class GaussianMixture(BaseMixture):
             (n_components, n_features, n_features) if 'full'
 
     precisions_cholesky_ : array-like
-        The Cholesky decomposition of the precision matrices of each mixture
-        component. A precision matrix is the inverse of a covariance matrix.
+        For `covariance_type` 'full' or 'tied', the upper-triangular
+        Cholesky factor `U` of the precision matrix of each mixture
+        component, such that the precision matrix is `U @ U.T`. This is
+        not the lower-triangular factor returned by
+        `numpy.linalg.cholesky` for the precision matrix. For 'diag' or
+        'spherical', the square root of the precision of each component.
+        A precision matrix is the inverse of a covariance matrix.
         A covariance matrix is symmetric positive definite so the mixture of
         Gaussian can be equivalently parameterized by the precision matrices.
         Storing the precision matrices instead of the covariance matrices makes
