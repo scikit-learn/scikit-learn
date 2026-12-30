@@ -1,5 +1,5 @@
 - Regression metrics such as :func:`metrics.r2_score` and
-  :func:`metrics.mean_squared_error` are now computed in float32 at least. With
+  :func:`metrics.mean_squared_error` are now computed in minimum of float32. With
   float16 predictions, they could overflow and return wrong values.
   :func:`metrics.max_error` and :func:`metrics.median_absolute_error` now also
   compute in the floating dtype of ``y_pred``, like the other regression
