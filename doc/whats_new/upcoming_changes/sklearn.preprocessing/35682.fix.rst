@@ -1,9 +1,5 @@
-- Fixed several bugs in :class:`preprocessing.SplineTransformer`. With
-  `extrapolation="linear"` and `degree` 0 or 1, all features but the first one
-  were extrapolated from wrong boundaries. `order="C"` was ignored with
-  `include_bias=False`. `sparse_output=True` returned float64 values for float32
-  input. With `degree=0` and `extrapolation="constant"`, values out of the
-  fitted range raised an error, or were encoded as zeros below the range with
-  `sparse_output=True`. `degree=0` also failed with `extrapolation="periodic"`
-  and `sparse_output=True`.
+- Fixed several bugs in :class:`preprocessing.SplineTransformer`: wrong linear
+  extrapolation with `degree` 0 or 1 and several features, errors or wrong values
+  with `degree=0` and `extrapolation="constant"` or `"periodic"`, `order="C"`
+  ignored with `include_bias=False`, and float64 sparse output for float32 input.
   By :user:`Arthur Lacote <cakedev0>`.
