@@ -620,6 +620,21 @@ def test_spline_transformer_handles_all_nans(extrapolation, sparse_output):
     assert (X_trans[1, n_splines:-n_splines] > 0).sum() >= 1
 
 
+@pytest.mark.parametrize("handle_missing", ["error", "zeros"])
+def test_spline_transformer_rejects_infinite_values(handle_missing):
+    """Check that infinite values raise an error, even when NaNs are accepted."""
+    X = np.linspace(0, 1, 20).reshape(10, 2)
+    X_inf = X.copy()
+    X_inf[0, 0] = np.inf
+
+    splt = SplineTransformer(handle_missing=handle_missing)
+    msg = "Input X contains infinity"
+    with pytest.raises(ValueError, match=msg):
+        splt.fit(X_inf)
+    with pytest.raises(ValueError, match=msg):
+        splt.fit(X).transform(X_inf)
+
+
 @pytest.mark.parametrize(
     "params, err_msg",
     [

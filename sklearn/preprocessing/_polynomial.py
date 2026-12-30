@@ -858,7 +858,9 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
                 accept_sparse=False,
                 ensure_min_samples=2,
                 ensure_2d=True,
-                ensure_all_finite=(self.handle_missing != "zeros"),
+                ensure_all_finite=(
+                    "allow-nan" if self.handle_missing == "zeros" else True
+                ),
             )
         except ValueError as e:
             if "Input X contains NaN." in str(e) and self.handle_missing == "error":
@@ -1005,7 +1007,7 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
             reset=False,
             accept_sparse=False,
             ensure_2d=True,
-            ensure_all_finite=(self.handle_missing != "zeros"),
+            ensure_all_finite="allow-nan" if self.handle_missing == "zeros" else True,
         )
         n_samples, n_features = X.shape
         n_splines = self.bsplines_[0].c.shape[1]
