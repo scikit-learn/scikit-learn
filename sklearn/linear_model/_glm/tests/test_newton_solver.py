@@ -710,22 +710,26 @@ def test_cd_multinomial_last_intercept_nonzero(max_iter):
 
 
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("value", [0.0, 2.0])
 @pytest.mark.parametrize("sparse_X", [False, True])
 @pytest.mark.parametrize(
     "alpha, do_screening", [(0, False), (0.01, False), (0.01, True)]
 )
-def test_cd_multinomial_constant_column_nonzero_coef(sparse_X, alpha, do_screening):
+def test_cd_multinomial_constant_column_nonzero_coef(
+    sparse_X, alpha, do_screening, value
+):
     """Test that the intercepts take over a non-zero coefficient of a constant column.
 
     The penalized coefficients of a constant column are set to zero at the start. This
-    changes the first iterates, but not the solution.
+    changes the first iterates, but not the solution. With value=0 and sparse X, the
+    column has no stored values.
     """
     X, sw, raw, proba, grad, W = _cd_multinomial_problem(0)
     n_samples, n_classes = raw.shape
-    X = np.asfortranarray(np.c_[X, np.full(n_samples, 2.0)])
+    X = np.asfortranarray(np.c_[X, np.full(n_samples, value)])
     w_constant = np.arange(1, n_classes + 1) / 10
     # W_1 and W_2 give the same raw_prediction.
-    W_1 = np.c_[W[:, :-1], w_constant, W[:, -1] - 2 * w_constant]
+    W_1 = np.c_[W[:, :-1], w_constant, W[:, -1] - value * w_constant]
     W_2 = np.c_[W[:, :-1], np.zeros(n_classes), W[:, -1]]
     if sparse_X:
         X = sparse.csc_array(X)
@@ -737,3 +741,27 @@ def test_cd_multinomial_constant_column_nonzero_coef(sparse_X, alpha, do_screeni
     ]
     assert_array_equal(r1[:, -2], 0)
     assert_allclose(r1, r2, atol=1e-10)
+
+
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+@pytest.mark.parametrize("sparse_X", [False, True])
+@pytest.mark.parametrize("seed", range(4))
+def test_cd_multinomial_large_mean_keeps_coef(sparse_X, seed):
+    """Test that non-constant features keep their coefficients if their norm rounds
+    to zero.
+
+    With intercepts, the norm of a feature with a large mean is the difference of two
+    large numbers and rounding can give zero. Such a feature is not constant, so its
+    coefficient must not be set to zero like the one of a constant feature. With
+    max_iter=0, there are no coordinate updates and the coefficients must stay as
+    they are.
+    """
+    X, sw, raw, proba, grad, W = _cd_multinomial_problem(seed)
+    shift = 1e9 * np.arange(1, X.shape[1] + 1)
+    W_s = W.copy(order="F")
+    W_s[:, -1] -= W[:, :-1] @ shift
+    X = np.asfortranarray(X + shift)
+    if sparse_X:
+        X = sparse.csc_array(X)
+    res = _cd_multinomial_with_intercept(X, sw, raw, proba, grad, W_s, 0, 0.1, 0)
+    assert_array_equal(res[:, :-1], W_s[:, :-1])

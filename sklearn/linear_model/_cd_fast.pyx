@@ -2909,17 +2909,20 @@ def enet_coordinate_descent_multinomial(
         norm2_cols_X[norm2_cols_X < 0] = 0
         # See the comment in R_and_X_colnorm2_sparse: with intercepts, the norm of a
         # constant column is only made of rounding errors.
+        is_constant = np.zeros(n_features, dtype=bool)
         if X_is_sparse:
             for j in range(n_features):
-                if is_constant_sparse_column(
-                    X_data, X_indptr[j], X_indptr[j + 1], n_samples
-                ):
-                    norm2_cols_X[:, j] = 0
+                # A column without stored values is all zeros.
+                is_constant[j] = X_indptr[j] == X_indptr[j + 1] or (
+                    is_constant_sparse_column(
+                        X_data, X_indptr[j], X_indptr[j + 1], n_samples
+                    )
+                )
         else:
             # Column by column, to avoid a temporary of the shape of X.
-            norm2_cols_X[
-                :, [np.all(X[:, j] == X[0, j]) for j in range(n_features)]
-            ] = 0
+            for j in range(n_features):
+                is_constant[j] = np.all(X[:, j] == X[0, j])
+        norm2_cols_X[:, is_constant] = 0
         W0_ = W0
         H00_pinv_ = H00_pinv
         Xh_ = Xh
@@ -2934,9 +2937,15 @@ def enet_coordinate_descent_multinomial(
         # zero at the optimum. A non-zero value is possible for warm starts: Remove its
         # contribution from LD_R. For a constant X[:, j], the intercepts take it over
         # at their next update.
+        # With intercepts, the norm of a non-constant column can also be rounded to
+        # zero. Its coefficient is in general not zero at the optimum, so we keep it.
         for k in range(n_classes):
             for j in range(n_features):
-                if norm2_cols_X_[k, j] == 0 and W_[k, j] != 0:
+                if (
+                    norm2_cols_X_[k, j] == 0
+                    and W_[k, j] != 0
+                    and (not fit_intercept or is_constant[j])
+                ):
                     update_LD_R(
                         k=k, j=j, w_kj=W_[k, j], X=X_,
                         X_is_sparse=X_is_sparse, X_data=X_data,
