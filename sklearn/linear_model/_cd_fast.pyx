@@ -666,6 +666,33 @@ cdef inline bint is_constant_sparse_column(
     return True
 
 
+cdef inline bint is_constant_weighted_sparse_column(
+    const floating[::1] X_data,
+    const int32_t[::1] X_indices,
+    int32_t startptr,
+    int32_t endptr,
+    const floating[::1] sample_weight,
+    int32_t n_positive,
+) noexcept nogil:
+    """Return whether a sparse column is constant on the samples with weight > 0.
+
+    n_positive is the number of samples with weight > 0.
+    """
+    cdef int32_t i_ind
+    cdef int32_t n_stored = 0
+    cdef floating value = 0
+
+    for i_ind in range(startptr, endptr):
+        if sample_weight[X_indices[i_ind]] > 0:
+            if n_stored == 0:
+                value = X_data[i_ind]
+            elif X_data[i_ind] != value:
+                return False
+            n_stored += 1
+    # The other samples with weight > 0 are zeros.
+    return n_stored == n_positive or value == 0
+
+
 def R_and_X_colnorm2_sparse(
     const floating[::1] w,
     const floating[::1] X_data,
@@ -2822,6 +2849,7 @@ def enet_coordinate_descent_multinomial(
     cdef floating[::1, :] proba_ = proba
     cdef floating[::1, :] XtA_ = XtA
     cdef floating[::1, :] sw_proba_ = sw_proba
+    cdef const floating[::1] sw_ = np.asarray(sw, dtype=dtype)
     cdef floating[::1] t_k_ = t_k
     cdef floating[::1] x_k_ = x_k
     cdef floating[::1, :] xx_ = xx
@@ -2908,20 +2936,23 @@ def enet_coordinate_descent_multinomial(
         # Guarantee norm2_cols_X >= 0:
         norm2_cols_X[norm2_cols_X < 0] = 0
         # See the comment in R_and_X_colnorm2_sparse: with intercepts, the norm of a
-        # constant column is only made of rounding errors.
+        # constant column is only made of rounding errors. Samples with zero weight
+        # don't contribute, so a column only needs to be constant on the others.
         is_constant = np.zeros(n_features, dtype=bool)
         if X_is_sparse:
+            n_positive = <int32_t> np.count_nonzero(sw > 0)
             for j in range(n_features):
-                # A column without stored values is all zeros.
-                is_constant[j] = X_indptr[j] == X_indptr[j + 1] or (
-                    is_constant_sparse_column(
-                        X_data, X_indptr[j], X_indptr[j + 1], n_samples
-                    )
+                is_constant[j] = is_constant_weighted_sparse_column(
+                    X_data, X_indices, X_indptr[j], X_indptr[j + 1], sw_, n_positive
                 )
         else:
+            positive = sw > 0
+            if positive.all():
+                positive = slice(None)  # a view instead of a copy of each column
             # Column by column, to avoid a temporary of the shape of X.
             for j in range(n_features):
-                is_constant[j] = np.all(X[:, j] == X[0, j])
+                column = X[positive, j]
+                is_constant[j] = np.all(column == column[0])
         norm2_cols_X[:, is_constant] = 0
         W0_ = W0
         H00_pinv_ = H00_pinv
