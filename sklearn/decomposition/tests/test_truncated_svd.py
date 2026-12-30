@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from sklearn.decomposition import PCA, TruncatedSVD
-from sklearn.utils import check_random_state
 from sklearn.utils._testing import assert_allclose, assert_array_less
 from sklearn.utils.fixes import _sparse_random_array
 
@@ -14,7 +13,7 @@ SVD_SOLVERS = ["arpack", "randomized"]
 @pytest.fixture(scope="module")
 def X_sparse():
     # Make an X that looks somewhat like a small tf-idf matrix.
-    rng = check_random_state(42)
+    rng = np.random.default_rng(42)
     X = _sparse_random_array((60, 55), density=0.2, format="csr", rng=rng)
     X.data[:] = 1 + np.log(X.data)
     return X

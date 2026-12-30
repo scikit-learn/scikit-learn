@@ -1,0 +1,6 @@
+- The duality gap of the coordinate descent solvers is now computed in a numerically
+  more stable way, which avoids negative values. This mainly matters for the attribute
+  `dual_gap_` of :class:`linear_model.ElasticNet` with `l1_ratio=0` and for the solver
+  `"newton-cd"` of :class:`linear_model.LogisticRegression` on multiclass problems
+  with predicted probabilities close to 0 or 1.
+  By :user:`Christian Lorentzen <lorentzenchr>`.

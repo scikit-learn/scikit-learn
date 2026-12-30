@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 import scipy.sparse
 from scipy.special import comb
+from scipy.stats import norm
 
 import sklearn
 from sklearn import clone, datasets
@@ -299,13 +300,16 @@ def test_probability(name):
     "name, criterion",
     itertools.chain(
         product(FOREST_CLASSIFIERS, ["gini", "log_loss"]),
-        product(FOREST_REGRESSORS, ["squared_error", "absolute_error"]),
+        product(FOREST_REGRESSORS, ["squared_error", "absolute_error", "quantile"]),
     ),
 )
 def test_importances(dtype, name, criterion):
     tolerance = 0.01
-    if name in FOREST_REGRESSORS and criterion == "absolute_error":
+    if name in FOREST_REGRESSORS and criterion in {"absolute_error", "quantile"}:
         tolerance = 0.05
+    params = {"criterion": criterion}
+    if criterion == "quantile":
+        params["quantile"] = 0.3
 
     # cast as dtype
     X = X_large.astype(dtype, copy=False)
@@ -313,7 +317,7 @@ def test_importances(dtype, name, criterion):
 
     ForestEstimator = FOREST_ESTIMATORS[name]
 
-    est = ForestEstimator(n_estimators=10, criterion=criterion, random_state=0)
+    est = ForestEstimator(n_estimators=10, **params, random_state=0)
     est.fit(X, y)
     importances = est.feature_importances_
 
@@ -332,16 +336,53 @@ def test_importances(dtype, name, criterion):
 
     # Check with sample weights
     sample_weight = check_random_state(0).randint(1, 10, len(X))
-    est = ForestEstimator(n_estimators=10, random_state=0, criterion=criterion)
+    est = ForestEstimator(n_estimators=10, random_state=0, **params)
     est.fit(X, y, sample_weight=sample_weight)
     importances = est.feature_importances_
     assert np.all(importances >= 0.0)
 
     for scale in [0.5, 100]:
-        est = ForestEstimator(n_estimators=10, random_state=0, criterion=criterion)
+        est = ForestEstimator(n_estimators=10, random_state=0, **params)
         est.fit(X, y, sample_weight=scale * sample_weight)
         importances_bis = est.feature_importances_
         assert np.abs(importances - importances_bis).mean() < tolerance
+
+
+@pytest.mark.parametrize("name", FOREST_REGRESSORS)
+@pytest.mark.parametrize("quantile", [0.15, 0.75, 0.9])
+def test_quantile_criterion_calibration(name, quantile, global_random_seed):
+    """Check that P(y < predicted quantile | X) is close to the requested level.
+
+    y is Gaussian with a constant mean and a scale that is constant in each region
+    of X: the conditional mean and median are the same everywhere, so only the
+    pinball loss at a level other than 0.5 can find the boundaries between the
+    regions.
+    """
+    rng = np.random.default_rng(global_random_seed)
+    mean, scales = 1.234, np.array([1.0, 4.0, 2.0, 8.0])
+    n_regions, n_samples_per_region, n_features = scales.size, 2000, 10
+    region = np.repeat(np.arange(n_regions), n_samples_per_region)
+    # Each feature is drawn independently within the region of the sample. With
+    # several features, ExtraTreesRegressor picks the best of several random
+    # thresholds in each node, so it can get close to the boundaries.
+    X = region[:, None] + rng.uniform(0.0, 1.0, size=(region.size, n_features))
+    y = mean + scales[region] * rng.standard_normal(region.size)
+
+    forest = FOREST_REGRESSORS[name](
+        criterion="quantile",
+        quantile=quantile,
+        n_estimators=10,
+        # Keep the number of leaves small: leaves smaller than a region would mostly
+        # contain samples from a single region, whatever the criterion.
+        max_leaf_nodes=6,
+        random_state=global_random_seed,
+    ).fit(X, y)
+
+    # The noise is Gaussian, so the level reached by the prediction in each region,
+    # P(y < prediction), is known exactly.
+    X_centers = np.repeat(np.arange(n_regions)[:, None] + 0.5, n_features, axis=1)
+    levels = norm.cdf((forest.predict(X_centers) - mean) / scales)
+    assert_allclose(levels, quantile, atol=0.05)
 
 
 def test_importances_asymptotic():
@@ -1290,14 +1331,19 @@ def test_class_weight_errors(name):
     _y = np.vstack((y, np.array(y) * 2)).T
 
     # Warning warm_start with preset
+    preset_msg = "are not recommended for warm_start"
     clf = ForestClassifier(class_weight="balanced", warm_start=True, random_state=0)
-    clf.fit(X, y)
+    with pytest.warns(UserWarning, match=preset_msg):
+        clf.fit(X, y)
 
     warn_msg = (
         "Warm-start fitting without increasing n_estimators does not fit new trees."
     )
-    with pytest.warns(UserWarning, match=warn_msg):
+    with pytest.warns(UserWarning) as record:
         clf.fit(X, _y)
+    messages = [str(w.message) for w in record]
+    assert any(preset_msg in msg for msg in messages)
+    assert any(warn_msg in msg for msg in messages)
 
     # Incorrect length list for multi-output
     clf = ForestClassifier(class_weight=[{-1: 0.5, 1: 1.0}], random_state=0)
@@ -1447,8 +1493,9 @@ def test_oob_not_computed_twice(name):
     X, y = hastie_X, hastie_y
     ForestEstimator = FOREST_ESTIMATORS[name]
 
+    # Use enough trees such that every sample is out-of-bag at least once.
     est = ForestEstimator(
-        n_estimators=10, warm_start=True, bootstrap=True, oob_score=True
+        n_estimators=50, warm_start=True, bootstrap=True, oob_score=True
     )
 
     with patch.object(
@@ -1710,12 +1757,10 @@ def test_mse_criterion_object_segfault_smoke_test(Forest):
     # https://github.com/scikit-learn/scikit-learn/issues/12623
     from sklearn.tree._criterion import MSE
 
-    y = y_reg.reshape(-1, 1)
-    n_samples, n_outputs = y.shape
-    mse_criterion = MSE(n_outputs, n_samples)
+    mse_criterion = MSE(1, y_reg.shape[0])
     est = FOREST_REGRESSORS[Forest](n_estimators=2, n_jobs=2, criterion=mse_criterion)
 
-    est.fit(X_reg, y)
+    est.fit(X_reg, y_reg)
 
 
 def test_random_trees_embedding_feature_names_out():
@@ -1774,7 +1819,8 @@ def test_round_samples_to_one_when_samples_too_low(class_weight):
     forest = RandomForestClassifier(
         n_estimators=10, max_samples=1e-4, class_weight=class_weight, random_state=0
     )
-    forest.fit(X, y)
+    with pytest.warns(UserWarning, match="results in a low number"):
+        forest.fit(X, y)
 
 
 @pytest.mark.parametrize("seed", [None, 1])
@@ -2055,19 +2101,22 @@ def test_invalid_categorical(name, categorical_features, match):
         )
 
 
-def test_categorical_absolute_error():
-    """Categorical features with criterion='absolute_error' are only supported by
-    the random splitter: ExtraTrees fit, RandomForest raises.
+@pytest.mark.parametrize("criterion", ["absolute_error", "quantile"])
+def test_categorical_absolute_error(criterion):
+    """Categorical features with criterion='absolute_error' or 'quantile' are only
+    supported by the random splitter: ExtraTrees fit, RandomForest raises.
     """
     X = np.array([[0.0], [1.0], [0.0], [1.0]], dtype=np.float64)
     y = np.array([0.0, 1.0, 0.0, 1.0])
-    params = dict(categorical_features=[0], criterion="absolute_error", random_state=0)
+    params = dict(categorical_features=[0], criterion=criterion, random_state=0)
+    if criterion == "quantile":
+        params["quantile"] = 0.3
 
     with pytest.raises(
         ValueError,
         match=(
             "Categorical features with splitter='best' are not supported with "
-            "criterion='absolute_error'"
+            f"criterion='{criterion}'"
         ),
     ):
         RandomForestRegressor(**params).fit(X, y)
@@ -2126,3 +2175,11 @@ def test_warm_start_with_categorical_features_raises(name):
     est.set_params(warm_start=False)
     est.fit(X, y)
     assert len(est.estimators_) == 4
+
+
+@pytest.mark.parametrize("name", FOREST_REGRESSORS)
+def test_quantile_criterion_requires_quantile(name):
+    """Check that criterion="quantile" raises when the quantile level is not set."""
+    msg = "The quantile parameter must be set when criterion='quantile'"
+    with pytest.raises(ValueError, match=msg):
+        FOREST_REGRESSORS[name](criterion="quantile", n_estimators=2).fit(X, y)

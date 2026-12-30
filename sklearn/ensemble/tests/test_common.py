@@ -19,6 +19,7 @@ from sklearn.ensemble import (
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import scale
 from sklearn.svm import SVC, SVR, LinearSVC
 
 X, y = load_iris(return_X_y=True)
@@ -255,7 +256,7 @@ def test_ensemble_heterogeneous_estimators_all_dropped(X, y, estimator):
 def test_heterogeneous_ensemble_support_missing_values(Ensemble, Estimator, X, y):
     # check that Voting and Stacking predictor delegate the missing values
     # validation to the underlying estimator.
-    X = X.copy()
+    X = scale(X)  # scaled such that LogisticRegression converges
     mask = np.random.choice([1, 0], X.shape, p=[0.1, 0.9]).astype(bool)
     X[mask] = np.nan
     pipe = make_pipeline(SimpleImputer(), Estimator())

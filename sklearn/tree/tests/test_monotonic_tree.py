@@ -123,7 +123,7 @@ def test_monotonic_constraints_classifications(
     ids=["dense-without-missing", "sparse-without-missing", "dense-with-missing"],
 )
 @pytest.mark.parametrize("depth_first_builder", (True, False))
-@pytest.mark.parametrize("criterion", ("absolute_error", "squared_error"))
+@pytest.mark.parametrize("criterion", ("absolute_error", "squared_error", "quantile"))
 @pytest.mark.parametrize("csc_container", CSC_CONTAINERS)
 def test_monotonic_constraints_regressions(
     TreeRegressor,
@@ -169,6 +169,9 @@ def test_monotonic_constraints_regressions(
             criterion=criterion,
             max_leaf_nodes=n_samples_train,
         )
+    if criterion == "quantile":
+        # quantile=0.5 gives the same tree as criterion="absolute_error".
+        est.set_params(quantile=0.8)
     if hasattr(est, "random_state"):
         est.set_params(random_state=global_random_seed)
     if hasattr(est, "n_estimators"):
@@ -318,7 +321,7 @@ def test_1d_opposite_monotonicity_cst_data(TreeRegressor):
 @pytest.mark.parametrize("with_missing", (True, False))
 @pytest.mark.parametrize("monotonic_sign", (-1, 1))
 @pytest.mark.parametrize("depth_first_builder", (True, False))
-@pytest.mark.parametrize("criterion", ("absolute_error", "squared_error"))
+@pytest.mark.parametrize("criterion", ("absolute_error", "squared_error", "quantile"))
 def test_1d_tree_nodes_values(
     TreeRegressor,
     with_missing,
@@ -365,6 +368,9 @@ def test_1d_tree_nodes_values(
             criterion=criterion,
             random_state=global_random_seed,
         )
+    if criterion == "quantile":
+        # quantile=0.5 gives the same tree as criterion="absolute_error".
+        clf.set_params(quantile=0.8)
     if with_missing:
         generator = np.random.default_rng(seed=global_random_seed)
         mask = generator.choice(2, size=X.shape, p=[0.8, 0.2]).astype(bool)
@@ -482,7 +488,7 @@ def test_assert_nd_reg_tree_children_monotonic_bounded():
 @pytest.mark.parametrize("with_missing", (True, False))
 @pytest.mark.parametrize("monotonic_sign", (-1, 1))
 @pytest.mark.parametrize("depth_first_builder", (True, False))
-@pytest.mark.parametrize("criterion", ("absolute_error", "squared_error"))
+@pytest.mark.parametrize("criterion", ("absolute_error", "squared_error", "quantile"))
 def test_nd_tree_nodes_values(
     TreeRegressor,
     with_missing,
@@ -533,6 +539,9 @@ def test_nd_tree_nodes_values(
             criterion=criterion,
             random_state=global_random_seed,
         )
+    if criterion == "quantile":
+        # quantile=0.5 gives the same tree as criterion="absolute_error".
+        clf.set_params(quantile=0.8)
     if with_missing:
         generator = np.random.default_rng(seed=global_random_seed)
         mask = generator.choice(2, size=X.shape, p=[0.8, 0.2]).astype(bool)

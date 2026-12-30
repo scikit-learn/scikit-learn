@@ -424,9 +424,11 @@ html_context = {}
 # index.html
 release_highlights_dir = Path("..") / "examples" / "release_highlights"
 # Finds the highlight with the latest version number
-latest_highlights = sorted(release_highlights_dir.glob("plot_release_highlights_*.py"))[
-    -1
-]
+latest_highlights = max(
+    release_highlights_dir.glob("plot_release_highlights_*.py"),
+    # Compare version numbers as integers: "1_10_0" must come after "1_9_0".
+    key=lambda p: tuple(int(v) for v in p.stem.split("_")[-3:]),
+)
 latest_highlights = latest_highlights.with_suffix("").name
 html_context["release_highlights"] = (
     f"auto_examples/release_highlights/{latest_highlights}"
@@ -521,6 +523,9 @@ redirects = {
     ),
     "auto_examples/miscellaneous/plot_partial_dependence_visualization_api": (
         "auto_examples/inspection/plot_partial_dependence_visualization_api"
+    ),
+    "auto_examples/ensemble/plot_gradient_boosting_quantile": (
+        "auto_examples/ensemble/plot_quantile_regression_with_trees"
     ),
     "auto_examples/applications/wikipedia_principal_eigenvector": (
         "auto_examples/applications/plot_wikipedia_principal_eigenvector"

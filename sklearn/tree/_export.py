@@ -374,6 +374,8 @@ class _BaseTreeExporter:
         if self.impurity:
             if isinstance(criterion, _criterion.MSE) or criterion == "squared_error":
                 criterion = "squared_error"
+            elif criterion == "quantile":
+                criterion = "pinball_loss"
             elif not isinstance(criterion, str):
                 criterion = "impurity"
             if labels:
