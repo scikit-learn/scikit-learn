@@ -1,0 +1,5 @@
+- The Lloyd iterations and `predict` of :class:`cluster.KMeans`,
+  :class:`cluster.BisectingKMeans` and :class:`cluster.MiniBatchKMeans` scale
+  better with the number of threads: the threads no longer take the GIL at each
+  iteration.
+  By :user:`Arthur Lacote <cakedev0>`.
