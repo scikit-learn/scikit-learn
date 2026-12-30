@@ -734,11 +734,13 @@ def test_sparse_encode_dtype_match(data_type, algorithm):
     assert code.dtype == data_type
 
 
+@pytest.mark.filterwarnings("error::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize(
     "algorithm", ("lasso_lars", "lasso_cd", "lars", "threshold", "omp")
 )
 def test_sparse_encode_numerical_consistency(algorithm):
-    # verify numerical consistency among np.float32 and np.float64
+    # Check that np.float32 and np.float64 give consistent codes, and that the
+    # solver converges for both.
     rtol = 1e-4
     n_components = 6
     rng = np.random.RandomState(0)

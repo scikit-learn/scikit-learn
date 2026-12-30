@@ -137,6 +137,10 @@ def _sparse_encode_precomputed(
     elif algorithm == "lasso_cd":
         alpha = float(regularization) / n_features  # account for scaling
 
+        # A relative duality gap of 1e-8 is below the precision of float32.
+        # TODO: This parameter should be exposed.
+        tol = 2e-6 if dictionary.dtype == np.float32 else 1e-8
+
         # TODO: Make verbosity argument for Lasso?
         # sklearn.linear_model.coordinate_descent.enet_path has a verbosity
         # argument that we could pass in from Lasso.
@@ -144,7 +148,7 @@ def _sparse_encode_precomputed(
             alpha=alpha,
             fit_intercept=False,
             precompute=gram,
-            tol=1e-8,  # TODO: This parameter should be exposed.
+            tol=tol,
             max_iter=max_iter,
             warm_start=True,
             positive=positive,

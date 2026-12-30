@@ -1,0 +1,6 @@
+- :func:`decomposition.sparse_encode` with `algorithm="lasso_cd"` and the estimators
+  that use it, such as :class:`decomposition.SparseCoder` and
+  :class:`decomposition.DictionaryLearning`, now use a tolerance that the solver can
+  reach on float32 data. This makes them faster and avoids spurious convergence
+  warnings.
+  By :user:`Arthur Lacote <cakedev0>`.
