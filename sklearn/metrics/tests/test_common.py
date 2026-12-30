@@ -1708,7 +1708,7 @@ def test_regression_metrics_float16_or_integer_predictions(
     """Check the values and dtype of regression metrics for float16 or int predictions.
 
     They should be computed in float32 for float16 predictions, to avoid overflows,
-    and in the default floating dtype of the namespace for integer predictions.
+    and in the default floating dtype of the device for integer predictions.
 
     `y_true` is always a NumPy array, as when evaluating a model run under
     `torch.autocast`.
@@ -1746,8 +1746,7 @@ def test_regression_metrics_float16_or_integer_predictions(
             if y_pred_dtype == "float16":
                 assert raw_values.dtype == xp.float32
             else:
-                # The default floating dtype of the namespace, whatever the device.
-                assert raw_values.dtype == xp.asarray(0.0).dtype
+                assert raw_values.dtype == xp.asarray(0.0, device=device).dtype
 
 
 @pytest.mark.parametrize(

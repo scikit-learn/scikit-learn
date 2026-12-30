@@ -1,0 +1,4 @@
+- Functions and estimators that convert integer arrays to a floating dtype now use the
+  default one of the device of the input. Before, they could raise an error on devices
+  that don't support float64.
+  By :user:`Arthur Lacote <cakedev0>`.

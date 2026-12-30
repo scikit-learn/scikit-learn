@@ -823,7 +823,8 @@ def _find_matching_floating_dtype(*arrays, xp):
     https://data-apis.org/array-api/latest/API_specification/type_promotion.html
 
     If there are no floating point input arrays (all integral inputs for
-    instance), return the default floating point dtype for the namespace.
+    instance), return the default floating point dtype of the namespace for the
+    device of the first array.
     """
     dtyped_arrays = [xp.asarray(a) for a in arrays if hasattr(a, "dtype")]
     floating_dtypes = [
@@ -835,8 +836,10 @@ def _find_matching_floating_dtype(*arrays, xp):
 
     # If none of the input arrays have a floating point dtype, they must be all
     # integer arrays or containers of Python scalars: return the default
-    # floating point dtype for the namespace (implementation specific).
-    return xp.asarray(0.0).dtype
+    # floating point dtype for the namespace (implementation specific). It can depend
+    # on the device: some devices don't support float64.
+    device = array_device(dtyped_arrays[0]) if dtyped_arrays else None
+    return xp.asarray(0.0, device=device).dtype
 
 
 def _average(a, axis=None, weights=None, normalize=True, xp=None):
