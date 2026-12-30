@@ -544,11 +544,13 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
             dict(criterion="squared_error"),
             dict(criterion="absolute_error"),
             dict(criterion="poisson"),
+            dict(criterion="quantile", quantile=0.3),
         ],
         "check_sample_weight_equivalence_on_sparse_data": [
             dict(criterion="squared_error"),
             dict(criterion="absolute_error"),
             dict(criterion="poisson"),
+            dict(criterion="quantile", quantile=0.3),
         ],
     },
     DecisionTreeClassifier: {
