@@ -778,15 +778,13 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
             # `else` is therefore safe.
             # Disregard observations with zero weight.
             mask = slice(None, None, 1) if sample_weight is None else sample_weight > 0
-            x_min = np.zeros(X.shape[1], dtype=np.float64)
-            x_max = np.zeros(X.shape[1], dtype=np.float64)
-            for feature_idx in range(X.shape[1]):
-                x = X[mask, feature_idx]
-                if np.all(np.isnan(x)):
-                    continue
-                else:
-                    x_min[feature_idx] = np.nanmin(x)
-                    x_max[feature_idx] = np.nanmax(x)
+            # fmin and fmax ignore NaN values, unless a feature only has missing
+            # values, in which case it gets a [0, 0] base interval.
+            x_min = np.fmin.reduce(X[mask], axis=0, dtype=np.float64)
+            x_max = np.fmax.reduce(X[mask], axis=0, dtype=np.float64)
+            all_nan = np.isnan(x_min)
+            x_min[all_nan] = 0
+            x_max[all_nan] = 0
 
             knots = np.linspace(
                 start=x_min,
