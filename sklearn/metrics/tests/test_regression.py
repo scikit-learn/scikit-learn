@@ -565,6 +565,23 @@ def test_tweedie_deviance_continuity(global_random_seed):
     )
 
 
+@pytest.mark.parametrize("power", [-1, 1, 1.5, 2, 3])
+def test_tweedie_deviance_float16_close_predictions(power, global_random_seed):
+    """Check the deviances for float16 predictions that are close to `y_true`.
+
+    The terms of the deviance nearly cancel out in this case, so computing them in
+    float16 gives very wrong results, even without any overflow.
+    """
+    rng = np.random.default_rng(global_random_seed)
+    y_true = rng.uniform(1, 10, size=1000)
+    y_pred = (y_true * rng.uniform(0.97, 1.03, size=1000)).astype(np.float16)
+
+    expected = mean_tweedie_deviance(y_true, y_pred.astype(np.float64), power=power)
+    assert_allclose(
+        mean_tweedie_deviance(y_true, y_pred, power=power), expected, rtol=1e-3
+    )
+
+
 def test_mean_absolute_percentage_error(global_random_seed):
     random_number_generator = np.random.RandomState(global_random_seed)
     y_true = random_number_generator.exponential(size=100)
