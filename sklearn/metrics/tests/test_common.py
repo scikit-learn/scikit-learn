@@ -1680,12 +1680,18 @@ def test_averaging_multiclass(name):
         for namespace, device, _ in yield_namespace_device_dtype_combinations()
     ),
 )
-@pytest.mark.parametrize("y_true_dtype", [np.float64, np.float16])
+@pytest.mark.parametrize(
+    "y_true_dtype, y_pred_dtype",
+    [("float64", "float16"), ("float16", "float16"), ("float64", "int64")],
+)
 @pytest.mark.parametrize("name", sorted(REGRESSION_METRICS))
-def test_regression_metrics_float16_predictions(
-    name, y_true_dtype, array_namespace, device_name
+def test_regression_metrics_float16_or_integer_predictions(
+    name, y_true_dtype, y_pred_dtype, array_namespace, device_name
 ):
-    """Check that regression metrics don't overflow with float16 predictions.
+    """Check the values and dtype of regression metrics for float16 or int predictions.
+
+    They should be computed in float32 for float16 predictions, to avoid overflows,
+    and in the default floating dtype of the namespace for integer predictions.
 
     `y_true` is always a NumPy array, as when evaluating a model run under
     `torch.autocast`.
@@ -1698,8 +1704,8 @@ def test_regression_metrics_float16_predictions(
         xp, device = np_compat, None
     else:
         xp, device = _array_api_for_tests(array_namespace, device_name)
-        if not hasattr(xp, "float16"):
-            pytest.skip(f"{array_namespace} has no float16")
+        if not hasattr(xp, y_pred_dtype):
+            pytest.skip(f"{array_namespace} has no {y_pred_dtype}")
         if name == "mean_poisson_deviance" and sp_version < parse_version("1.14.0"):
             pytest.skip("`xlogy` supports the array API as of scipy 1.14.0")
 
@@ -1707,7 +1713,7 @@ def test_regression_metrics_float16_predictions(
     rng = np.random.default_rng(0)
     # The values fit in float16 (max 65504), but not their squares or their sum.
     y_true = rng.uniform(20_000, 60_000, size=1000).astype(y_true_dtype)
-    y_pred = (y_true * rng.uniform(0.5, 1, size=1000)).astype(np.float16)
+    y_pred = (y_true * rng.uniform(0.5, 1, size=1000)).astype(y_pred_dtype)
     if name not in METRICS_REQUIRE_POSITIVE_Y | METRICS_WITH_LOG1P_Y:
         # With opposite signs, most of the differences don't fit in float16 either.
         y_pred = -y_pred
@@ -1720,7 +1726,10 @@ def test_regression_metrics_float16_predictions(
 
         if name in MULTIOUTPUT_METRICS:
             raw_values = metric(y_true, y_pred, multioutput="raw_values")
-            assert raw_values.dtype == xp.float32
+            if y_pred_dtype == "float16":
+                assert raw_values.dtype == xp.float32
+            else:
+                assert raw_values.dtype == xp.asarray(0.0, device=device).dtype
 
 
 @pytest.mark.parametrize(
