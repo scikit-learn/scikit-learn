@@ -180,11 +180,11 @@ method and in :func:`~metrics.make_scorer`'s `set_score_request()` method. Both
 Note that in this example, :func:`~model_selection.cross_validate` routes ``my_weights``
 to both the scorer and :class:`~linear_model.LogisticRegressionCV`.
 
-If we would pass `sample_weight` in the params of
-:func:`~model_selection.cross_validate`, but not specify the requests on all the
-components than can consume it, :class:`~exceptions.UnsetMetadataPassedError` raises,
-hinting that we need to explicitly set where to route it. For example, omitting
-`set_fit_request` on :class:`~linear_model.LogisticRegressionCV` raises::
+If we pass `sample_weight` in the params of :func:`~model_selection.cross_validate`, but
+not specify the requests on all the components than can consume it,
+:class:`~exceptions.UnsetMetadataPassedError` raises, hinting that we need to explicitly
+set where to route it. For example, omitting `set_fit_request` on
+:class:`~linear_model.LogisticRegressionCV` raises::
 
     >>> lr = LogisticRegressionCV(alphas=10, cv=GroupKFold(), scoring=weighted_acc)
     >>> try:
