@@ -1,3 +1,3 @@
 - :class:`preprocessing.SplineTransformer` with `handle_missing="zeros"` now raises an
-  error on infinite values, instead of only accepting missing values as documented.
+  error on infinite values. They were accepted and could give infinite or NaN outputs.
   By :user:`Arthur Lacote <cakedev0>`.
