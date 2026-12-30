@@ -103,7 +103,6 @@ def test_initialize_variants():
         assert_almost_equal(evl[ref != 0], ref[ref != 0])
 
 
-@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 # ignore UserWarning raised when both solver='mu' and init='nndsvd'
 @pytest.mark.filterwarnings(
     r"ignore:The multiplicative update \('mu'\) solver cannot update zeros present in"
@@ -114,8 +113,11 @@ def test_initialize_variants():
     [[NMF, {"solver": "cd"}], [NMF, {"solver": "mu"}], [MiniBatchNMF, {}]],
 )
 @pytest.mark.parametrize("init", (None, "nndsvd", "nndsvda", "nndsvdar", "random"))
-@pytest.mark.parametrize("alpha_W", (0.0, 1.0))
-@pytest.mark.parametrize("alpha_H", (0.0, 1.0, "same"))
+# Do not regularize only one of W and H: the objective then has no minimizer, as
+# scaling down the penalized factor and scaling up the other always decreases it.
+@pytest.mark.parametrize(
+    "alpha_W, alpha_H", [(0.0, 0.0), (0.5, 1.0), (1.0, 0.5), (1.0, "same")]
+)
 def test_nmf_fit_nn_output(Estimator, solver, init, alpha_W, alpha_H):
     # Test that the decomposition does not contain negative values
     A = np.c_[5.0 - np.arange(1, 6), 5.0 + np.arange(1, 6)]
@@ -125,6 +127,7 @@ def test_nmf_fit_nn_output(Estimator, solver, init, alpha_W, alpha_H):
         alpha_W=alpha_W,
         alpha_H=alpha_H,
         random_state=0,
+        max_iter=1000,
         **solver,
     )
     transf = model.fit_transform(A)
