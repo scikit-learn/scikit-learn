@@ -12,6 +12,7 @@ from sklearn._config import config_context
 from sklearn.base import BaseEstimator, is_classifier
 from sklearn.datasets import make_classification, make_regression
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import Ridge, RidgeClassifier
 from sklearn.model_selection import cross_validate
 from sklearn.pipeline import FunctionTransformer, make_pipeline
@@ -22,7 +23,6 @@ from sklearn.utils._array_api import (
     _average,
     _convert_to_numpy,
     _count_nonzero,
-    _estimator_with_converted_arrays,
     _expit,
     _fill_diagonal,
     _interp,
@@ -191,6 +191,40 @@ def test_move_to_sparse():
             move_to(sparse1, numpy_array, xp=xp_torch, device=device_cpu)
         with pytest.raises(TypeError, match=msg):
             move_to(sparse1, None, xp=xp_torch, device=device_cpu)
+
+
+@pytest.mark.parametrize(
+    "array",
+    [
+        pytest.param(
+            numpy.ma.masked_array([1.0, 2.0], mask=[True, False]), id="masked array"
+        ),
+        pytest.param(numpy.float64(3.0), id="numpy scalar"),
+        pytest.param(
+            numpy.rec.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f8")]),
+            id="recarray",
+        ),
+    ],
+)
+def test_move_to_numpy_leaves_numpy_untouched(array):
+    """NumPy inputs are returned as-is when the target namespace is NumPy.
+
+    The general conversion path round trips through dlpack, which returns a plain
+    ``ndarray`` and so would drop the mask of a masked array, for example of
+    ``GridSearchCV.cv_results_["param_*"]`` moved with ``move_estimator_to``.
+    """
+    assert move_to(array, xp=np_compat, device="cpu") is array
+    assert move_to(array, xp=numpy, device=None) is array
+
+
+def test_move_to_numpy_leaves_numpy_untouched_mixed_inputs():
+    """NumPy inputs are returned as-is when mixed with `None` and sparse inputs."""
+    masked = numpy.ma.masked_array([1.0, 2.0], mask=[True, False])
+    X_sparse = sp.csr_matrix(numpy.eye(2))
+    out = move_to(masked, None, X_sparse, xp=numpy, device="cpu")
+    assert out[0] is masked
+    assert out[1] is None
+    assert out[2] is X_sparse
 
 
 def test_move_to_numpy_negative_strides_to_torch():
@@ -516,15 +550,8 @@ class SimpleEstimatorCustomLogic(BaseEstimator):
 
 
 @skip_if_array_api_compat_not_configured
-@pytest.mark.parametrize(
-    "array_namespace, converter",
-    [
-        ("torch", lambda array: array.cpu().numpy()),
-        ("array_api_strict", lambda array: numpy.asarray(array)),
-        ("cupy", lambda array: array.get()),
-    ],
-)
-def test_convert_estimator_to_ndarray(array_namespace, converter):
+@pytest.mark.parametrize("array_namespace", ["torch", "array_api_strict", "cupy"])
+def test_convert_estimator_to_ndarray(array_namespace):
     """Convert estimator attributes to ndarray."""
     xp = pytest.importorskip(array_namespace)
 
@@ -533,27 +560,8 @@ def test_convert_estimator_to_ndarray(array_namespace, converter):
         est = SimpleEstimator().fit(X)
         est.predict(X)
 
-        new_est = _estimator_with_converted_arrays(est, converter)
-        assert isinstance(new_est.X_, numpy.ndarray)
         new_est = move_estimator_to(est, numpy, device="cpu")
         assert isinstance(new_est.X_, numpy.ndarray)
-
-
-@skip_if_array_api_compat_not_configured
-def test_convert_estimator_with_custom_logic():
-    xp = pytest.importorskip("array_api_strict")
-
-    X_np = numpy.asarray([[1.3, 4.5]])
-    est = SimpleEstimator().fit(X_np)
-
-    new_est = _estimator_with_converted_arrays(est, lambda array: xp.asarray(array))
-    assert hasattr(new_est.X_, "__array_namespace__")
-    with config_context(array_api_dispatch=True):
-        new_est = move_estimator_to(est, xp, device=None)
-
-        assert get_namespace(new_est.X_)[0] == xp
-        assert get_namespace(new_est.X_dict_["X"])[0] == xp
-        assert get_namespace(new_est.X_list_[0])[0] == xp
 
 
 @skip_if_array_api_compat_not_configured
@@ -585,6 +593,66 @@ def test_convert_estimator_to_array_api_strict():
 
         assert get_namespace(new_est.X_)[0] == xp
         assert get_namespace(new_est.X_dict_["X"])[0] == xp
+        assert get_namespace(new_est.X_list_[0])[0] == xp
+
+
+def test_move_estimator_to_raises_on_unfitted():
+    # Check that move_estimator_to raises if an unfitted estimator is passed.
+    xp = pytest.importorskip("array_api_strict")
+    with pytest.raises(NotFittedError, match="SimpleEstimator instance is not fitted"):
+        move_estimator_to(SimpleEstimator(), xp, device=None)
+
+
+@skip_if_array_api_compat_not_configured
+def test_move_estimator_to_converts_fitted_attributes():
+    """Check that `move_estimator_to` converts fitted attributes, including in
+    nested estimators stored in constructor parameters, while leaving
+    constructor parameter arrays unchanged.
+    """
+    xp = pytest.importorskip("array_api_strict")
+
+    class InnerEstimator(BaseEstimator):
+        def __init__(self, *, alpha=None):
+            self.alpha = alpha
+
+        def fit(self, X, y=None):
+            self.X_ = X
+            return self
+
+    class EstimatorWithTransformers(BaseEstimator):
+        def __init__(self, *, alpha=None, transformers=None):
+            self.alpha = alpha
+            self.transformers = transformers
+
+        def fit(self, X, y=None):
+            self.X_ = X
+            self.transformers = [
+                (name, est.fit(X, y), cols) for name, est, cols in self.transformers
+            ]
+            return self
+
+    X_np = numpy.asarray([[1.3, 4.5]])
+    alpha_outer = numpy.asarray([1.0, 2.0])
+    alpha_inner = numpy.asarray([3.0, 4.0])
+    cols = numpy.asarray([0, 1])
+
+    est = EstimatorWithTransformers(
+        alpha=alpha_outer,
+        transformers=[("inner", InnerEstimator(alpha=alpha_inner), cols)],
+    ).fit(X_np)
+
+    with config_context(array_api_dispatch=True):
+        moved_est = move_estimator_to(est, xp, device=None)
+
+        # Fitted attributes of the outer and nested estimators are moved:
+        assert get_namespace(moved_est.X_)[0] == xp
+        moved_inner = moved_est.transformers[0][1]
+        assert get_namespace(moved_inner.X_)[0] == xp
+
+        # Array constructor parameters stay NumPy:
+        assert isinstance(moved_est.alpha, numpy.ndarray)
+        assert isinstance(moved_est.transformers[0][2], numpy.ndarray)
+        assert isinstance(moved_inner.alpha, numpy.ndarray)
 
 
 @skip_if_array_api_compat_not_configured

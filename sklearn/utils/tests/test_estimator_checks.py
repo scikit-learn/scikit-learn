@@ -9,6 +9,7 @@ import unittest
 import warnings
 from inspect import isgenerator
 from numbers import Integral, Real
+from threading import Lock
 
 import joblib
 import numpy as np
@@ -1810,3 +1811,28 @@ def test_estimator_internal_state_unchanged_by_inference():
         check_estimator_internal_state_unchanged_by_inference(
             "test", ChangesHarderToCatch(np.array([0]))
         )
+
+
+class EstWithUnpickleableAttribute(ClassifierMixin, BaseEstimator):
+    def fit(self, X, y):
+        self.classes_ = np.unique(y)
+        self._handle = Lock()  # stand-in for a native resource/unpicklable thing
+        return self
+
+    def predict(self, X):
+        return np.full(len(X), self.classes_[0])
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state.pop("_handle")
+        return state
+
+
+def test_estimator_internal_state_unchanged_by_inference_unpickleable_attribute():
+    """Unpickleable attributes don't cause a blowup.
+
+    Non-regression test for #35592
+    """
+    check_estimator_internal_state_unchanged_by_inference(
+        "test", EstWithUnpickleableAttribute()
+    )

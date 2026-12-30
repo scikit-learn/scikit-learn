@@ -1,3 +1,0 @@
-- :func:`sklearn.metrics.roc_auc_score` and :func:`sklearn.metrics.auc`
-  now support array API compatible inputs.
-  By :user:`Virgil Chan <virchan>`.

@@ -38,5 +38,5 @@ dependencies:
   - sphinx-design
   - pydata-sphinx-theme
   - towncrier
-  - jupyterlite-sphinx
+  - jupyterlite-sphinx<0.23
   - jupyterlite-pyodide-kernel

@@ -446,7 +446,7 @@ It stops if the duality gap is smaller than the provided tolerance `tol`.
 
   the stopping criterion is
 
-  .. math:: \text{tol} \frac{||y||_2^2}{n_{\text{samples}}} \leq G(w, cr)\,.
+  .. math:: G(w, cr) \leq \text{tol} \frac{||y||_2^2}{n_{\text{samples}}}\,.
 
 A clever method to speedup the coordinate descent algorithm is to screen features. The
 idea is to identify and exclude features with solution :math:`w_j = 0` as early as
@@ -953,48 +953,58 @@ previously chosen dictionary elements.
 Bayesian Regression
 ===================
 
-Bayesian regression techniques can be used to include regularization
-parameters in the estimation procedure: the regularization parameter is
-not set in a hard sense but tuned to the data at hand.
+Bayesian regression techniques place the linear model in a probabilistic framework:
+the coefficients as well as the amount of regularization are treated as random
+variables. This has two practical consequences. First, the regularization is not set
+manually, but is estimated from the training data itself, without the need for
+cross-validation. Second, predictions come with a measure of uncertainty.
 
-This can be done by introducing `uninformative priors
-<https://en.wikipedia.org/wiki/Non-informative_prior#Uninformative_priors>`__
-over the hyper parameters of the model.
-The :math:`\ell_{2}` regularization used in :ref:`ridge_regression` is
-equivalent to finding a maximum a posteriori estimation under a Gaussian prior
-over the coefficients :math:`w` with precision :math:`\lambda^{-1}`.
-Instead of setting `\lambda` manually, it is possible to treat it as a random
-variable to be estimated from the data.
+To obtain a fully probabilistic model, the output :math:`y` is assumed to be Gaussian
+distributed with mean :math:`X w`:
 
-To obtain a fully probabilistic model, the output :math:`y` is assumed
-to be Gaussian distributed around :math:`X w`:
+.. math::  p(y|X,w,\alpha) = \mathcal{N}(y|X w,\alpha^{-1}\mathbf{I})
 
-.. math::  p(y|X,w,\alpha) = \mathcal{N}(y|X w,\alpha^{-1})
+where :math:`\alpha` is the precision (inverse variance) of the noise. In addition, a
+Gaussian prior distribution with mean zero and precision :math:`\lambda` is put on the
+coefficients :math:`w`. Together, :math:`\alpha` and :math:`\lambda` determine the
+amount of regularization. They are given `uninformative priors
+<https://en.wikipedia.org/wiki/Non-informative_prior#Uninformative_priors>`__ and are
+estimated from the data by maximizing the *marginal likelihood*, that is, the likelihood
+after integrating out the coefficients :math:`w`. This procedure is also known as
+empirical Bayes, type II maximum likelihood or evidence approximation.
 
-where :math:`\alpha` is again treated as a random variable that is to be
-estimated from the data.
+.. note::
 
-The advantages of Bayesian Regression are:
+  The estimators in this section use the names ``alpha`` and ``lambda`` differently
+  than the other linear models. Here, ``alpha_`` is the estimated precision of the noise
+  and ``lambda_`` the estimated precision of the coefficients, whereas the parameter
+  ``alpha`` of, for instance, :class:`Ridge` is the penalty strength.
 
-- It adapts to the data at hand.
+The advantages of Bayesian regression are:
 
-- It can be used to include regularization parameters in the
-  estimation procedure.
+- The regularization is adapted to the data at hand as part of the fit. All of
+  the training data is used for it, no data needs to be held out.
+
+- The model provides a predictive distribution and not only a point prediction: the
+  standard deviation of the prediction is returned by ``predict(X, return_std=True)``.
 
 The disadvantages of Bayesian regression include:
 
-- Inference of the model can be time consuming.
+- The fit is iterative and can be time consuming. This holds in particular for
+  :ref:`automatic_relevance_determination`, which needs to invert a matrix at every
+  iteration.
+
+- The estimated regularization and, in particular, the predictive uncertainty rely
+  on the model assumptions, e.g. Gaussian noise with the same variance for all
+  samples.
 
 .. dropdown:: References
 
-  * A good introduction to Bayesian methods is given in `C. Bishop: Pattern
-    Recognition and Machine Learning
-    <https://www.microsoft.com/en-us/research/wp-content/uploads/2006/01/Bishop-Pattern-Recognition-and-Machine-Learning-2006.pdf>`__.
+  A good introduction to Bayesian methods is given in the following book, see in
+  particular Sections 3.3 and 3.5 for Bayesian linear regression.
 
-  * Original Algorithm is detailed in the book `Bayesian learning for neural
-    networks
-    <https://citeseerx.ist.psu.edu/document?repid=rep1&type=pdf&doi=db869fa192a3222ae4f2d766674a378e47013b1b>`__
-    by Radford M. Neal.
+  * `C. Bishop: Pattern Recognition and Machine Learning, 2006
+    <https://www.microsoft.com/en-us/research/wp-content/uploads/2006/01/Bishop-Pattern-Recognition-and-Machine-Learning-2006.pdf>`__.
 
 .. _bayesian_ridge_regression:
 
@@ -1003,32 +1013,36 @@ Bayesian Ridge Regression
 
 :class:`BayesianRidge` estimates a probabilistic model of the
 regression problem as described above.
-The prior for the coefficient :math:`w` is given by a spherical Gaussian:
+The prior for the coefficients :math:`w` is given by a spherical Gaussian:
 
 .. math:: p(w|\lambda) =
-    \mathcal{N}(w|0,\lambda^{-1}\mathbf{I}_{p})
+    \mathcal{N}(w|0,\lambda^{-1}\mathbf{I})
 
 The priors over :math:`\alpha` and :math:`\lambda` are chosen to be `gamma
 distributions <https://en.wikipedia.org/wiki/Gamma_distribution>`__, the
-conjugate prior for the precision of the Gaussian. The resulting model is
-called *Bayesian Ridge Regression*, and is similar to the classical
-:class:`Ridge`.
+conjugate prior for the precision of the Gaussian.
 
-The parameters :math:`w`, :math:`\alpha` and :math:`\lambda` are estimated
-jointly during the fit of the model, the regularization parameters
-:math:`\alpha` and :math:`\lambda` being estimated by maximizing the
-*log marginal likelihood*. The scikit-learn implementation
+The resulting model is called *Bayesian Ridge Regression* because the
+:math:`\ell_2` penalty of :ref:`ridge_regression` corresponds to this spherical Gaussian
+prior: the fitted ``coef_`` equals the one of :class:`Ridge` with penalty
+``alpha=lambda_ / alpha_``, where the attributes ``alpha_`` and ``lambda_`` are the
+estimated precisions of :class:`BayesianRidge`.
+
+During the fit, :math:`\alpha` and :math:`\lambda` are estimated by maximizing the
+*log marginal likelihood*, and ``coef_`` is the corresponding posterior mean of
+:math:`w`. The scikit-learn implementation
 is based on the algorithm described in Appendix A of (Tipping, 2001)
 where the update of the parameters :math:`\alpha` and :math:`\lambda` is done
-as suggested in (MacKay, 1992). The initial value of the maximization procedure
+as suggested in (MacKay, 1992). The initial values of the maximization procedure
 can be set with the hyperparameters ``alpha_init`` and ``lambda_init``.
 
 There are four more hyperparameters, :math:`\alpha_1`, :math:`\alpha_2`,
-:math:`\lambda_1` and :math:`\lambda_2` of the gamma prior distributions over
-:math:`\alpha` and :math:`\lambda`. These are usually chosen to be
-*non-informative*. By default :math:`\alpha_1 = \alpha_2 =  \lambda_1 = \lambda_2 = 10^{-6}`.
+:math:`\lambda_1` and :math:`\lambda_2`, the shape and rate parameters of the gamma
+prior distributions over :math:`\alpha` and :math:`\lambda`, respectively. These are
+usually chosen to be *non-informative*. By default
+:math:`\alpha_1 = \alpha_2 = \lambda_1 = \lambda_2 = 10^{-6}`.
 
-Bayesian Ridge Regression is used for regression::
+:class:`BayesianRidge` is used as follows::
 
     >>> from sklearn.linear_model import BayesianRidge
     >>> X = [[0., 0.], [1., 1.], [2., 2.], [3., 3.]]
@@ -1047,7 +1061,7 @@ The coefficients :math:`w` of the model can be accessed::
     >>> reg.coef_
     array([0.49999993, 0.49999993])
 
-Due to the Bayesian framework, the weights found are slightly different from the
+Due to the regularization, the coefficients are slightly different from the
 ones found by :ref:`ordinary_least_squares`. However, Bayesian Ridge Regression
 is more robust to ill-posed problems.
 
@@ -1055,91 +1069,206 @@ is more robust to ill-posed problems.
 
 * :ref:`sphx_glr_auto_examples_linear_model_plot_bayesian_ridge_curvefit.py`
 
+.. dropdown:: Mathematical details
+
+  To simplify the math, we assume here no intercept, and ``y`` and ``X`` are mean
+  centered.
+
+  For given precisions :math:`\alpha` and :math:`\lambda`, the posterior distribution
+  of the coefficients is Gaussian, :math:`p(w|X, y, \alpha, \lambda) =
+  \mathcal{N}(w|\mu, \Sigma)`, with
+
+  .. math::
+    \Sigma &= (\lambda \mathbf{I} + \alpha X^T X)^{-1} \\
+    \mu &= \alpha \Sigma X^T y
+
+  After the fit, the mean :math:`\mu` is available as ``coef_`` and :math:`\Sigma` as
+  ``sigma_``.
+
+  The objective function to maximize with respect to :math:`\alpha` and
+  :math:`\lambda` is, up to a constant, the log marginal likelihood including the
+  contribution of the gamma priors:
+
+  .. math::
+    \mathcal{L}(\alpha, \lambda) = & \frac{1}{2} \left(
+      n_{\text{samples}} \log \alpha + n_{\text{features}} \log \lambda
+      - \alpha ||X \mu - y||_2^2 - \lambda ||\mu||_2^2 + \log \det \Sigma
+      \right) \\
+      & + \alpha_1 \log \alpha - \alpha_2 \alpha
+        + \lambda_1 \log \lambda - \lambda_2 \lambda
+
+  Its value at each iteration is stored in the attribute ``scores_`` if
+  ``compute_score=True``. Each iteration first computes :math:`\mu` for the current
+  values of :math:`\alpha` and :math:`\lambda` and then updates
+
+  .. math::
+    \gamma &= n_{\text{features}} - \lambda \operatorname{tr}(\Sigma) \\
+    \lambda &= \frac{\gamma + 2 \lambda_1}{||\mu||_2^2 + 2 \lambda_2} \\
+    \alpha &= \frac{n_{\text{samples}} - \gamma + 2 \alpha_1}
+                   {||X \mu - y||_2^2 + 2 \alpha_2}
+
+  Here, :math:`\alpha_1`, :math:`\alpha_2`, :math:`\lambda_1` and :math:`\lambda_2`
+  denote the hyperparameters ``alpha_1``, ``alpha_2``, ``lambda_1`` and ``lambda_2``.
+  The quantity :math:`\gamma`, with :math:`0 \leq \gamma \leq n_{\text{features}}`, can
+  be interpreted as the effective number of coefficients that are determined by the
+  data. The iteration stops once the change of the coefficients is smaller than
+  ``tol``.
+
+  For a new sample :math:`x`, the predictive distribution is Gaussian with mean
+  :math:`x^T \mu` and variance
+
+  .. math:: \sigma^2(x) = \frac{1}{\alpha} + x^T \Sigma x
+
+  The first term is the estimated variance of the noise, the second one stems from the
+  uncertainty of the coefficients. ``predict(X, return_std=True)`` returns
+  :math:`\sigma(x)` as second output.
+
 .. dropdown:: References
 
-  * Section 3.3 in Christopher M. Bishop: Pattern Recognition and Machine Learning, 2006
+  The algorithm is based on the first two references. For an introduction, see
+  Sections 3.3 (Bayesian linear regression) and 3.5 (evidence approximation) of the
+  third one.
 
-  * David J. C. MacKay, `Bayesian Interpolation <https://citeseerx.ist.psu.edu/doc_view/pid/b14c7cc3686e82ba40653c6dff178356a33e5e2c>`_, 1992.
+  * :doi:`MacKay, D. J. C. (1992). Bayesian Interpolation.
+    Neural Computation, 4(3), 415-447. <10.1162/neco.1992.4.3.415>`
 
-  * Michael E. Tipping, `Sparse Bayesian Learning and the Relevance Vector Machine <https://www.jmlr.org/papers/volume1/tipping01a/tipping01a.pdf>`_, 2001.
+  * Tipping, M. E. (2001). `Sparse Bayesian Learning and the Relevance Vector Machine
+    <https://www.jmlr.org/papers/volume1/tipping01a/tipping01a.pdf>`_.
+    Journal of Machine Learning Research, 1, 211-244.
+
+  * Bishop, C. M. (2006). Pattern Recognition and Machine Learning. Springer.
 
 .. _automatic_relevance_determination:
 
 Automatic Relevance Determination - ARD
 ---------------------------------------
 
-The Automatic Relevance Determination (as being implemented in
-:class:`ARDRegression`) is a kind of linear model which is very similar to the
-`Bayesian Ridge Regression`_, but that leads to sparser coefficients :math:`w`
-[1]_ [2]_.
+Automatic Relevance Determination, implemented in :class:`ARDRegression`, is very
+similar to `Bayesian Ridge Regression`_, but leads to sparser coefficients :math:`w`.
 
-:class:`ARDRegression` poses a different prior over :math:`w`: it drops
-the spherical Gaussian distribution for a centered elliptic Gaussian
-distribution. This means each coefficient :math:`w_{i}` can itself be drawn from
-a Gaussian distribution, centered on zero and with a precision
-:math:`\lambda_{i}`:
+:class:`ARDRegression` poses a different prior over :math:`w`: it replaces the
+spherical Gaussian distribution by a centered elliptic one, in which each coefficient
+:math:`w_{i}` has its own precision :math:`\lambda_{i}`:
 
 .. math:: p(w|\lambda) = \mathcal{N}(w|0,A^{-1})
 
-with :math:`A` being a positive definite diagonal matrix and
-:math:`\text{diag}(A) = \lambda = \{\lambda_{1},...,\lambda_{p}\}`.
+with :math:`A` being a positive definite diagonal matrix with the precisions
+:math:`\lambda_{i}` on its diagonal. The prior over all :math:`\lambda_i` is chosen to
+be the same gamma distribution given by the hyperparameters ``lambda_1`` and
+``lambda_2``.
 
-In contrast to the `Bayesian Ridge Regression`_, each coordinate of
-:math:`w_{i}` has its own standard deviation :math:`\frac{1}{\lambda_i}`. The
-prior over all :math:`\lambda_i` is chosen to be the same gamma distribution
-given by the hyperparameters :math:`\lambda_1` and :math:`\lambda_2`.
+Sparsity arises because, when maximizing the marginal likelihood, the precisions
+:math:`\lambda_i` of features that do not help to explain the target grow very large.
+This forces the corresponding coefficients towards zero. In :class:`ARDRegression`,
+features whose precision exceeds ``threshold_lambda`` are removed from the model and
+their coefficients are set exactly to zero. Similar to
+`Bayesian Ridge Regression`_, the standard deviation of the predictions is available
+via ``predict(X, return_std=True)``.
 
 ARD is also known in the literature as *Sparse Bayesian Learning* and *Relevance
-Vector Machine* [3]_ [4]_.
+Vector Machine*.
 
-See :ref:`sphx_glr_auto_examples_linear_model_plot_ard.py` for a worked-out comparison between ARD and `Bayesian Ridge Regression`_.
+.. rubric:: Examples
 
-See :ref:`sphx_glr_auto_examples_linear_model_plot_lasso_and_elasticnet.py` for a comparison between various methods - Lasso, ARD and ElasticNet - on correlated data.
+* :ref:`sphx_glr_auto_examples_linear_model_plot_ard.py` for a worked-out comparison
+  between ARD and `Bayesian Ridge Regression`_.
+* :ref:`sphx_glr_auto_examples_linear_model_plot_lasso_and_elasticnet.py` for a
+  comparison between various methods - Lasso, ARD and ElasticNet - on correlated data.
 
-.. rubric:: References
+.. dropdown:: Mathematical details
 
-.. [1] Christopher M. Bishop: Pattern Recognition and Machine Learning, Chapter 7.2.1
+  To simplify the math, we assume here no intercept, and ``y`` and ``X`` are mean
+  centered.
 
-.. [2] David Wipf and Srikantan Nagarajan: `A New View of Automatic Relevance Determination <https://papers.nips.cc/paper/3372-a-new-view-of-automatic-relevance-determination.pdf>`_
+  The posterior distribution of the coefficients is Gaussian with
 
-.. [3] Michael E. Tipping: `Sparse Bayesian Learning and the Relevance Vector Machine <https://www.jmlr.org/papers/volume1/tipping01a/tipping01a.pdf>`_
+  .. math::
+    \Sigma &= (A + \alpha X^T X)^{-1} \\
+    \mu &= \alpha \Sigma X^T y
 
-.. [4] Tristan Fletcher: `Relevance Vector Machines Explained <https://citeseerx.ist.psu.edu/document?repid=rep1&type=pdf&doi=3dc9d625404fdfef6eaccc3babddefe4c176abd4>`_
+  restricted to the features that are still part of the model. Each iteration
+  computes :math:`\Sigma` and :math:`\mu` for the current values of :math:`\alpha` and
+  :math:`\lambda_i` and then updates
+
+  .. math::
+    \gamma_i &= 1 - \lambda_i \Sigma_{ii} \\
+    \lambda_i &= \frac{\gamma_i + 2 \lambda_1}{\mu_i^2 + 2 \lambda_2} \\
+    \alpha &= \frac{n_{\text{samples}} - \sum_i \gamma_i + 2 \alpha_1}
+                   {||X \mu - y||_2^2 + 2 \alpha_2}
+
+  Here, :math:`\lambda_1` and :math:`\lambda_2` in the update of :math:`\lambda_i`
+  denote the hyperparameters ``lambda_1`` and ``lambda_2``.
+  Afterwards, features with :math:`\lambda_i \geq \text{threshold_lambda}` are removed.
+  Note that every iteration requires the inversion of a square matrix of size at most
+  ``min(n_samples, n_features)``.
+
+.. dropdown:: References
+
+  The first reference is one of the original works on the ARD prior and discusses it
+  in the context of neural networks. The second one introduces the algorithm under the
+  name relevance vector machine, the third one is a tutorial on it. The fourth one gives
+  a textbook treatment in Sections 7.2.1 and 7.2.2. The last one relates ARD to maximum
+  a posteriori estimation with sparsity-inducing penalties like the Lasso.
+
+  * :doi:`Neal, R. M. (1996). Bayesian Learning for Neural Networks.
+    Lecture Notes in Statistics. Springer New York. <10.1007/978-1-4612-0745-0>`
+
+  * Tipping, M. E. (2001). `Sparse Bayesian Learning and the Relevance Vector Machine
+    <https://www.jmlr.org/papers/volume1/tipping01a/tipping01a.pdf>`_.
+    Journal of Machine Learning Research, 1, 211-244.
+
+  * Fletcher, T. (2010). `Relevance Vector Machines Explained
+    <https://citeseerx.ist.psu.edu/document?repid=rep1&type=pdf&doi=3dc9d625404fdfef6eaccc3babddefe4c176abd4>`_.
+
+  * Bishop, C. M. (2006). Pattern Recognition and Machine Learning. Springer.
+
+  * Wipf, D. and Nagarajan, S. (2007). `A New View of Automatic Relevance Determination
+    <https://papers.nips.cc/paper/3372-a-new-view-of-automatic-relevance-determination.pdf>`_.
+    Advances in Neural Information Processing Systems 20.
 
 .. _Logistic_regression:
 
 Logistic regression
 ===================
 
-The logistic regression is implemented in :class:`LogisticRegression`. Despite
-its name, it is implemented as a linear model for classification rather than
-regression in terms of the scikit-learn/ML nomenclature. The logistic
-regression is also known in the literature as logit regression,
-maximum-entropy classification (MaxEnt) or the log-linear classifier. In this
-model, the probabilities describing the possible outcomes of a single trial
-are modeled using a `logistic function
-<https://en.wikipedia.org/wiki/Logistic_function>`_.
+:class:`LogisticRegression` is, despite its name, a linear model for classification
+and not for regression, at least in terms of scikit-learn/machine-learning
+nomenclature. It is also known as logit regression, maximum-entropy classification
+(MaxEnt) or log-linear classifier. The model predicts the probability of each class by
+passing the linear predictor, :math:`Xw`, through the `logistic function
+<https://en.wikipedia.org/wiki/Logistic_function>`_, which takes the role of the
+inverse link or response function :math:`h`. It can handle :term:`binary` as well as
+:term:`multiclass` (multinomial) targets::
 
-This implementation can fit binary, One-vs-Rest, or multinomial logistic
-regression with optional :math:`\ell_1`, :math:`\ell_2` or Elastic-Net
-regularization.
+    >>> from sklearn.linear_model import LogisticRegression
+    >>> X = [[0.], [1.], [2.], [3.]]
+    >>> y = [0, 0, 1, 1]
+    >>> clf = LogisticRegression().fit(X, y)
+    >>> clf.predict([[1.], [2.5]])
+    array([0, 1])
+    >>> clf.predict_proba([[2.5]]).round(2)
+    array([[0.28, 0.72]])
+
+The coefficients are estimated by minimizing the :ref:`log loss <log_loss>` with an
+optional :math:`\ell_1`, :math:`\ell_2` or Elastic-Net penalty. The strength of the
+penalty is set by ``alpha`` and the mixing of :math:`\ell_1` and :math:`\ell_2` via
+the ``l1_ratio``.
 
 .. note:: **Regularization**
 
-    Regularization is applied by default, which is common in machine
-    learning but not in statistics. Another advantage of regularization is
-    that it improves numerical stability. No regularization amounts to
-    setting `alpha` to zero.
+  Regularization is applied by default, via ``alpha=1``, which is common in machine
+  learning but not in statistics. Another advantage of regularization is that it
+  improves numerical stability. No regularization amounts to setting ``alpha=0``.
 
-.. note:: **Logistic Regression as a special case of the Generalized Linear Models (GLM)**
-
-    Logistic regression is a special case of
-    :ref:`generalized_linear_models` with a Binomial / Bernoulli conditional
-    distribution and a Logit link. The numerical output of the logistic
-    regression, which is the predicted probability, can be used as a classifier
-    by applying a threshold (by default 0.5) to it. This is how it is
-    implemented in scikit-learn, so it expects a categorical target, making
-    the Logistic Regression a classifier.
+Logistic regression is a special case of the :ref:`generalized_linear_models` with a
+logit link and a Bernoulli conditional distribution, i.e. a Binomial distribution with
+a single trial. For multiclass targets, the latter generalizes to the Categorical
+distribution, i.e. a Multinomial distribution with a single trial.
+What makes it a classifier in scikit-learn is that it expects a categorical
+target and that ``predict`` returns the most probable class. In the binary
+case, this amounts to applying a threshold of 0.5 to the predicted probability, which
+maximizes the expected accuracy and thereby treats false positives and false negatives
+as equally costly. For other choices of the threshold, see :ref:`threshold_tuning`.
 
 .. rubric:: Examples
 
@@ -1155,284 +1284,255 @@ Binary Case
 
 For notational ease, we assume that the target :math:`y_i` takes values in the
 set :math:`\{0, 1\}` for data point :math:`i`.
-Once fitted, the :meth:`~sklearn.linear_model.LogisticRegression.predict_proba`
-method of :class:`~sklearn.linear_model.LogisticRegression` predicts
+Once fitted, :meth:`~sklearn.linear_model.LogisticRegression.predict_proba` predicts
 the probability of the positive class :math:`P(y_i=1|X_i)` as
 
 .. math:: \hat{p}(X_i) = \operatorname{expit}(X_i w) = \frac{1}{1 + \exp(-X_i w)}.
 
-
-As an optimization problem, binary
-class logistic regression with regularization term :math:`r(w)` minimizes the
-following objective function:
+The objective function to minimize is the penalized log loss:
 
 .. math::
     :name: regularized-logistic-loss
 
-    \min_{w} \frac{1}{S}\sum_{i=1}^n s_i
+    \min_{w} \frac{1}{S}\sum_{i=1}^{n_{\text{samples}}} s_i
     \left(-y_i \log(\hat{p}(X_i)) - (1 - y_i) \log(1 - \hat{p}(X_i))\right)
-    + \frac{\alpha}{S} r(w)\,,
+    + \frac{\alpha}{S} \left(\rho ||w||_1 + \frac{1 - \rho}{2} ||w||_2^2\right)
 
-where :math:`{s_i}` corresponds to the weights assigned by the user to a
-specific training sample (the vector :math:`s` is formed by element-wise
-multiplication of the class weights and sample weights),
-and the sum :math:`S = \sum_{i=1}^n s_i`. For `sample_weight=None` (and no
-class weights), we have :math:`s_i=1` and :math:`S = n_{\text{samples}}`.
+Here, :math:`\rho=\text{l1_ratio}` gives a pure :math:`\ell_2` penalty for
+:math:`\rho=0` (the default), a pure :math:`\ell_1` penalty for :math:`\rho=1` and an
+Elastic-Net penalty in between. As always, the intercept is not penalized.
+The :math:`s_i` are the weights of the training samples, i.e. the product of
+``sample_weight`` and the weights resulting from ``class_weight``, and
+:math:`S = \sum_i s_i` is their sum. Without weights, :math:`s_i=1` and
+:math:`S = n_{\text{samples}}`.
 
-We currently provide four choices for the regularization or penalty term :math:`r(w)`
-via the arguments `alpha` and `l1_ratio`:
+.. note::
 
-+-------------------------------+-------------------------------------------------+
-| penalty                       | :math:`r(w)`                                    |
-+===============================+=================================================+
-| none (`alpha=0`)              | :math:`0`                                       |
-+-------------------------------+-------------------------------------------------+
-| :math:`\ell_1` (`l1_ratio=1`) | :math:`\|w\|_1`                                 |
-+-------------------------------+-------------------------------------------------+
-| :math:`\ell_2` (`l1_ratio=0`) | :math:`\frac{1}{2}\|w\|_2^2 = \frac{1}{2}w^T w` |
-+-------------------------------+-------------------------------------------------+
-| ElasticNet (`0<l1_ratio<1`)   | :math:`\frac{1 - \rho}{2}w^T w + \rho \|w\|_1`  |
-+-------------------------------+-------------------------------------------------+
+  The penalty is scaled by :math:`1/S` relative to the average loss. This is the same
+  scaling behaviour of ``alpha`` with ``n_samples`` as for :class:`Ridge`, but a
+  different one than for :class:`Lasso`, :class:`ElasticNet` and the
+  :ref:`generalized_linear_models` like :class:`PoissonRegressor`, see the note in
+  :ref:`lasso`. As a consequence, the influence of the penalty diminishes for a fixed
+  ``alpha`` with growing ``n_samples``.
 
-For ElasticNet, :math:`\rho` (which corresponds to the `l1_ratio` parameter)
-controls the strength of :math:`\ell_1` regularization vs. :math:`\ell_2`
-regularization. Elastic-Net is equivalent to :math:`\ell_1` when
-:math:`\rho = 1` and equivalent to :math:`\ell_2` when :math:`\rho=0`.
+  This scaling has a Bayesian interpretation, similar to
+  :ref:`bayesian_ridge_regression`: with the :math:`\ell_2` penalty, the solution is
+  the maximum a posteriori estimate under a Normal prior on the coefficients with mean
+  zero and precision :math:`\alpha`, independent of ``n_samples``.
 
 Multinomial Case
 ----------------
 
-The binary case can be extended to :math:`K` classes leading to the multinomial
-logistic regression, see also `log-linear model
-<https://en.wikipedia.org/wiki/Multinomial_logistic_regression#As_a_log-linear_model>`_.
-
-.. note::
-   It is possible to parameterize a :math:`K`-class classification model
-   using only :math:`K-1` weight vectors, leaving one class probability fully
-   determined by the other class probabilities by leveraging the fact that all
-   class probabilities must sum to one. We deliberately choose to overparameterize the model
-   using :math:`K` weight vectors for ease of implementation and to preserve the
-   symmetrical inductive bias regarding ordering of classes, see [16]_. This effect becomes
-   especially important when using regularization. The choice of overparameterization can be
-   detrimental for unpenalized models since then the solution may not be unique, as shown in [16]_.
+For :math:`K \geq 3` classes, :class:`LogisticRegression` fits a multinomial logistic
+regression: there is one coefficient vector per class and the class probabilities are
+given by the softmax function. The softmax function is the multiclass generalization
+of the logistic function and maps the linear predictors of all classes to
+probabilities that sum to one. All classes are fit jointly by minimizing the
+(penalized) multinomial log loss, which is expected to give better calibrated
+probabilities than fitting one binary model per class
+(:class:`~sklearn.multiclass.OneVsRestClassifier`).
 
 .. dropdown:: Mathematical details
 
-  Let :math:`y_i \in \{1, \ldots, K\}` be the label (ordinal) encoded target variable for observation :math:`i`.
-  Instead of a single coefficient vector, we now have
-  a matrix of coefficients :math:`W` where each row vector :math:`W_k` corresponds to class
-  :math:`k`. We aim at predicting the class probabilities :math:`P(y_i=k|X_i)` via
-  :meth:`~sklearn.linear_model.LogisticRegression.predict_proba` as:
+  Let :math:`y_i \in \{1, \ldots, K\}` be the label encoded target variable for
+  observation :math:`i`. Instead of a single coefficient vector, we now have a matrix
+  of coefficients :math:`W` of shape ``(n_classes, n_features)`` where each row vector
+  :math:`W_k` corresponds to class :math:`k`, and :math:`X_i W_k` includes the
+  intercept of class :math:`k`. The class probabilities :math:`P(y_i=k|X_i)` are
+  predicted by :meth:`~sklearn.linear_model.LogisticRegression.predict_proba`
+  using the softmax function:
 
-  .. math:: \hat{p}_k(X_i) = \frac{\exp(X_i W_k + W_{0, k})}{\sum_{l=0}^{K-1} \exp(X_i W_l + W_{0, l})}.
+  .. math:: \hat{p}_k(X_i) = \frac{\exp(X_i W_k)}{\sum_{l=1}^{K} \exp(X_i W_l)}.
 
-  The objective for the optimization becomes
+  The objective function to minimize becomes
 
   .. math::
-    \min_W -\frac{1}{S}\sum_{i=1}^n \sum_{k=0}^{K-1} s_{ik} [y_i = k] \log(\hat{p}_k(X_i))
-    + \frac{\alpha}{S} r(W)\,,
+    \min_W -\frac{1}{S}\sum_{i=1}^{n_{\text{samples}}} s_i
+    \sum_{k=1}^{K} [y_i = k] \log(\hat{p}_k(X_i))
+    + \frac{\alpha}{S} \left(\rho ||W||_{1,1} + \frac{1 - \rho}{2} ||W||_{\text{Fro}}^2
+    \right)
 
-  where :math:`[P]` represents the Iverson bracket which evaluates to :math:`0`
-  if :math:`P` is false, otherwise it evaluates to :math:`1`.
+  where the Iverson bracket :math:`[y_i = k]` equals :math:`1` if :math:`y_i = k` and
+  :math:`0` otherwise, :math:`||W||_{1,1} = \sum_{kj} |W_{kj}|` is the sum of the
+  absolute values of all coefficients and
+  :math:`||W||_{\text{Fro}}^2 = \sum_{kj} W_{kj}^2` the sum of their squares. The
+  weights :math:`s_i` and their sum :math:`S` are the same as in the binary case.
 
-  Again, :math:`s_{ik}` are the weights assigned by the user (multiplication of sample
-  weights and class weights) with their sum :math:`S = \sum_{i=1}^n \sum_{k=0}^{K-1} s_{ik}`.
-  For `sample_weight=None` (and no class weights), we have :math:`s_i=1` and
-  :math:`S = n_{\text{samples}}`.
+  Note that :math:`K` classes could be modeled with only :math:`K-1` coefficient
+  vectors, because the class probabilities must sum to one. We deliberately choose
+  the overparameterized model with :math:`K` coefficient vectors, because it treats
+  all classes symmetrically, which is important in particular when a penalty is used,
+  see Simon et al. (2013) below. The downside is that the unpenalized parameters are
+  not unique: adding the same constant to the intercepts of all classes or, without
+  penalty (``alpha=0``), to the coefficients of a feature for all classes, does not
+  change the predicted probabilities. Starting from zero, which is the default
+  initialization, all solvers arrive at the symmetric solution, in which the
+  intercepts as well as the coefficients of each feature sum to zero over the classes.
+  This symmetry is, however, not always enforced, which matters for
+  ``warm_start=True``: ``"sag"`` and ``"saga"`` enforce neither, ``"lbfgs"`` and
+  ``"newton-cg"`` only the intercepts, and ``"newton-cholesky"``, ``"newton-cd-gram"``
+  and ``"newton-cd"`` both.
 
-  We currently provide four choices for the regularization or penalty term :math:`r(W)`
-  via the arguments `alpha` and `l1_ratio`, where :math:`m` is the number of features:
+  .. rubric:: References
 
-  +-------------------------------+----------------------------------------------------------------------------------+
-  | penalty                       | :math:`r(W)`                                                                     |
-  +===============================+==================================================================================+
-  | none (`alpha=0`)              | :math:`0`                                                                        |
-  +-------------------------------+----------------------------------------------------------------------------------+
-  | :math:`\ell_1` (`l1_ratio=1`) | :math:`\|W\|_{1,1} = \sum_{i=1}^m\sum_{j=1}^{K}|W_{i,j}|`                        |
-  +-------------------------------+----------------------------------------------------------------------------------+
-  | :math:`\ell_2` (`l1_ratio=0`) | :math:`\frac{1}{2}\|W\|_F^2 = \frac{1}{2}\sum_{i=1}^m\sum_{j=1}^{K} W_{i,j}^2`   |
-  +-------------------------------+----------------------------------------------------------------------------------+
-  | ElasticNet (`0<l1_ratio<1`)   | :math:`\frac{1 - \rho}{2}\|W\|_F^2 + \rho \|W\|_{1,1}`                           |
-  +-------------------------------+----------------------------------------------------------------------------------+
+  * Section 4.3.4 in Bishop, C. M. (2006). Pattern Recognition and Machine Learning.
+    Springer.
+
+  * :arxiv:`Simon, N., Friedman, J., & Hastie, T. (2013).
+    A Blockwise Descent Algorithm for Group-penalized Multiresponse and
+    Multinomial Regression. <1311.6529>`
+
+Setting the regularization parameter
+------------------------------------
+
+:class:`LogisticRegressionCV` implements logistic regression with built-in
+cross-validation to find the optimal ``alpha`` and ``l1_ratio`` among the candidates
+``alphas`` and ``l1_ratios`` according to ``scoring``. It is more efficient than a
+generic grid search because, for each ``l1_ratio``, the solvers are
+:term:`warm-started <warm_start>` along the path of ``alphas``. If you set ``alphas``
+manually, pass them in decreasing order: the most strongly penalized model, which is
+the easiest to fit, is then trained first.
+
+.. note:: **Feature selection with sparse logistic regression**
+
+  A logistic regression with :math:`\ell_1` penalty yields sparse models, and can
+  thus be used to perform feature selection, as detailed in
+  :ref:`l1_feature_selection`. For binary targets, without ``class_weight`` and with
+  ``l1_ratio=1``, all coefficients are zero for ``alpha`` larger than
+  ``1 / l1_min_c(X, y, loss="log")``, see :func:`sklearn.svm.l1_min_c`.
+
+.. note:: **P-value estimation**
+
+  It is possible to obtain the p-values and confidence intervals for
+  coefficients of models without penalty. The `statsmodels
+  package <https://pypi.org/project/statsmodels/>`_ natively supports this.
+  Within scikit-learn, one could use bootstrapping instead.
 
 .. _logistic_regression_solvers:
 
 Solvers
 -------
 
-The solvers implemented in the class :class:`LogisticRegression`
-are "lbfgs", "liblinear", "newton-cholesky", "newton-cd", "newton-cd-gram",
-"newton-cg", "sag" and "saga":
+The default ``solver="auto"`` picks a solver that suits the penalty: ``"lbfgs"`` for
+``l1_ratio=0``, otherwise ``"newton-cd-gram"`` if ``n_samples >= n_features`` and
+``"newton-cd"`` if not. The chosen solver is stored in the attribute ``solver_``.
+Apart from ``"sag"`` and ``"saga"``, the same solvers are available for the
+regressors of the :ref:`generalized_linear_models`, for which ``n_classes = 1``, in
+discussion below.
 
-The following table summarizes the penalties and multinomial multiclass supported by
-each solver:
+All solvers minimize the same objective function. They all support dense and sparse
+``X``, the multinomial loss and no penalty at all (``alpha=0``). They differ in the
+following points:
 
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-|                              |                       **Solvers**                                                                                                         |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| **Penalties**                | **'lbfgs'** | **'liblinear'** | **'newton-cholesky'** | **'newton-cd'** | **'newton-cd-gram'** | **'newton-cg'** | **'sag'** | **'saga'** |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| L2 penalty                   |     yes     |       yes       |     yes               |     yes         |     yes              |       yes       |    yes    |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| L1 penalty                   |     no      |       yes       |     no                |     yes         |     yes              |       no        |    no     |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| Elastic-Net (L1 + L2)        |     no      |       no        |     no                |     yes         |     yes              |       no        |    no     |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| No penalty                   |     yes     |       no        |     yes               |     yes         |     yes              |       yes       |    yes    |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| **Multiclass support**       |                                                                                                                                           |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| multinomial multiclass       |     yes     |       no        |     yes               |     yes         |     yes              |       yes       |    yes    |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| **Behaviors**                |                                                                                                                                           |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| Penalize the intercept (bad) |     no      |       yes       |     no                |     no          |     no               |       no        |    no     |    no      |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| Faster for large datasets    |     no      |       no        |     no                |     no          |     no               |       no        |    yes    |    yes     |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
-| Robust to unscaled datasets  |     yes     |       yes       |     yes               |     yes         |     yes              |       yes       |    no     |    no      |
-+------------------------------+-------------+-----------------+-----------------------+-----------------+----------------------+-----------------+-----------+------------+
+======================= ========= =================== ========= ================ ==================
+Solver                  Order     Penalties           Array API Computes Hessian Needs scaled ``X``
+======================= ========= =================== ========= ================ ==================
+``"lbfgs"``             quasi 2nd L2                  yes       no               no
+``"newton-cg"``         2nd       L2                  yes       no               no
+``"newton-cholesky"``   2nd       L2                  no        yes              no
+``"newton-cd-gram"``    2nd       L2, L1, Elastic-Net no        yes              no
+``"newton-cd"``         2nd       L2, L1, Elastic-Net no        no               no
+``"sag"``               1st       L2                  no        no               yes
+``"saga"``              1st       L2, L1, Elastic-Net no        no               yes
+======================= ========= =================== ========= ================ ==================
 
-The "lbfgs" solver is used by default for its robustness. For
-`n_samples >> n_features`, "newton-cholesky" is a good choice and can reach high
-precision (tiny `tol` values). With L1 or Elastic-Net penalty, "newton-cd-gram" is
-a good choice for `n_samples >> n_features`, while "newton-cd" is a good choice for
-`n_features > n_samples` (or both large).
-For large datasets the "saga" solver is usually faster (than "lbfgs"), in particular
-for low precision (high `tol`).
-For large dataset, you may also consider using :class:`SGDClassifier`
-with `loss="log_loss"`, which might be even faster but requires more tuning.
+The order states which derivatives of the objective function a solver uses: 1st order
+solvers use only gradients, 2nd order solvers, i.e. Newton methods, also use the
+Hessian matrix and quasi 2nd order solvers approximate the Hessian from gradients.
+For more details on the Array API support, see :ref:`array_api`.
 
-.. dropdown:: References
+Guidance on which solver to choose:
 
-  The following references explain some of the solvers.
+- ``"lbfgs"`` is a robust all-rounder with a small memory footprint. It can, however,
+  converge slowly on poorly scaled data or with one-hot encoded categorical features
+  with rare categories.
+- ``"newton-cholesky"`` is a very good choice for ``n_samples`` >>
+  ``n_features * n_classes`` and can reach high precision (tiny ``tol``).
+  With an :math:`\ell_1` or Elastic-Net penalty, the same holds for
+  ``"newton-cd-gram"``. As both explicitly compute the Hessian matrix, their memory
+  usage is quadratic in ``n_features * n_classes``. In addition, the time for the
+  Cholesky decomposition of ``"newton-cholesky"`` is cubic in ``n_features * n_classes``.
+- ``"newton-cd"`` and ``"newton-cg"`` take Newton steps without ever constructing the
+  Hessian matrix. This makes them good choices if ``n_features * n_classes`` is
+  large, for instance ``n_features > n_samples``, ``"newton-cd"`` for penalties with
+  ``l1_ratio > 0`` and ``"newton-cg"`` for ``l1_ratio = 0``.
+- ``"sag"`` and ``"saga"`` can be faster on large datasets, where both ``n_samples``
+  and ``n_features`` are large, in particular for low precision (large ``tol``).
+  Their fast convergence is only guaranteed for features with approximately the same
+  scale, see :ref:`preprocessing_scaler`. For such datasets, you may also consider
+  :class:`SGDClassifier` with ``loss="log_loss"``, which might be even faster but
+  requires more tuning.
 
-  * For "lbfgs", see documentation of
-    :func:`SciPy minimize <scipy:scipy.optimize.minimize>`
+.. dropdown:: Solvers' details
 
-  * "liblinear"
+  * ``"lbfgs"`` is a quasi-Newton method: it uses only gradients and builds up an
+    approximation of the Hessian matrix from a limited number of previous iterations.
+    scikit-learn calls the L-BFGS-B implementation of
+    :func:`SciPy minimize <scipy:scipy.optimize.minimize>`.
 
-    * Fan, R. E., Chang, K. W., Hsieh, C. J., Wang, X. R., & Lin, C. J. (2008).
-      LIBLINEAR: A library for large linear classification.
-      the Journal of machine Learning research, 9, 1871-1874.
-      https://www.jmlr.org/papers/volume9/fan08a/fan08a.pdf
+  * ``"newton-cg"``, also called truncated Newton method, solves for the Newton step
+    only approximately with conjugate gradient iterations. These need products of the
+    Hessian matrix with vectors, but not the Hessian matrix itself.
 
-    * :doi:`Yu, H. F., Huang, F. L., & Lin, C. J. (2011).
-      Dual coordinate descent methods for logistic regression and maximum entropy
-      models. Machine Learning, 85(1), 41-75.
-      <10.1007/s10994-010-5221-8>`
+  * ``"newton-cholesky"`` is a Newton solver, which is, in exact arithmetic,
+    equivalent to iterated reweighted least squares (IRLS): each Newton step amounts
+    to solving the normal equations of a weighted least squares problem exactly.
+    It explicitly computes the Hessian matrix and solves the resulting linear system
+    by a Cholesky decomposition, the standard method for symmetric positive definite
+    matrices.
 
-  * SAG -- :arxiv:`Schmidt, M., Le Roux, N., & Bach, F. (2017).
+  * ``"newton-cd-gram"`` and ``"newton-cd"`` also take Newton steps, but include the
+    non-smooth :math:`\ell_1` penalty: each step is a penalized (weighted) least
+    squares problem, which is solved with the same
+    :ref:`coordinate descent <coordinate_descent>` algorithm that is used for
+    :class:`ElasticNet`. ``"newton-cd-gram"`` passes the Hessian matrix as precomputed
+    Gram matrix, while ``"newton-cd"`` avoids computing it. Instead, ``"newton-cd"``
+    needs a square root of the Hessian matrix. In the multinomial case, it is obtained
+    analytically from the LDL (Cholesky) decomposition of the covariance matrix of the
+    multinomial distribution, which is due to Tanabe & Sagae (1992). Both solvers
+    build on the ideas of Yuan et al. (2012).
+
+  * ``"sag"`` (Stochastic Average Gradient) and ``"saga"`` are incremental gradient
+    methods: each update uses the gradient of a single sample together with a memory
+    of the gradients of all other samples. ``"saga"`` is a variant of ``"sag"`` that
+    also supports the non-smooth :math:`\ell_1` penalty.
+
+  .. rubric:: References
+
+  * ``"newton-cd"`` and ``"newton-cd-gram"``: Yuan, G.-X., Ho, C.-H., & Lin, C.-J.
+    (2012).
+    `An Improved GLMNET for L1-regularized Logistic Regression
+    <https://www.jmlr.org/papers/v13/yuan12a.html>`_.
+    Journal of Machine Learning Research, 13, 1999-2030.
+
+  * ``"newton-cd"``: :doi:`Tanabe, K., & Sagae, M. (1992). An Exact Cholesky
+    Decomposition and the Generalized Inverse of the Variance-Covariance Matrix of the
+    Multinomial Distribution, with Applications. Journal of the Royal Statistical
+    Society Series B: Statistical Methodology, 54(1), 211-219.
+    <10.1111/j.2517-6161.1992.tb01875.x>`
+
+  * ``"sag"``: :arxiv:`Schmidt, M., Le Roux, N., & Bach, F. (2017).
     Minimizing finite sums with the stochastic average gradient.
     Mathematical Programming, 162(1), 83-112.
     <1309.2388>`
 
-  * SAGA -- :arxiv:`Defazio, A., Bach, F., & Lacoste-Julien, S. (2014).
+  * ``"saga"``: :arxiv:`Defazio, A., Bach, F., & Lacoste-Julien, S. (2014).
     SAGA: A fast incremental gradient method with support for non-strongly convex
     composite objectives. Advances in neural information processing systems, 27.
     <1407.0202>`
 
+  * Minka, T. P. `A comparison of numerical optimizers for logistic regression
+    <https://tminka.github.io/papers/logreg/minka-logreg.pdf>`_
+
 .. _liblinear_differences:
 
-Differences between solvers
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.. note:: **Differences from liblinear**
 
-There might be a difference in the scores obtained between
-:class:`LogisticRegression` with ``solver=liblinear`` or
-:class:`~sklearn.svm.LinearSVC` and the external liblinear library directly,
-when ``fit_intercept=False`` and the fit ``coef_`` (or) the data to be predicted
-are zeroes. This is because for the sample(s) with ``decision_function`` zero,
-:class:`LogisticRegression` and :class:`~sklearn.svm.LinearSVC` predict the
-negative class, while liblinear predicts the positive class. Note that a model
-with ``fit_intercept=False`` and having many samples with ``decision_function``
-zero, is likely to be an underfit, bad model and you are advised to set
-``fit_intercept=True`` and increase the ``intercept_scaling``.
-
-.. dropdown:: Solvers' details
-
-  * The solver "liblinear" uses a coordinate descent (CD) algorithm, and relies
-    on the excellent C++ `LIBLINEAR library
-    <https://www.csie.ntu.edu.tw/~cjlin/liblinear/>`_, which is shipped with
-    scikit-learn. However, the CD algorithm implemented in liblinear cannot learn a
-    true multinomial (multiclass) model. If you still want to use "liblinear" on
-    multiclass problems, you can use a "one-vs-rest" scheme
-    `OneVsRestClassifier(LogisticRegression(solver="liblinear"))`, see
-    `:class:`~sklearn.multiclass.OneVsRestClassifier`. Note that minimizing the
-    multinomial loss is expected to give better calibrated results as compared to
-    a "one-vs-rest" scheme.
-    For :math:`\ell_1` regularization :func:`sklearn.svm.l1_min_c` allows to
-    calculate the lower bound for C, which equals 1/alpha in order
-    to get a non "null" (all feature weights to zero) model.
-
-  * The "lbfgs", "newton-cg", "newton-cholesky" and "sag" solvers only support
-    :math:`\ell_2` regularization or no regularization, and are found to converge
-    faster for some high-dimensional data. These solvers (and "saga")
-    learn a true multinomial logistic regression model [5]_.
-
-  * The "sag" solver uses Stochastic Average Gradient descent [6]_. It is faster
-    than other solvers for large datasets, when both the number of samples and the
-    number of features are large.
-
-  * The "saga" solver [7]_ is a variant of "sag" that also supports the non-smooth
-    :math:`\ell_1` penalty (`l1_ratio=1`). This is therefore the solver of choice for
-    sparse multinomial logistic regression. It is also the only solver that supports
-    Elastic-Net (`0 < l1_ratio < 1`).
-
-  * The "lbfgs" is an optimization algorithm that approximates the
-    Broyden–Fletcher–Goldfarb–Shanno algorithm [8]_, which belongs to
-    quasi-Newton methods. As such, it can deal with a wide range of different training
-    data and is therefore the default solver. Its performance, however, suffers on poorly
-    scaled datasets and on datasets with one-hot encoded categorical features with rare
-    categories.
-
-  * The "newton-cholesky" solver is an exact Newton solver that calculates the Hessian
-    matrix and solves the resulting linear system. It is a very good choice for
-    `n_samples` >> `n_features` and can reach high precision (tiny values of `tol`),
-    but has a few shortcomings: Only :math:`\ell_2` regularization is supported.
-    Furthermore, because the Hessian matrix is explicitly computed, the memory usage
-    has a quadratic dependency on `n_features` as well as on `n_classes`.
-
-  For a comparison of some of these solvers, see [9]_.
-
-  .. rubric:: References
-
-  .. [5] Christopher M. Bishop: Pattern Recognition and Machine Learning, Chapter 4.3.4
-
-  .. [6] Mark Schmidt, Nicolas Le Roux, and Francis Bach: `Minimizing Finite Sums with the Stochastic Average Gradient. <https://hal.inria.fr/hal-00860051/document>`_
-
-  .. [7] Aaron Defazio, Francis Bach, Simon Lacoste-Julien:
-      :arxiv:`SAGA: A Fast Incremental Gradient Method With Support for
-      Non-Strongly Convex Composite Objectives. <1407.0202>`
-
-  .. [8] https://en.wikipedia.org/wiki/Broyden%E2%80%93Fletcher%E2%80%93Goldfarb%E2%80%93Shanno_algorithm
-
-  .. [9] Thomas P. Minka `"A comparison of numerical optimizers for logistic regression"
-          <https://tminka.github.io/papers/logreg/minka-logreg.pdf>`_
-
-  .. [16] :arxiv:`Simon, Noah, J. Friedman and T. Hastie.
-      "A Blockwise Descent Algorithm for Group-penalized Multiresponse and
-      Multinomial Regression." <1311.6529>`
-
-
-.. note:: **Feature selection with sparse logistic regression**
-
-   A logistic regression with :math:`\ell_1` penalty yields sparse models, and can
-   thus be used to perform feature selection, as detailed in
-   :ref:`l1_feature_selection`.
-
-.. note:: **P-value estimation**
-
-    It is possible to obtain the p-values and confidence intervals for
-    coefficients in cases of regression without penalization. The `statsmodels
-    package <https://pypi.org/project/statsmodels/>`_ natively supports this.
-    Within sklearn, one could use bootstrapping instead as well.
-
-
-:class:`LogisticRegressionCV` implements Logistic Regression with built-in
-cross-validation support, to find the optimal `alpha` and `l1_ratio` parameters
-according to the ``scoring`` attribute. The "newton-cg", "sag", "saga" and
-"lbfgs" solvers are found to be faster for high-dimensional dense data, due
-to warm-starting (see :term:`Glossary <warm_start>`).
+  For samples with ``decision_function`` equal to zero, :class:`LogisticRegression`
+  and :class:`~sklearn.svm.LinearSVC` predict the negative class, while the external
+  liblinear library predicts the positive class. This can lead to different scores,
+  in particular with ``fit_intercept=False`` and when ``coef_`` or the data to be
+  predicted are all zeros.
 
 .. _Generalized_linear_regression:
 
@@ -1441,39 +1541,85 @@ to warm-starting (see :term:`Glossary <warm_start>`).
 Generalized Linear Models
 =========================
 
-Generalized Linear Models (GLM) extend linear models in two ways
-[10]_. First, the predicted values :math:`\hat{y}` are linked to a linear
-combination of the input variables :math:`X` via an inverse link function
-:math:`h` as
+Generalized Linear Models (GLMs) extend linear regression in two ways. First, the
+predicted value :math:`\hat{y}` is no longer the linear predictor :math:`Xw` itself,
+but the linear predictor passed through an inverse link or response function
+:math:`h`:
 
 .. math::    \hat{y}(w, X) = h(Xw).
 
-Secondly, the squared loss function is replaced by the unit deviance
-:math:`d` of a distribution in the exponential family (or more precisely, a
-reproductive exponential dispersion model (EDM) [11]_).
+Second, the squared error, which is the unit deviance of the Normal distribution, is
+generalized to the unit deviance :math:`d` of a distribution of the exponential
+family, or more precisely, of a reproductive exponential dispersion model (EDM). As
+with the squared error, the target of the estimation remains the expectation of
+:math:`y` given :math:`X`.
 
-The minimization problem becomes:
+:class:`PoissonRegressor`, :class:`GammaRegressor` and :class:`TweedieRegressor`
+implement GLMs for regression::
 
-.. math::    \min_{w} \frac{1}{2 n_{\text{samples}}} \sum_i d(y_i, \hat{y}_i) + \frac{\alpha}{2} ||w||_2^2,
+    >>> from sklearn.linear_model import PoissonRegressor
+    >>> reg = PoissonRegressor(alpha=0.5)
+    >>> reg.fit([[0, 0], [0, 1], [2, 2]], [0, 1, 2])
+    PoissonRegressor(alpha=0.5)
+    >>> reg.coef_
+    array([0.2463, 0.4337])
+    >>> reg.intercept_
+    np.float64(-0.7638)
+    >>> reg.predict([[1, 1]])
+    array([0.9196])
 
-where :math:`\alpha` is the L2 regularization penalty. When sample weights are
-provided, the average becomes a weighted average.
+The most prominent GLM, however, is :ref:`Logistic_regression`. It has a Bernoulli
+distribution and a logit link, or a Categorical distribution and a softmax link for
+more than two classes. Being a classifier in scikit-learn, it comes as its own
+estimator :class:`LogisticRegression`. It shares the penalties and the
+:ref:`solvers <logistic_regression_solvers>` with the regressors of this section.
 
-The following table lists some specific EDMs and their unit deviance :
+The objective function to minimize is the penalized mean deviance:
 
-================= ================================  ============================================
-Distribution       Target Domain                    Unit Deviance :math:`d(y, \hat{y})`
-================= ================================  ============================================
-Normal            :math:`y \in (-\infty, \infty)`   :math:`(y-\hat{y})^2`
-Bernoulli         :math:`y \in \{0, 1\}`            :math:`2({y}\log\frac{y}{\hat{y}}+({1}-{y})\log\frac{{1}-{y}}{{1}-\hat{y}})`
-Categorical       :math:`y \in \{0, 1, ..., k\}`    :math:`2\sum_{i \in \{0, 1, ..., k\}} I(y = i) y_\text{i}\log\frac{I(y = i)}{\hat{I(y = i)}}`
-Poisson           :math:`y \in [0, \infty)`         :math:`2(y\log\frac{y}{\hat{y}}-y+\hat{y})`
-Gamma             :math:`y \in (0, \infty)`         :math:`2(\log\frac{\hat{y}}{y}+\frac{y}{\hat{y}}-1)`
-Inverse Gaussian  :math:`y \in (0, \infty)`         :math:`\frac{(y-\hat{y})^2}{y\hat{y}^2}`
-================= ================================  ============================================
+.. math::
 
-The Probability Density Functions (PDF) of these distributions are illustrated
-in the following figure,
+    \min_{w} \frac{1}{2S}\sum_{i=1}^{n_{\text{samples}}} s_i d(y_i, \hat{y}_i)
+    + \alpha \left(\rho ||w||_1 + \frac{1 - \rho}{2} ||w||_2^2\right)
+
+Here, :math:`\rho=\text{l1_ratio}` gives a pure :math:`\ell_2` penalty for
+:math:`\rho=0` (the default), a pure :math:`\ell_1` penalty for :math:`\rho=1` and an
+Elastic-Net penalty in between. As always, the intercept is not penalized.
+The :math:`s_i` are the weights of the training samples as given by ``sample_weight``,
+and :math:`S = \sum_i s_i` is their sum. Without weights, :math:`s_i=1` and
+:math:`S = n_{\text{samples}}`.
+
+.. note:: **Regularization**
+
+  As for :class:`LogisticRegression`, regularization is applied by default, via
+  ``alpha=1``, and no regularization amounts to setting ``alpha=0``. The scaling of
+  ``alpha`` with ``n_samples`` is, however, different: here, the penalty is not scaled
+  by :math:`1/S`. This is the same scaling behaviour as for :class:`Lasso` and
+  :class:`ElasticNet`, see the note in :ref:`lasso`.
+  As half the unit deviance of the Bernoulli distribution is the log loss, a penalty
+  ``alpha`` of the GLMs in this section corresponds to ``alpha * S`` in
+  :class:`LogisticRegression`. In particular, the default ``alpha=1`` is a much
+  stronger penalty here.
+
+The following table lists some distributions, their unit deviance and the estimator that
+minimizes it:
+
+================ =============================== ==================================================== ===========================
+Distribution     Target Domain                   Unit Deviance :math:`d(y, \hat{y})`                  Estimator
+================ =============================== ==================================================== ===========================
+Normal           :math:`y \in (-\infty, \infty)` :math:`(y-\hat{y})^2`                                :class:`ElasticNet`
+Bernoulli        :math:`y \in \{0, 1\}`          :math:`-2(y\log\hat{y}+(1-y)\log(1-\hat{y}))`        :class:`LogisticRegression`
+Categorical      :math:`y \in \{1, \ldots, K\}`  :math:`-2\sum_{k=1}^{K} [y = k] \log\hat{y}_k`       :class:`LogisticRegression`
+Poisson          :math:`y \in [0, \infty)`       :math:`2(y\log\frac{y}{\hat{y}}-y+\hat{y})`          :class:`PoissonRegressor`
+Gamma            :math:`y \in (0, \infty)`       :math:`2(\log\frac{\hat{y}}{y}+\frac{y}{\hat{y}}-1)` :class:`GammaRegressor`
+Inverse Gaussian :math:`y \in (0, \infty)`       :math:`\frac{(y-\hat{y})^2}{y\hat{y}^2}`             :class:`TweedieRegressor`
+================ =============================== ==================================================== ===========================
+
+For the Categorical distribution, :math:`\hat{y}_k` is the predicted probability of
+class :math:`k` and the Iverson bracket :math:`[y = k]` equals :math:`1` if
+:math:`y = k` and :math:`0` otherwise.
+
+The Probability Density Functions (PDF) of some of these distributions are illustrated
+in the following figure.
 
 .. figure:: ./glm_data/poisson_gamma_tweedie_distributions.png
    :align: center
@@ -1485,65 +1631,105 @@ in the following figure,
    distribution, but not for the Gamma distribution which has a strictly
    positive target domain.
 
-The Bernoulli distribution is a discrete probability distribution modelling a
-Bernoulli trial - an event that has only two mutually exclusive outcomes.
-The Categorical distribution is a generalization of the Bernoulli distribution
-for a categorical random variable. While a random variable in a Bernoulli
-distribution has two possible outcomes, a Categorical random variable can take
-on one of K possible categories, with the probability of each category
-specified separately.
-
-The choice of the distribution depends on the problem at hand:
+All these deviances are strictly consistent scoring functions for the expectation,
+see :ref:`which_scoring_function`. The choice of the distribution therefore does not
+change the target of the estimation, but how much weight deviations get depending on
+the size of the prediction. This is expressed by the assumed variance of :math:`y`,
+which is constant for the Normal distribution and grows with the expectation
+:math:`\mu` like :math:`\mu`, :math:`\mu^2` and :math:`\mu^3` for the Poisson, Gamma
+and Inverse Gaussian distribution, respectively. The choice depends on the problem at
+hand:
 
 * If the target values :math:`y` are counts (non-negative integer valued) or
   relative frequencies (non-negative), you might use a Poisson distribution
-  with a log-link.
+  with a log link.
 * If the target values are positive valued and skewed, you might try a Gamma
-  distribution with a log-link.
+  distribution with a log link.
 * If the target values seem to be heavier tailed than a Gamma distribution, you
   might try an Inverse Gaussian distribution (or even higher variance powers of
   the Tweedie family).
-* If the target values :math:`y` are probabilities, you can use the Bernoulli
-  distribution. The Bernoulli distribution with a logit link can be used for
-  binary classification. The Categorical distribution with a softmax link can be
-  used for multiclass classification.
-
+* If the target values are non-negative with a point mass at zero, like a total
+  amount that is zero whenever no event occurs, you might try a Tweedie distribution
+  with a power between 1 and 2 (compound Poisson Gamma) and a log link.
+* If the target values :math:`y` are binary, the Bernoulli distribution with a logit
+  link is the model of choice, and for more than two classes the Categorical
+  distribution with a softmax link, see :ref:`Logistic_regression`.
 
 .. dropdown:: Examples of use cases
 
-  * Agriculture / weather modeling:  number of rain events per year (Poisson),
+  * Agriculture / weather modeling: number of rain events per year (Poisson),
     amount of rainfall per event (Gamma), total rainfall per year (Tweedie /
-    Compound Poisson Gamma).
-  * Risk modeling / insurance policy pricing:  number of claim events /
+    compound Poisson Gamma).
+  * Risk modeling / insurance policy pricing: number of claim events /
     policyholder per year (Poisson), cost per event (Gamma), total cost per
-    policyholder per year (Tweedie / Compound Poisson Gamma).
-  * Credit Default: probability that a loan can't be paid back (Bernoulli).
-  * Fraud Detection: probability that a financial transaction like a cash transfer
-    is a fraudulent transaction (Bernoulli).
+    policyholder per year (Tweedie / compound Poisson Gamma).
   * Predictive maintenance: number of production interruption events per year
     (Poisson), duration of interruption (Gamma), total interruption time per year
-    (Tweedie / Compound Poisson Gamma).
-  * Medical Drug Testing: probability of curing a patient in a set of trials or
-    probability that a patient will experience side effects (Bernoulli).
-  * News Classification: classification of news articles into three categories
-    namely Business News, Politics and Entertainment news (Categorical).
+    (Tweedie / compound Poisson Gamma).
+  * Credit default, fraud detection, medical drug testing: probability that a loan
+    can't be paid back, that a financial transaction is fraudulent or that a patient
+    will experience side effects (Bernoulli, see :ref:`Logistic_regression`).
 
-.. rubric:: References
+.. dropdown:: Mathematical details
 
-.. [10] McCullagh, Peter; Nelder, John (1989). Generalized Linear Models,
-    Second Edition. Boca Raton: Chapman and Hall/CRC. ISBN 0-412-31760-5.
+  A reproductive EDM is a family of distributions that is parametrized by its
+  expectation :math:`\mu` and a dispersion parameter :math:`\phi > 0`. It is
+  characterized by its variance function :math:`v(\mu)`, which relates the variance to
+  the expectation:
 
-.. [11] Jørgensen, B. (1992). The theory of exponential dispersion models
-    and analysis of deviance. Monografias de matemática, no. 51.  See also
-    `Exponential dispersion model.
-    <https://en.wikipedia.org/wiki/Exponential_dispersion_model>`_
+  .. math:: \operatorname{E}[y] = \mu\,, \qquad
+            \operatorname{Var}[y] = \frac{\phi}{s} v(\mu)
+
+  with weight :math:`s`. The Tweedie family comprises all EDMs with a power variance
+  function :math:`v(\mu) = \mu^p`. For instance, :math:`p=0` gives the Normal
+  distribution with variance :math:`\phi = \sigma^2` and :math:`p=1` with
+  :math:`\phi=1` gives the Poisson distribution. For the unit deviance with general power
+  :math:`p`, see :ref:`mean_tweedie_deviance`. The Bernoulli distribution is not a
+  member of the Tweedie family; it has :math:`v(\mu) = \mu (1 - \mu)` and
+  :math:`\phi=1`.
+
+  In terms of the unit deviance, the log-likelihood of a single observation reads
+
+  .. math:: \log f(y; \mu, \phi) = -\frac{s}{2\phi} d(y, \mu) + c(y, \phi / s)
+
+  with a term :math:`c` that does not depend on :math:`\mu`. Therefore, minimizing
+  the above objective function without penalty amounts to maximum likelihood
+  estimation of the coefficients, without the need to know or estimate the
+  dispersion :math:`\phi`.
+
+  A link function is called canonical if the derivative of its inverse equals the
+  variance function, :math:`h'(Xw) = v(h(Xw))`. This is the case for the log link of
+  the Poisson distribution and the logit link of the Bernoulli distribution. With a
+  canonical link and ``fit_intercept=True``, the predictions are balanced on the
+  training data, meaning :math:`\sum_i s_i \hat{y}_i = \sum_i s_i y_i`, even with a
+  penalty.
+
+  The canonical link of the Gamma distribution is the negative inverse,
+  :math:`h(Xw) = -1/(Xw)`, which gives positive predictions only for a negative
+  linear predictor. :class:`GammaRegressor` uses the log link instead, which
+  guarantees positive predictions, at the cost of the balance property.
+
+.. dropdown:: References
+
+  The first reference is the one that introduced GLMs, the second is the standard
+  textbook and the third is a monograph on dispersion models, in particular EDMs.
+
+  * :doi:`Nelder, J. A., & Wedderburn, R. W. M. (1972). Generalized Linear Models.
+    Journal of the Royal Statistical Society. Series A (General), 135(3), 370-384.
+    <10.2307/2344614>`
+
+  * :doi:`McCullagh, P., & Nelder, J. A. (1989). Generalized Linear Models,
+    Second Edition. Chapman & Hall. <10.1201/9780203753736>`
+
+  * Jørgensen, B. (1997). The Theory of Dispersion Models. Chapman & Hall.
 
 Usage
 -----
 
-:class:`TweedieRegressor` implements a generalized linear model for the
-Tweedie distribution, that allows to model any of the above mentioned
-distributions using the appropriate ``power`` parameter. In particular:
+:class:`TweedieRegressor` implements a GLM for the Tweedie family. With the
+appropriate ``power`` parameter, it can model any of the above-mentioned
+distributions, apart from the Bernoulli and the Categorical distribution.
+In particular:
 
 - ``power = 0``: Normal distribution. Specific estimators such as
   :class:`Ridge`, :class:`ElasticNet` are generally more appropriate in
@@ -1551,24 +1737,24 @@ distributions using the appropriate ``power`` parameter. In particular:
 - ``power = 1``: Poisson distribution. :class:`PoissonRegressor` is exposed
   for convenience. However, it is strictly equivalent to
   `TweedieRegressor(power=1, link='log')`.
+- ``1 < power < 2``: Compound Poisson Gamma distribution.
 - ``power = 2``: Gamma distribution. :class:`GammaRegressor` is exposed for
   convenience. However, it is strictly equivalent to
   `TweedieRegressor(power=2, link='log')`.
 - ``power = 3``: Inverse Gaussian distribution.
 
-The link function is determined by the `link` parameter.
+The link function of :class:`TweedieRegressor` is determined by the ``link``
+parameter, either ``"log"`` or ``"identity"``. The default ``link="auto"`` selects the
+identity link for ``power <= 0`` and the log link otherwise.
 
-Usage example::
+As for all regressors, ``score`` measures the goodness of fit. For GLMs, it returns
+:math:`D^2`, the fraction of deviance explained, which generalizes :math:`R^2` to the
+deviance of the estimator, see :ref:`d2_score`.
 
-    >>> from sklearn.linear_model import TweedieRegressor
-    >>> reg = TweedieRegressor(power=1, alpha=0.5, link='log')
-    >>> reg.fit([[0, 0], [0, 1], [2, 2]], [0, 1, 2])
-    TweedieRegressor(alpha=0.5, link='log', power=1)
-    >>> reg.coef_
-    array([0.2463, 0.4337])
-    >>> reg.intercept_
-    np.float64(-0.7638)
-
+The solvers are the same as for :class:`LogisticRegression`, apart from ``"sag"`` and
+``"saga"``, which are not available. Therefore, the description of the solvers in
+:ref:`logistic_regression_solvers` applies here, too, with ``n_classes = 1``. This
+includes the selection of the default ``solver="auto"``.
 
 .. rubric:: Examples
 
@@ -1593,6 +1779,9 @@ Usage example::
   example see e.g.
   :ref:`sphx_glr_auto_examples_linear_model_plot_tweedie_regression_insurance_claims.py`.
 
+  There is no estimator with built-in cross-validation for the GLMs of this section.
+  To set ``alpha`` and ``l1_ratio``, use for instance
+  :class:`~sklearn.model_selection.GridSearchCV`.
   When performing cross-validation for the `power` parameter of
   `TweedieRegressor`, it is advisable to specify an explicit `scoring` function,
   because the default scorer :meth:`TweedieRegressor.score` is a function of
@@ -1960,7 +2149,7 @@ estimated by models other than linear models. For example,
 :class:`~sklearn.ensemble.GradientBoostingRegressor` can predict conditional
 quantiles if its parameter ``loss`` is set to ``"quantile"`` and parameter
 ``alpha`` is set to the quantile that should be predicted. See the example in
-:ref:`sphx_glr_auto_examples_ensemble_plot_gradient_boosting_quantile.py`.
+:ref:`sphx_glr_auto_examples_ensemble_plot_quantile_regression_with_trees.py`.
 
 Most implementations of quantile regression are based on linear programming
 problem. The current implementation is based on

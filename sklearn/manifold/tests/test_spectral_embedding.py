@@ -352,7 +352,7 @@ def test_spectral_embedding_amg_solver(dtype, coo_container, seed=36):
 def test_spectral_embedding_amg_solver_failure(dtype, seed=36):
     # Non-regression test for amg solver failure (issue #13393 on github)
     num_nodes = 100
-    X = _sparse_random_array((num_nodes, num_nodes), density=0.1, random_state=seed)
+    X = _sparse_random_array((num_nodes, num_nodes), density=0.1, rng=seed)
     X = X.astype(dtype)
     upper = sparse.triu(X) - _sparse_diags_array(X.diagonal())
     sym_matrix = upper + upper.T
