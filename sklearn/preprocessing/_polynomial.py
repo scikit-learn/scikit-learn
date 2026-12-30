@@ -781,8 +781,6 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
                 X = X[sample_weight > 0]
             # fmin and fmax ignore NaN values, unless a feature only has missing
             # values, in which case it gets a [0, 0] base interval.
-            # Only the result is converted to float64: passing dtype=np.float64 to
-            # reduce would convert all the values of X.
             x_min = np.fmin.reduce(X, axis=0).astype(np.float64)
             x_max = np.fmax.reduce(X, axis=0).astype(np.float64)
             all_nan = np.isnan(x_min)
