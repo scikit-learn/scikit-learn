@@ -504,6 +504,14 @@ def test_criterion_in_gradient_boosting_graphviz(criterion):
         assert criterion in finding.group()
 
 
+def test_graphviz_quantile_impurity_label():
+    """Check that the impurity is labelled as a pinball loss, not as a quantile."""
+    reg = DecisionTreeRegressor(criterion="quantile", quantile=0.9, max_depth=1)
+    dot_data = export_graphviz(reg.fit(X, y), out_file=None)
+    assert "pinball_loss = " in dot_data
+    assert "quantile = " not in dot_data
+
+
 def test_precision():
     rng_reg = RandomState(2)
     rng_clf = RandomState(8)
