@@ -1,0 +1,3 @@
+- :meth:`preprocessing.SplineTransformer.transform` no longer fails on float32 input
+  after a `fit` with `sample_weight` and `knots="quantile"`.
+  By :user:`Arthur Lacote <cakedev0>`.
