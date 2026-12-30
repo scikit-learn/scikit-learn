@@ -224,15 +224,20 @@ def test_spline_transformer_linear_regression(bias, intercept):
         ),
     ],
 )
+@pytest.mark.parametrize("dtype", [np.int64, np.float32, np.float64])
 def test_spline_transformer_get_base_knot_positions(
-    knots, n_knots, sample_weight, expected_knots
+    knots, n_knots, sample_weight, expected_knots, dtype
 ):
-    """Check the behaviour to find knot positions with and without sample_weight."""
-    X = np.array([[0, 2], [0, 2], [2, 2], [3, 3], [4, 6], [5, 8], [6, 14]])
+    """Check the behaviour to find knot positions with and without sample_weight.
+
+    The knots must be float64 for any dtype of X, as required by scipy's BSpline.
+    """
+    X = np.array([[0, 2], [0, 2], [2, 2], [3, 3], [4, 6], [5, 8], [6, 14]], dtype=dtype)
     base_knots = SplineTransformer._get_base_knot_positions(
         X=X, knots=knots, n_knots=n_knots, sample_weight=sample_weight
     )
     assert_allclose(base_knots, expected_knots)
+    assert base_knots.dtype == np.float64
 
 
 @pytest.mark.parametrize(["bias", "intercept"], [(True, False), (False, True)])
