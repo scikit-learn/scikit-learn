@@ -1,8 +1,7 @@
-- :class:`neighbors.KernelDensity` now correctly scales data to unit variance
-  (with respect to sample weights) when performing kernel density estimation. If you had
-  data with non-unit variance, the results will change with this new version of
-  scikit-learn to the correct behavior (i.e., approximately the shape of histogram, and
-  consistent with the results of other KDE implementations e.g.
-  :class:`scipy.linalg.gaussian_kde`). On top of that, it also takes sample weights into
-  account when computing the bandwidth if using automatic strategies `bandwidth="scott"`
-  or `bandwidth="silverman"`. By :user:`Yao Xiao <Charlie-XIAO>`
+- :class:`neighbors.KernelDensity` now scales data by the Cholesky factor of its
+  (weighted, `ddof=0`) covariance matrix when performing kernel density estimation.
+  If your data has non-identity covariance, results will change to match the data
+  scale and anisotropy (consistent with other KDE implementations such as
+  :class:`scipy.stats.gaussian_kde`). In addition, `sample_weight` now follows
+  frequency-weight semantics (using `sum(sample_weight)` as the effective sample size
+  for `bandwidth="scott"` and `bandwidth="silverman"`). By :user:`Yao Xiao <Charlie-XIAO>`.

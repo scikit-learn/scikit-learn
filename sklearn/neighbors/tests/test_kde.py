@@ -1,7 +1,7 @@
 import joblib
 import numpy as np
 import pytest
-from scipy.linalg import cholesky, solve_triangular
+from scipy.linalg import LinAlgError, cholesky, solve_triangular
 from scipy.stats import gaussian_kde
 
 from sklearn.datasets import make_blobs
@@ -16,7 +16,7 @@ from sklearn.utils._testing import assert_allclose
 
 # XXX Duplicated in test_neighbors_tree, test_kde
 def compute_kernel_slow(Y, X, kernel, h):
-    cho_cov = cholesky(np.cov(X.T), lower=True)
+    cho_cov = cholesky(np.cov(X.T, ddof=0), lower=True)
     X_scaled = solve_triangular(cho_cov, X.T, lower=True).T
     Y_scaled = solve_triangular(cho_cov, Y.T, lower=True).T
 
@@ -58,10 +58,12 @@ def check_results(kernel, bandwidth, atol, rtol, X, Y, dens_true, breadth_first)
         np.exp(kde.score(Y)), np.prod(dens_true), atol=atol, rtol=max(1e-7, rtol)
     )
 
-    # Check against the scipy brute-force implementation, but scipy supports only
-    # Gaussian kernel
+    # Check against the scipy brute-force implementation, which supports only
+    # Gaussian kernel and uses ddof=1 for covariance (vs ddof=0 in sklearn).
     if kernel == "gaussian":
-        scipy_res = gaussian_kde(X.T, bw_method=bandwidth).pdf(Y.T)
+        n_samples = X.shape[0]
+        scipy_bw = kde.bandwidth_ * np.sqrt((n_samples - 1) / n_samples)
+        scipy_res = gaussian_kde(X.T, bw_method=scipy_bw).pdf(Y.T)
         assert_allclose(np.exp(log_dens), scipy_res, atol=atol, rtol=max(1e-7, rtol))
 
 
@@ -91,21 +93,30 @@ def test_kernel_density_sampling():
     bandwidth = 0.2
 
     for kernel in ["gaussian", "tophat"]:
-        # draw a tophat sample
+        # draw a sample
         kde = KernelDensity(bandwidth=bandwidth, kernel=kernel).fit(X)
-        samp = kde.sample(50)
+        samp = kde.sample(50, random_state=0)
         assert samp.shape == (50, n_features)
 
-        # check that samples are in the right range
-        nbrs = NearestNeighbors(n_neighbors=1).fit(X)
-        dist, ind = nbrs.kneighbors(X, return_distance=True)
+        # check that samples are in the right range in whitened space
+        X_scaled = solve_triangular(kde._cho_cov, X.T, lower=True).T
+        samp_scaled = solve_triangular(kde._cho_cov, samp.T, lower=True).T
+        nbrs = NearestNeighbors(n_neighbors=1).fit(X_scaled)
+        dist, ind = nbrs.kneighbors(samp_scaled, return_distance=True)
 
         if kernel == "tophat":
             assert np.all(dist < bandwidth)
+            assert np.all(np.isfinite(kde.score_samples(samp)))
         elif kernel == "gaussian":
-            # 5 standard deviations is safe for 100 samples, but there's a
+            # 5 standard deviations is safe for 50 samples, but there's a
             # very small chance this test could fail.
             assert np.all(dist < 5 * bandwidth)
+
+    # Check anisotropic tophat and gaussian sampling respect data covariance
+    X_aniso = rng.randn(200, 2) * np.array([100.0, 0.01])
+    kde_tophat = KernelDensity(bandwidth=0.5, kernel="tophat").fit(X_aniso)
+    samp_tophat = kde_tophat.sample(100, random_state=0)
+    assert np.all(np.isfinite(kde_tophat.score_samples(samp_tophat)))
 
     # check unsupported kernels
     for kernel in ["epanechnikov", "exponential", "linear", "cosine"]:
@@ -171,52 +182,79 @@ def test_kde_pipeline_gridsearch():
 
 @pytest.mark.parametrize("algorithm", ["auto", "ball_tree", "kd_tree"])
 @pytest.mark.parametrize("metric", ["euclidean", "minkowski", "manhattan", "chebyshev"])
+@pytest.mark.parametrize("bandwidth", [1.0, "scott", "silverman"])
 @pytest.mark.parametrize("d", [1, 2, 10])
-def test_kde_sample_weights(algorithm, metric, d):
+def test_kde_sample_weights(algorithm, metric, bandwidth, d, global_random_seed):
     n_samples = 400
     size_test = 20
+    tols = {"atol": 1e-8, "rtol": 1e-7}
     weights_neutral = np.full(n_samples, 3.0)
-    rng = np.random.RandomState(0)
+    rng = np.random.RandomState(global_random_seed)
 
     X = rng.rand(n_samples, d)
-    weights = 1 + (10 * X.sum(axis=1)).astype(np.int8)
+    weights = rng.randint(0, 5, size=n_samples)
     X_repetitions = np.repeat(X, weights, axis=0)
     n_samples_test = size_test // d
     test_points = rng.rand(n_samples_test, d)
 
-    kde = KernelDensity(algorithm=algorithm, metric=metric)
+    kde = KernelDensity(algorithm=algorithm, metric=metric, bandwidth=bandwidth)
 
-    # Test that adding a constant sample weight has no effect
-    kde.fit(X, sample_weight=weights_neutral)
-    scores_const_weight = kde.score_samples(test_points)
-    sample_const_weight = kde.sample(random_state=1234)
     kde.fit(X)
     scores_no_weight = kde.score_samples(test_points)
     sample_no_weight = kde.sample(random_state=1234)
-    assert_allclose(scores_const_weight, scores_no_weight)
-    assert_allclose(sample_const_weight, sample_no_weight)
+    bandwidth_no_weight = kde.bandwidth_
 
-    # Test equivalence between sampling and (integer) weights
+    # Test equivalence between repetition and integer weights
     kde.fit(X, sample_weight=weights)
     scores_weight = kde.score_samples(test_points)
     sample_weight = kde.sample(random_state=1234)
-    kde.fit(X_repetitions)
-    scores_ref_sampling = kde.score_samples(test_points)
-    sample_ref_sampling = kde.sample(random_state=1234)
-    assert_allclose(
-        np.exp(scores_weight), np.exp(scores_ref_sampling), atol=1e-8, rtol=1e-2
-    )
-    assert_allclose(sample_weight, sample_ref_sampling, rtol=1e-2)
+    bandwidth_weight = kde.bandwidth_
 
-    # Test that sample weights has a non-trivial effect
+    kde.fit(X_repetitions)
+    scores_repetition = kde.score_samples(test_points)
+    sample_repetition = kde.sample(random_state=1234)
+    bandwidth_repetition = kde.bandwidth_
+
+    assert bandwidth_weight == pytest.approx(bandwidth_repetition)
+    assert_allclose(np.exp(scores_weight), np.exp(scores_repetition), **tols)
+    if metric != "manhattan":
+        # With high-dimensional whitened manhattan distances, log-densities can
+        # drop below -100 where logsubexp loses precision across tree layouts.
+        assert_allclose(scores_weight, scores_repetition, **tols)
+    assert_allclose(sample_weight, sample_repetition, **tols)
+
+    # Test that sample weights have a non-trivial effect
     diff = np.max(np.abs(scores_no_weight - scores_weight))
     assert diff > 0.001
 
-    # Test invariance with respect to arbitrary scaling
-    scale_factor = rng.rand()
+    scale_factor = rng.uniform(0.1, 10)
+    kde.fit(X, sample_weight=weights_neutral)
+    scores_const_weight = kde.score_samples(test_points)
+    sample_const_weight = kde.sample(random_state=1234)
+    bandwidth_const_weight = kde.bandwidth_
+
     kde.fit(X, sample_weight=(scale_factor * weights))
     scores_scaled_weight = kde.score_samples(test_points)
-    assert_allclose(scores_scaled_weight, scores_weight)
+    bandwidth_scaled_weight = kde.bandwidth_
+
+    if isinstance(bandwidth, float):
+        # Fixed float bandwidth is invariant to constant weight scaling
+        assert_allclose(np.exp(scores_const_weight), np.exp(scores_no_weight), **tols)
+        if metric != "manhattan":
+            assert_allclose(scores_const_weight, scores_no_weight, **tols)
+        assert_allclose(sample_const_weight, sample_no_weight, **tols)
+        assert_allclose(np.exp(scores_scaled_weight), np.exp(scores_weight), **tols)
+        if metric != "manhattan":
+            assert_allclose(scores_scaled_weight, scores_weight, **tols)
+    else:
+        # Under frequency-weight semantics, scaling weights scales effective
+        # sample size sum(sample_weight), and hence bandwidth_ by c**(-1/(d+4)).
+        assert bandwidth_const_weight == pytest.approx(
+            bandwidth_no_weight * 3.0 ** (-1 / (d + 4))
+        )
+        assert bandwidth_scaled_weight == pytest.approx(
+            bandwidth_weight * scale_factor ** (-1 / (d + 4))
+        )
 
 
 @pytest.mark.parametrize("sample_weight", [None, [0.1, 0.2, 0.3]])
@@ -271,3 +309,29 @@ def test_bandwidth(bandwidth):
     else:
         h = bandwidth
     assert kde.bandwidth_ == pytest.approx(h)
+
+
+def test_kde_list_input_and_single_nonzero_weight():
+    # Check list input works with automatic bandwidth (validate_data runs first)
+    # and a single positive-weight sample does not trigger NaN covariance.
+    X = [[0.0, 1.0], [1.0, 0.0], [2.0, 3.0]]
+    kde = KernelDensity(bandwidth="scott").fit(X)
+    assert np.all(np.isfinite(kde.score_samples(X)))
+
+    kde_single = KernelDensity(bandwidth="scott").fit(X, sample_weight=[0.0, 2.0, 0.0])
+    assert np.all(np.isfinite(kde_single.score_samples(X)))
+
+
+@pytest.mark.parametrize(
+    "X",
+    [
+        # n_samples < n_features
+        np.array([[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]),
+        # constant feature column
+        np.array([[1.0, 0.0], [1.0, 1.0], [1.0, 2.0]]),
+    ],
+)
+def test_kde_singular_covariance_error(X):
+    # Check that singular covariance raises a descriptive LinAlgError.
+    with pytest.raises(LinAlgError, match="covariance matrix is singular"):
+        KernelDensity().fit(X)

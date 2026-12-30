@@ -9,7 +9,7 @@ import itertools
 from numbers import Integral, Real
 
 import numpy as np
-from scipy.linalg import cholesky, solve_triangular
+from scipy.linalg import LinAlgError, cholesky, solve_triangular
 from scipy.special import gammainc
 
 from sklearn.base import BaseEstimator, _fit_context
@@ -47,9 +47,11 @@ class KernelDensity(BaseEstimator):
     Parameters
     ----------
     bandwidth : float or {"scott", "silverman"}, default=1.0
-        The bandwidth of the kernel. If bandwidth is a float, it defines the
-        bandwidth of the kernel. If bandwidth is a string, one of the estimation
-        methods is implemented.
+        The bandwidth of the kernel, acting as a scalar factor multiplying the
+        Cholesky factor of the data covariance matrix (similar to
+        :class:`scipy.stats.gaussian_kde`). If bandwidth is a float, it defines
+        that scalar factor directly. If bandwidth is a string, one of the
+        estimation methods is implemented.
 
     algorithm : {'kd_tree', 'ball_tree', 'auto'}, default='auto'
         The tree algorithm to use.
@@ -128,7 +130,7 @@ class KernelDensity(BaseEstimator):
     >>> kde = KernelDensity(kernel='gaussian', bandwidth=0.5).fit(X)
     >>> log_density = kde.score_samples(X[:3])
     >>> log_density
-    array([-0.36399292,  0.03333733, -0.28804462])
+    array([-0.36062367,  0.03996839, -0.28191792])
     """
 
     _parameter_constraints: dict = {
@@ -208,6 +210,11 @@ class KernelDensity(BaseEstimator):
 
         sample_weight : array-like of shape (n_samples,), default=None
             List of sample weights attached to the data X.
+            Follows frequency-weight semantics: integer weights are equivalent
+            to repeating samples. Consequently, `"scott"` and `"silverman"` use
+            `sum(sample_weight)` as the effective sample size and are not
+            invariant to weight scaling, whereas fixed float `bandwidth` is
+            scale-invariant.
 
         Returns
         -------
@@ -216,12 +223,18 @@ class KernelDensity(BaseEstimator):
         """
         algorithm = self._choose_algorithm(self.algorithm, self.metric)
 
+        X = validate_data(self, X, order="C", dtype=np.float64)
+
         if sample_weight is not None:
             sample_weight = _check_sample_weight(
                 sample_weight, X, dtype=np.float64, ensure_non_negative=True
             )
-            normalized_sample_weight = sample_weight / sample_weight.sum()
-            n_effective_samples = 1 / np.sum(normalized_sample_weight**2)
+            # Zero-weighted samples do not contribute to density, covariance, or
+            # sampling; filtering them avoids log(0) warnings in the binary tree
+            positive_mask = sample_weight > 0
+            X = X[positive_mask]
+            sample_weight = sample_weight[positive_mask]
+            n_effective_samples = sample_weight.sum()
         else:
             n_effective_samples = X.shape[0]
 
@@ -235,18 +248,26 @@ class KernelDensity(BaseEstimator):
         else:
             self.bandwidth_ = self.bandwidth
 
-        X = validate_data(self, X, order="C", dtype=np.float64)
-
         # The formula is:
-        #   1 / (N * sum(w_i) * |H|) * sum_i [ w_i * K(H^{-1} (x - x_i)) ],
-        # where H = bandwidth * covariance^{1/2}. Here `self._cho_cov` is just the
-        # square root of the covariance matrix
+        #   1 / (sum(w_i) * |H|) * sum_i [ w_i * K(H^{-1} (x - x_i)) ],
+        # where H = bandwidth * covariance^{1/2}. Here `self._cho_cov` is the
+        # lower Cholesky factor of the covariance matrix.
         if X.shape[0] == 1:
-            self._cov = np.eye(X.shape[1])
             self._cho_cov = np.eye(X.shape[1])
         else:
-            self._cov = np.atleast_2d(np.cov(X.T, aweights=sample_weight))
-            self._cho_cov = cholesky(self._cov, lower=True)
+            # Use ddof=0 so integer sample weights match repeated samples and
+            # fractional weights with sum(sample_weight) <= 1 remain valid
+            cov = np.atleast_2d(np.cov(X.T, aweights=sample_weight, ddof=0))
+            try:
+                self._cho_cov = cholesky(cov, lower=True)
+            except LinAlgError as e:
+                raise LinAlgError(
+                    "The data covariance matrix is singular (e.g. n_samples <= "
+                    "n_features, constant features, or collinear features). "
+                    "Consider removing constant features or applying "
+                    "dimensionality reduction (e.g. PCA) before fitting "
+                    "KernelDensity."
+                ) from e
 
         kwargs = self.metric_params
         if kwargs is None:
@@ -368,12 +389,11 @@ class KernelDensity(BaseEstimator):
             i = np.searchsorted(cumsum_weight, u * sum_weight)
 
         if self.kernel == "gaussian":
-            norm = rng.multivariate_normal(
-                np.zeros(data.shape[1]),
-                self._cov * self.bandwidth_**2,
-                size=n_samples,
-            )
-            return data[i] + norm
+            # Transform normal draws with the already-computed Cholesky factor
+            # rather than multivariate_normal; this avoids a redundant matrix
+            # decomposition and keeps draws deterministic (unique Cholesky factor)
+            norm = rng.normal(scale=self.bandwidth_, size=(n_samples, data.shape[1]))
+            return data[i] + norm @ self._cho_cov.T
 
         elif self.kernel == "tophat":
             # we first draw points from a d-dimensional normal distribution,
@@ -387,4 +407,4 @@ class KernelDensity(BaseEstimator):
                 * self.bandwidth_
                 / np.sqrt(s_sq)
             )
-            return data[i] + X * correction[:, np.newaxis]
+            return data[i] + (X * correction[:, np.newaxis]) @ self._cho_cov.T

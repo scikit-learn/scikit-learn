@@ -1189,7 +1189,8 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
     },
     KernelDensity: {
         "check_sample_weight_equivalence_on_dense_data": (
-            "sample_weight must have positive values"
+            "check uses n_samples < n_features resulting in a singular covariance"
+            " matrix"
         ),
     },
     KMeans: {

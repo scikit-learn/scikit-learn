@@ -82,8 +82,8 @@ follows:
    >>> X = np.array([[-1, -1], [-2, -1], [-3, -2], [1, 1], [2, 1], [3, 2]])
    >>> kde = KernelDensity(kernel='gaussian', bandwidth=0.2).fit(X)
    >>> kde.score_samples(X)
-   array([-0.04377612, -0.04377612, -0.04377612, -0.04377612, -0.04377612,
-          -0.04377612])
+   array([0.13854543, 0.13854543, 0.13854543, 0.13854543, 0.13854543,
+          0.13854543])
 
 Here we have used ``kernel='gaussian'``, as seen above.
 Mathematically, a kernel is a positive function :math:`K(x;h)`
