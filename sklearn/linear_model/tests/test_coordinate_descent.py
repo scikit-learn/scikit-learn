@@ -103,7 +103,7 @@ def test_cython_solver_equivalence(sparse_csc_type, y_mean):
     params = {
         "beta": 0,
         "max_iter": 100,
-        "tol": 1e-10,
+        "tol": 1e-12,
         "rng": np.random.RandomState(0),  # not used, but needed as argument
         "random": False,
         "positive": False,
