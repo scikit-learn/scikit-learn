@@ -56,21 +56,22 @@ def test_huber_gradient():
     rng = np.random.RandomState(1)
     X, y = make_regression_with_outliers()
     sample_weight = rng.randint(1, 3, (y.shape[0]))
+    args = (X, y, 0.01, 0.1, sample_weight)
 
-    def loss_func(x, *args):
+    def loss_func(x):
         return _huber_loss_and_gradient(x, *args)[0]
 
-    def grad_func(x, *args):
+    def grad_func(x):
         return _huber_loss_and_gradient(x, *args)[1]
 
-    # Check using optimize.check_grad that the gradients are equal.
+    # Check the gradient against a finite difference approximation.
     for _ in range(5):
         # Check for both fit_intercept and otherwise.
         for n_features in [X.shape[1] + 1, X.shape[1] + 2]:
             w = rng.randn(n_features)
             w[-1] = np.abs(w[-1])
-            grad_same = optimize.check_grad(
-                loss_func, grad_func, w, X, y, 0.01, 0.1, sample_weight
+            grad_same = np.linalg.norm(
+                grad_func(w) - optimize.approx_fprime(w, loss_func)
             )
             assert_almost_equal(grad_same, 1e-6, 4)
 

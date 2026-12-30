@@ -51,6 +51,12 @@ kernels = [
 ]
 non_fixed_kernels = [kernel for kernel in kernels if kernel != fixed_kernel]
 
+# With the data above, the optimal hyperparameters of several kernels are close to
+# their bounds.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:The optimal value found for dimension:sklearn.exceptions.ConvergenceWarning"
+)
+
 
 @pytest.mark.parametrize("kernel", kernels)
 def test_predict_consistent(kernel):

@@ -3,7 +3,6 @@
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
-import inspect
 import itertools
 import math
 import os
@@ -1045,66 +1044,14 @@ def _convert_to_numpy(array, xp):
     return numpy.asarray(array)
 
 
-def _estimator_with_converted_arrays(estimator, converter):
-    """Create a new estimator with converted array attributes.
-
-    All attributes that are arrays will be converted using the provided converter.
-
-    Parameters
-    ----------
-    estimator : Estimator
-        Estimator to convert
-
-    converter : callable
-        Callable that takes an array attribute and returns the converted array.
-
-    Returns
-    -------
-    new_estimator : Estimator
-        A clone of the estimator with converted array attributes.
-    """
-    # Inline import to avoid circular import
-    from sklearn.base import clone
-
-    # Because we call this function recursively `estimator` might actually be an
-    # attribute of an estimator and not an actual estimator object.
-    estimator_type = type(estimator)
-
-    if hasattr(estimator, "__sklearn_array_api_convert__") and not inspect.isclass(
-        estimator
-    ):
-        return estimator.__sklearn_array_api_convert__(converter)
-
-    if estimator_type is dict:
-        return {
-            k: _estimator_with_converted_arrays(v, converter)
-            for k, v in estimator.items()
-        }
-
-    if estimator_type in (list, tuple, set, frozenset):
-        return estimator_type(
-            _estimator_with_converted_arrays(v, converter) for v in estimator
-        )
-
-    if hasattr(estimator, "__dlpack__") or isinstance(
-        estimator, (numpy.ndarray, numpy.generic)
-    ):
-        return converter(estimator)
-
-    if not hasattr(estimator, "get_params") or isinstance(estimator, type):
-        return estimator
-
-    new_estimator = clone(estimator)
-    for key, attribute in vars(estimator).items():
-        attribute = _estimator_with_converted_arrays(attribute, converter)
-        setattr(new_estimator, key, attribute)
-    return new_estimator
-
-
 def move_estimator_to(estimator, xp, device):
-    """Move estimator array attributes to the given namespace and device.
+    """Move fitted estimator array attributes to the given namespace and device.
 
-    Attributes which are not arrays are left unchanged.
+    Arrays in the attributes of the estimator, in the containers (`dict`, `list`,
+    `tuple`, `set`, `frozenset`) stored in them, and in nested estimators, are moved
+    recursively. Constructor parameters (keys of `get_params(deep=False)`) are not
+    moved, but nested estimators stored in them are, for example the fitted steps of
+    `Pipeline.steps`. Fitted attributes which are not arrays are left unchanged.
 
     Parameters
     ----------
@@ -1117,14 +1064,58 @@ def move_estimator_to(estimator, xp, device):
     device : device or None
         The target device.
 
+    Raises
+    ------
+    TypeError
+        If the estimator is a class or not an estimator instance.
+
+    NotFittedError
+        If the estimator is not fitted.
+
     Returns
     -------
     new_estimator : estimator object
         A clone of the estimator with array attributes moved.
     """
-    return _estimator_with_converted_arrays(
-        estimator, partial(move_to, xp=xp, device=device)
-    )
+    # Inline imports to avoid circular imports
+    from sklearn.base import clone
+    from sklearn.utils.validation import check_is_fitted
+
+    check_is_fitted(estimator)
+
+    def _convert(obj, convert_arrays=True):
+        if isinstance(obj, type):
+            return obj
+
+        if hasattr(obj, "__sklearn_array_api_convert__"):
+            return obj.__sklearn_array_api_convert__(
+                partial(move_to, xp=xp, device=device)
+            )
+
+        obj_type = type(obj)
+
+        if obj_type is dict:
+            return {k: _convert(v, convert_arrays) for k, v in obj.items()}
+
+        if obj_type in (list, tuple, set, frozenset):
+            return obj_type(_convert(v, convert_arrays) for v in obj)
+
+        if hasattr(obj, "__dlpack__") or isinstance(
+            obj, (numpy.ndarray, numpy.generic)
+        ):
+            return move_to(obj, xp=xp, device=device) if convert_arrays else obj
+
+        if not hasattr(obj, "get_params"):
+            return obj
+
+        new_estimator = clone(obj)
+        init_params = obj.get_params(deep=False)
+        for key, attribute in vars(obj).items():
+            attribute = _convert(attribute, convert_arrays=key not in init_params)
+            setattr(new_estimator, key, attribute)
+        return new_estimator
+
+    return _convert(estimator)
 
 
 def check_same_namespace(X, estimator, *, attribute, method):

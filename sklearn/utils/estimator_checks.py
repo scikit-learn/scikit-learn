@@ -96,6 +96,7 @@ from sklearn.utils._tags import (
 from sklearn.utils._test_common.instance_generator import (
     CROSS_DECOMPOSITION,
     _get_check_estimator_ids,
+    _get_instance_skip_reason,
     _yield_instances_for_check,
 )
 from sklearn.utils._testing import (
@@ -522,7 +523,6 @@ def _maybe_mark(
     if not should_be_marked or mark is None:
         return estimator, check
 
-    estimator_name = estimator.__class__.__name__
     if mark == "xfail":
         assert pytest is not None, "pytest must be passed when mark='xfail'"
         # With xfail_strict=None we want the value from the pytest config to
@@ -534,14 +534,18 @@ def _maybe_mark(
             mark = pytest.mark.xfail(reason=reason, strict=xfail_strict)
         return pytest.param(estimator, check, marks=mark)
     else:
+        return estimator, _skip_check(estimator, check, reason)
 
-        @wraps(check)
-        def wrapped(*args, **kwargs):
-            raise SkipTest(
-                f"Skipping {_check_name(check)} for {estimator_name}: {reason}"
-            )
 
-        return estimator, wrapped
+def _skip_check(estimator, check, reason):
+    """Wrap `check` so that it raises a SkipTest with `reason` when called."""
+    estimator_name = estimator.__class__.__name__
+
+    @wraps(check)
+    def wrapped(*args, **kwargs):
+        raise SkipTest(f"Skipping {_check_name(check)} for {estimator_name}: {reason}")
+
+    return wrapped
 
 
 def _should_be_skipped_or_marked(
@@ -635,6 +639,13 @@ def estimator_checks_generator(
     for check in _yield_all_checks(estimator, legacy=legacy):
         check_with_name = partial(check, name)
         for check_instance in _yield_instances_for_check(check, estimator):
+            skip_reason = _get_instance_skip_reason(check, check_instance)
+            if skip_reason is not None:
+                yield (
+                    check_instance,
+                    _skip_check(check_instance, check_with_name, skip_reason),
+                )
+                continue
             yield _maybe_mark(
                 check_instance,
                 check_with_name,

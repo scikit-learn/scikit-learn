@@ -103,6 +103,7 @@ def _graphical_lasso(
     precision_ = linalg.pinvh(covariance_)
 
     indices = np.arange(n_features)
+    row_full = np.zeros(n_features, dtype=emp_cov.dtype)
     i = 0  # initialize the counter to be robust to `max_iter=0`
     costs = list()
     # The different l1 regression solver have different numerical errors
@@ -114,9 +115,12 @@ def _graphical_lasso(
         # be robust to the max_iter=0 edge case, see:
         # https://github.com/scikit-learn/scikit-learn/issues/4134
         d_gap = np.inf
+        # factor to tighten the tolerance of the inner solver (mode="cd")
+        cd_tol_factor = 1.0
         # set a sub_covariance buffer
         sub_covariance = np.copy(covariance_[1:, 1:], order="C")
         for i in range(max_iter):
+            n_cd_iter = 0  # number of CD iterations, summed over all columns
             for idx in range(n_features):
                 # To keep the contiguous matrix `sub_covariance` equal to
                 # covariance_[indices != idx].T[indices != idx]
@@ -135,25 +139,57 @@ def _graphical_lasso(
                             precision_[indices != idx, idx]
                             / (precision_[idx, idx] + 1000 * eps)
                         )
-                        coefs, _, _, _ = cd_fast.enet_coordinate_descent_gram(
-                            w=coefs,
-                            alpha=alpha,
-                            beta=0,
-                            Q=sub_covariance,
-                            q=row,
-                            y=row,
-                            # TODO: It is not ideal that the max_iter of the outer
-                            # solver (graphical lasso) is coupled with the max_iter of
-                            # the inner solver (CD). Ideally, CD has its own parameter
-                            # enet_max_iter (like enet_tol). A minimum of 20 is rather
-                            # arbitrary, but not unreasonable.
-                            max_iter=max(20, max_iter),
-                            tol=enet_tol,
-                            rng=check_random_state(None),
-                            random=False,
-                            positive=False,
-                            do_screening=True,
-                        )
+                        # As a lasso problem with design matrix X and target y, we
+                        # have X'X = sub_covariance, X'y = row and therefore
+                        # ||y||^2 = row' sub_covariance^-1 row. The inverse of
+                        # sub_covariance is taken from the precision matrix P by
+                        # block inversion: P11 - p12 p12' / p22. This is only
+                        # exact if P is the inverse of covariance_.
+                        p22 = precision_[idx, idx]
+                        y_norm2 = 0.0
+                        if p22 > 0:
+                            row_full[indices != idx] = row
+                            row_full[idx] = 0
+                            P_row = precision_ @ row_full
+                            y_norm2 = row_full @ P_row - P_row[idx] ** 2 / p22
+                        if y_norm2 > 0:
+                            # A lasso solution with dual gap G is, in terms of the
+                            # log-likelihood, off by about 2 * p22 * G. Summed
+                            # over all columns, this should not exceed tol.
+                            cd_tol = tol / (2 * n_features * p22)
+                            # CD stops if its dual gap is smaller than
+                            # tol * y_norm2.
+                            cd_tol = min(enet_tol, cd_tol / y_norm2)
+                        else:
+                            y_norm2 = row @ row
+                            cd_tol = enet_tol
+                        cd_tol *= cd_tol_factor
+                        with warnings.catch_warnings():
+                            # Convergence is judged by the dual gap of the
+                            # graphical lasso, not by the one of CD.
+                            warnings.simplefilter("ignore", ConvergenceWarning)
+                            coefs, _, _, n_iter = cd_fast.enet_coordinate_descent_gram(
+                                w=coefs,
+                                alpha=alpha,
+                                beta=0,
+                                Q=sub_covariance,
+                                q=row,
+                                y_norm2=y_norm2,
+                                # TODO: It is not ideal that the max_iter of the
+                                # outer solver (graphical lasso) is coupled with the
+                                # max_iter of the inner solver (CD). Ideally, CD has
+                                # its own maximum number of iterations. A minimum of
+                                # 20 is rather arbitrary, but not unreasonable.
+                                max_iter=max(20, max_iter),
+                                tol=cd_tol,
+                                rng=check_random_state(None),
+                                random=False,
+                                positive=False,
+                                # Gap safe screening is only safe with the exact
+                                # y_norm2, but ours can be too small.
+                                do_screening=False,
+                            )
+                        n_cd_iter += n_iter
                     else:  # mode == "lars"
                         _, _, coefs = lars_path_gram(
                             Xy=row,
@@ -162,7 +198,7 @@ def _graphical_lasso(
                             alpha_min=alpha / (n_features - 1),
                             copy_Gram=True,
                             eps=eps,
-                            method="lars",
+                            method="lasso",
                             return_path=False,
                         )
                 # Update the precision matrix
@@ -189,6 +225,11 @@ def _graphical_lasso(
             costs.append((cost, d_gap))
             if np.abs(d_gap) < tol:
                 break
+            if mode == "cd" and n_cd_iter == 0:
+                # CD accepted its warm start for every column: its tolerance is
+                # met while the dual gap is not yet small enough. As further
+                # iterations would do the same, we tighten the tolerance of CD.
+                cd_tol_factor *= 0.1
             if not np.isfinite(cost) and i > 0:
                 raise FloatingPointError(
                     "Non SPD result: the system is too ill-conditioned for this solver"
@@ -273,10 +314,15 @@ def graphical_lasso(
         this value, iterations are stopped. Range is (0, inf].
 
     enet_tol : float, default=1e-4
-        The tolerance for the elastic net solver used to calculate the descent
-        direction. This parameter controls the accuracy of the search direction
-        for a given column update, not of the overall parameter estimate. Only
-        used for mode='cd'. Range is (0, inf].
+        Upper bound for the tolerance of the elastic net solver used to calculate
+        the descent direction. The tolerance of the elastic net solver is derived
+        from `tol` such that each column update is accurate enough for the
+        overall convergence criterion, but it is never larger than `enet_tol`.
+        Only used for mode='cd'. Range is (0, inf].
+
+        .. versionchanged:: 1.11
+            `enet_tol` only acts as an upper bound. Before, it was directly used
+            as tolerance of the elastic net solver.
 
     max_iter : int, default=100
         The maximum number of iterations.
@@ -429,10 +475,15 @@ class GraphicalLasso(BaseGraphicalLasso):
         this value, iterations are stopped. Range is (0, inf].
 
     enet_tol : float, default=1e-4
-        The tolerance for the elastic net solver used to calculate the descent
-        direction. This parameter controls the accuracy of the search direction
-        for a given column update, not of the overall parameter estimate. Only
-        used for mode='cd'. Range is (0, inf].
+        Upper bound for the tolerance of the elastic net solver used to calculate
+        the descent direction. The tolerance of the elastic net solver is derived
+        from `tol` such that each column update is accurate enough for the
+        overall convergence criterion, but it is never larger than `enet_tol`.
+        Only used for mode='cd'. Range is (0, inf].
+
+        .. versionchanged:: 1.11
+            `enet_tol` only acts as an upper bound. Before, it was directly used
+            as tolerance of the elastic net solver.
 
     max_iter : int, default=100
         The maximum number of iterations.
@@ -628,10 +679,15 @@ def graphical_lasso_path(
         number.
 
     enet_tol : float, default=1e-4
-        The tolerance for the elastic net solver used to calculate the descent
-        direction. This parameter controls the accuracy of the search direction
-        for a given column update, not of the overall parameter estimate. Only
-        used for mode='cd'. The tolerance must be a positive number.
+        Upper bound for the tolerance of the elastic net solver used to calculate
+        the descent direction. The tolerance of the elastic net solver is derived
+        from `tol` such that each column update is accurate enough for the
+        overall convergence criterion, but it is never larger than `enet_tol`.
+        Only used for mode='cd'. The tolerance must be a positive number.
+
+        .. versionchanged:: 1.11
+            `enet_tol` only acts as an upper bound. Before, it was directly used
+            as tolerance of the elastic net solver.
 
     max_iter : int, default=100
         The maximum number of iterations. This parameter should be a strictly
@@ -757,10 +813,15 @@ class GraphicalLassoCV(BaseGraphicalLasso):
         this value, iterations are stopped. Range is (0, inf].
 
     enet_tol : float, default=1e-4
-        The tolerance for the elastic net solver used to calculate the descent
-        direction. This parameter controls the accuracy of the search direction
-        for a given column update, not of the overall parameter estimate. Only
-        used for mode='cd'. Range is (0, inf].
+        Upper bound for the tolerance of the elastic net solver used to calculate
+        the descent direction. The tolerance of the elastic net solver is derived
+        from `tol` such that each column update is accurate enough for the
+        overall convergence criterion, but it is never larger than `enet_tol`.
+        Only used for mode='cd'. Range is (0, inf].
+
+        .. versionchanged:: 1.11
+            `enet_tol` only acts as an upper bound. Before, it was directly used
+            as tolerance of the elastic net solver.
 
     max_iter : int, default=100
         Maximum number of iterations.
