@@ -152,7 +152,6 @@ from sklearn.multioutput import (
 )
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neighbors import (
-    KernelDensity,
     KNeighborsClassifier,
     KNeighborsRegressor,
     KNeighborsTransformer,
@@ -1188,12 +1187,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
     },
     KernelCenterer: {
         "check_array_api_same_namespace": "check_same_namespace not yet added",
-    },
-    KernelDensity: {
-        "check_sample_weight_equivalence_on_dense_data": (
-            "check uses n_samples < n_features resulting in a singular covariance"
-            " matrix"
-        ),
     },
     KMeans: {
         # TODO: replace by a statistical test, see meta-issue #16298

@@ -37,6 +37,15 @@ VALID_KERNELS = [
 TREE_DICT = {"ball_tree": BallTree, "kd_tree": KDTree}
 
 
+def _is_euclidean_metric(metric, metric_params):
+    """Return whether `(metric, metric_params)` corresponds to Euclidean distance."""
+    if metric in ("euclidean", "l2"):
+        return True
+    if metric in ("minkowski", "p"):
+        return metric_params.get("p", 2) == 2 and metric_params.get("w") is None
+    return False
+
+
 # TODO: implement a brute force version for testing purposes
 # TODO: create a density estimation base class?
 class KernelDensity(BaseEstimator):
@@ -47,11 +56,12 @@ class KernelDensity(BaseEstimator):
     Parameters
     ----------
     bandwidth : float or {"scott", "silverman"}, default=1.0
-        The bandwidth of the kernel, acting as a scalar factor multiplying the
-        Cholesky factor of the data covariance matrix (similar to
-        :class:`scipy.stats.gaussian_kde`). If bandwidth is a float, it defines
-        that scalar factor directly. If bandwidth is a string, one of the
-        estimation methods is implemented.
+        The bandwidth of the kernel. If `bandwidth` is a float, it defines
+        the isotropic bandwidth directly in the units of `metric`. If
+        `bandwidth` is `"scott"` or `"silverman"`, a multivariate bandwidth
+        matrix `bandwidth_ ** 2 * cov(X)` is estimated from the data
+        covariance (similar to :class:`scipy.stats.gaussian_kde`); this
+        requires Euclidean distance.
 
     algorithm : {'kd_tree', 'ball_tree', 'auto'}, default='auto'
         The tree algorithm to use.
@@ -107,10 +117,21 @@ class KernelDensity(BaseEstimator):
         has feature names that are all strings.
 
     bandwidth_ : float
-        Value of the bandwidth, given directly by the bandwidth parameter or
-        estimated using the 'scott' or 'silverman' method.
+        Value of the bandwidth when `bandwidth` is a float, or the
+        dimensionless scaling factor estimated by the `"scott"` or
+        `"silverman"` method (which multiplies the square root of the data
+        covariance matrix).
 
         .. versionadded:: 1.0
+
+    bandwidth_matrix_ : ndarray of shape (n_features, n_features) or None
+        Symmetric positive-definite bandwidth matrix
+        `bandwidth_ ** 2 * cov(X)` estimated when `bandwidth` is `"scott"`
+        or `"silverman"`, where `cov(X)` is the (weighted, `ddof=0`) sample
+        covariance matrix (or the identity matrix when a single sample is
+        provided). `None` when `bandwidth` is a float.
+
+        .. versionadded:: 1.11
 
     See Also
     --------
@@ -130,7 +151,7 @@ class KernelDensity(BaseEstimator):
     >>> kde = KernelDensity(kernel='gaussian', bandwidth=0.5).fit(X)
     >>> log_density = kde.score_samples(X[:3])
     >>> log_density
-    array([-0.36062367,  0.03996839, -0.28191792])
+    array([-1.52955942, -1.51462041, -1.60244657])
     """
 
     _parameter_constraints: dict = {
@@ -223,6 +244,21 @@ class KernelDensity(BaseEstimator):
         """
         algorithm = self._choose_algorithm(self.algorithm, self.metric)
 
+        kwargs = self.metric_params
+        if kwargs is None:
+            kwargs = {}
+
+        if isinstance(self.bandwidth, str) and not _is_euclidean_metric(
+            self.metric, kwargs
+        ):
+            metric_msg = f"metric={self.metric!r}"
+            if self.metric in ("minkowski", "p"):
+                metric_msg += f" with metric_params={self.metric_params!r}"
+            raise ValueError(
+                f"bandwidth={self.bandwidth!r} is only supported with Euclidean "
+                f"distance; got {metric_msg}."
+            )
+
         X = validate_data(self, X, order="C", dtype=np.float64)
 
         if sample_weight is not None:
@@ -245,38 +281,40 @@ class KernelDensity(BaseEstimator):
                 self.bandwidth_ = (n_effective_samples * (X.shape[1] + 2) / 4) ** (
                     -1 / (X.shape[1] + 4)
                 )
+
+            # The formula is:
+            #   1 / (sum(w_i) * |H|^{1/2}) * sum_i [ w_i * K(H^{-1/2} (x - x_i)) ],
+            # where H = bandwidth_^2 * cov(X) is the bandwidth matrix and
+            # `self._cho_cov` is the lower Cholesky factor of cov(X)
+            if X.shape[0] == 1:
+                cov = np.eye(X.shape[1])
+                self._cho_cov = np.eye(X.shape[1])
+            else:
+                # Use ddof=0 so integer sample weights match repeated samples and
+                # fractional weights with sum(sample_weight) <= 1 remain valid
+                cov = np.atleast_2d(np.cov(X.T, aweights=sample_weight, ddof=0))
+                try:
+                    self._cho_cov = cholesky(cov, lower=True)
+                except LinAlgError as e:
+                    raise LinAlgError(
+                        "The data covariance matrix is singular (e.g. n_samples <= "
+                        "n_features, constant features, or collinear features). "
+                        "Consider removing constant features, applying "
+                        "dimensionality reduction (e.g. PCA), or passing a numeric "
+                        "bandwidth."
+                    ) from e
+            self.bandwidth_matrix_ = self.bandwidth_**2 * cov
+            # Scale data by cov^{-1/2} before passing to the tree; the scalar
+            # factor `self.bandwidth_` is applied by the tree
+            X_tree = solve_triangular(self._cho_cov, X.T, lower=True).T
         else:
             self.bandwidth_ = self.bandwidth
+            self.bandwidth_matrix_ = None
+            self._cho_cov = None
+            X_tree = X
 
-        # The formula is:
-        #   1 / (sum(w_i) * |H|) * sum_i [ w_i * K(H^{-1} (x - x_i)) ],
-        # where H = bandwidth * covariance^{1/2}. Here `self._cho_cov` is the
-        # lower Cholesky factor of the covariance matrix.
-        if X.shape[0] == 1:
-            self._cho_cov = np.eye(X.shape[1])
-        else:
-            # Use ddof=0 so integer sample weights match repeated samples and
-            # fractional weights with sum(sample_weight) <= 1 remain valid
-            cov = np.atleast_2d(np.cov(X.T, aweights=sample_weight, ddof=0))
-            try:
-                self._cho_cov = cholesky(cov, lower=True)
-            except LinAlgError as e:
-                raise LinAlgError(
-                    "The data covariance matrix is singular (e.g. n_samples <= "
-                    "n_features, constant features, or collinear features). "
-                    "Consider removing constant features or applying "
-                    "dimensionality reduction (e.g. PCA) before fitting "
-                    "KernelDensity."
-                ) from e
-
-        kwargs = self.metric_params
-        if kwargs is None:
-            kwargs = {}
-
-        # Data need to be scaled before passing to the tree (bandwidth is taken care
-        # of by the tree so we only scale by covariance^{-1/2} here)
         self.tree_ = TREE_DICT[algorithm](
-            solve_triangular(self._cho_cov, X.T, lower=True).T,
+            X_tree,
             metric=self.metric,
             leaf_size=self.leaf_size,
             sample_weight=sample_weight,
@@ -311,9 +349,11 @@ class KernelDensity(BaseEstimator):
             N = self.tree_.sum_weight
         atol_N = self.atol * N
 
-        # Points need to be scaled in the same way as tree data
+        if self._cho_cov is not None:
+            X = solve_triangular(self._cho_cov, X.T, lower=True).T
+
         log_density = self.tree_.kernel_density(
-            solve_triangular(self._cho_cov, X.T, lower=True).T,
+            X,
             h=self.bandwidth_,
             kernel=self.kernel,
             atol=atol_N,
@@ -322,10 +362,10 @@ class KernelDensity(BaseEstimator):
             return_log=True,
         )
 
-        # The result of self.tree_.kernel_density is only normalized by
-        # the kernel norm and bandwidth. We need to further normalize by
-        # the determinant of the square root of the covariance matrix and N
-        log_density -= np.log(N) + np.sum(np.log(np.diag(self._cho_cov)))
+        # Normalize by N (and by |cov|^{1/2} when data was whitened)
+        log_density -= np.log(N)
+        if self._cho_cov is not None:
+            log_density -= np.sum(np.log(np.diag(self._cho_cov)))
         return log_density
 
     def score(self, X, y=None):
@@ -376,8 +416,10 @@ class KernelDensity(BaseEstimator):
         if self.kernel not in ["gaussian", "tophat"]:
             raise NotImplementedError()
 
-        # Tree data is already scaled at creation, need to convert back
-        data = np.dot(np.asarray(self.tree_.data), self._cho_cov.T)
+        data = np.asarray(self.tree_.data)
+        if self._cho_cov is not None:
+            # Tree data was whitened at fit time; map back to input space
+            data = data @ self._cho_cov.T
 
         rng = check_random_state(random_state)
         u = rng.uniform(0, 1, size=n_samples)
@@ -389,6 +431,8 @@ class KernelDensity(BaseEstimator):
             i = np.searchsorted(cumsum_weight, u * sum_weight)
 
         if self.kernel == "gaussian":
+            if self._cho_cov is None:
+                return np.atleast_2d(rng.normal(data[i], self.bandwidth_))
             # Transform normal draws with the already-computed Cholesky factor
             # rather than multivariate_normal; this avoids a redundant matrix
             # decomposition and keeps draws deterministic (unique Cholesky factor)
@@ -407,4 +451,7 @@ class KernelDensity(BaseEstimator):
                 * self.bandwidth_
                 / np.sqrt(s_sq)
             )
-            return data[i] + (X * correction[:, np.newaxis]) @ self._cho_cov.T
+            perturbation = X * correction[:, np.newaxis]
+            if self._cho_cov is not None:
+                perturbation = perturbation @ self._cho_cov.T
+            return data[i] + perturbation

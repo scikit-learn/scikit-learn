@@ -82,8 +82,8 @@ follows:
    >>> X = np.array([[-1, -1], [-2, -1], [-3, -2], [1, 1], [2, 1], [3, 2]])
    >>> kde = KernelDensity(kernel='gaussian', bandwidth=0.2).fit(X)
    >>> kde.score_samples(X)
-   array([0.13854543, 0.13854543, 0.13854543, 0.13854543, 0.13854543,
-          0.13854543])
+   array([-0.41075698, -0.41075698, -0.41076071, -0.41075698, -0.41075698,
+          -0.41076071])
 
 Here we have used ``kernel='gaussian'``, as seen above.
 Mathematically, a kernel is a positive function :math:`K(x;h)`
@@ -99,9 +99,12 @@ between bias and variance in the result.  A large bandwidth leads to a very
 smooth (i.e. high-bias) density distribution.  A small bandwidth leads
 to an unsmooth (i.e. high-variance) density distribution.
 
-The parameter `bandwidth` controls this smoothing. One can either set
-manually this parameter or use Scott's and Silverman's estimation
-methods.
+The parameter `bandwidth` controls this smoothing. Setting `bandwidth` to a
+float uses an isotropic bandwidth directly in the units of the chosen distance
+metric. Alternatively, `"scott"` and `"silverman"` estimate a multivariate
+bandwidth matrix :math:`H = c^2 \Sigma` from the data covariance :math:`\Sigma`
+and the corresponding rule-of-thumb scaling factor :math:`c` (available for
+Euclidean distance only).
 
 :class:`~sklearn.neighbors.KernelDensity` implements several common kernel
 forms, which are shown in the following figure:
