@@ -1777,11 +1777,10 @@ def test_Pipeline_in_PassthroughScorer():
 @pytest.mark.parametrize(
     "estimator, scoring",
     [
-        (
-            RidgeClassifier(solver="svd"),
-            "accuracy",
-        ),  # TODO: add "roc_auc" when supported
+        (RidgeClassifier(solver="svd"), "accuracy"),
+        (RidgeClassifier(solver="svd"), "roc_auc"),
         (LinearDiscriminantAnalysis(), "d2_brier_score"),  # has predict_proba
+        (LinearDiscriminantAnalysis(), "roc_auc_ovr"),
     ],
 )
 @pytest.mark.parametrize("n_classes", [2, 3])
@@ -1803,6 +1802,11 @@ def test_classification_scorer_array_api_compliance(
     of the metrics functions are tested in a common test. Similarly, the
     estimators' array API compliance is also tested in a dedicated test.
     """
+    if scoring == "roc_auc" and n_classes > 2:
+        pytest.skip(
+            "The 'roc_auc' scorer does not set multi_class, which roc_auc_score "
+            "requires for multiclass targets."
+        )
     estimator = clone(estimator)
     scorer = check_scoring(estimator=estimator, scoring=scoring)
     xp, device = _array_api_for_tests(namespace, device_name)
