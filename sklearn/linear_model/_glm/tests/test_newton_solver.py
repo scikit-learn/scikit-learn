@@ -7,26 +7,176 @@ import warnings
 
 import numpy as np
 import pytest
-from scipy import sparse
+from scipy import linalg, sparse
 
+from sklearn import config_context
 from sklearn._loss import HalfMultinomialLoss, HalfPoissonLoss, HalfSquaredError
+from sklearn._loss.loss import HalfMultinomialLossArrayAPI, HalfPoissonLossArrayAPI
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import LogisticRegression
 from sklearn.linear_model._cd_fast import (
     enet_coordinate_descent_gram,
     enet_coordinate_descent_multinomial,
 )
+from sklearn.linear_model._glm import _newton_solver
 from sklearn.linear_model._glm._newton_solver import (
     NewtonCDGramSolver,
+    NewtonCholeskySolver,
+    _solve_newton_system,
     min_norm_subgradient,
 )
 from sklearn.linear_model._linear_loss import (
     LinearModelLoss,
     Multinomial_LDL_Decomposition,
 )
-from sklearn.utils._testing import assert_allclose, assert_array_equal
+from sklearn.linear_model._ridge import _SingularMatrixError
+from sklearn.utils._array_api import (
+    _convert_to_numpy,
+    yield_namespace_device_dtype_combinations,
+)
+from sklearn.utils._testing import (
+    _array_api_for_tests,
+    assert_allclose,
+    assert_array_equal,
+)
 from sklearn.utils.extmath import softmax
 from sklearn.utils.fixes import parse_version, sp_version
+
+
+@pytest.mark.parametrize("l2_reg_strength", [0.0, 0.5])
+def test_newton_cholesky_array_api_pack_multinomial_coef(l2_reg_strength):
+    """Matrix and packed starts must use the same reference class."""
+    xp, device = _array_api_for_tests("array_api_strict", "device1", "float64")
+    X = xp.asarray([[-1.0], [0.0], [1.0]], device=device)
+    y = xp.asarray([0.0, 1.0, 2.0], device=device)
+    loss = LinearModelLoss(
+        base_loss=HalfMultinomialLossArrayAPI(n_classes=3, xp=xp, device=device),
+        fit_intercept=True,
+    )
+    matrix = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]
+    packed = [1.0, 3.0, 5.0, 2.0, 4.0, 6.0]
+    expected = packed[:3] if l2_reg_strength else [-4.0, -2.0, 0.0]
+
+    for start in (matrix, packed):
+        solver = NewtonCholeskySolver(
+            coef=xp.asarray(start, device=device),
+            linear_loss=loss,
+            l2_reg_strength=l2_reg_strength,
+        )
+        with config_context(array_api_dispatch=True):
+            solver.setup(X, y, sample_weight=None)
+        assert_array_equal(_convert_to_numpy(solver.coef, xp), expected + [-4, -2, 0])
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("ill_conditioned", [False, True])
+def test_solve_newton_system(array_namespace, device, dtype_name, ill_conditioned):
+    xp, device = _array_api_for_tests(array_namespace, device, dtype_name)
+    with config_context(array_api_dispatch=True):
+        dtype = getattr(xp, dtype_name or "float64")
+        small = xp.finfo(dtype).eps / 4 if ill_conditioned else 0.5
+        hessian = xp.asarray([[1, 0], [0, small]], dtype=dtype, device=device)
+        if ill_conditioned:
+            # The gradient has no component along the poorly conditioned direction.
+            gradient = xp.asarray([1, 0], dtype=dtype, device=device)
+            with pytest.raises((linalg.LinAlgWarning, _SingularMatrixError)):
+                _solve_newton_system(hessian, gradient, xp)
+        else:
+            gradient = xp.asarray([1, 1], dtype=dtype, device=device)
+            step = _solve_newton_system(hessian, gradient, xp)
+            assert step.dtype == gradient.dtype
+            assert_allclose(_convert_to_numpy(step, xp), [-1, -2])
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device, dtype_name",
+    yield_namespace_device_dtype_combinations(include_numpy_namespaces=False),
+)
+def test_solve_newton_system_step_owns_data(
+    array_namespace, device, dtype_name, monkeypatch
+):
+    """The returned step must not retain or alias the full augmented solution."""
+    xp, device = _array_api_for_tests(array_namespace, device, dtype_name)
+    dtype = getattr(xp, dtype_name or "float64")
+    hessian = xp.asarray([[1, 0], [0, 0.5]], dtype=dtype, device=device)
+    gradient = xp.asarray([1, 1], dtype=dtype, device=device)
+    # For this diagonal Hessian, the solve returns the step and two inverse columns.
+    solution = xp.asarray([[-1, 1, 0], [-2, 0, 2]], dtype=dtype, device=device)
+    monkeypatch.setattr(_newton_solver, "_solve_spd", lambda *_: solution)
+    with config_context(array_api_dispatch=True):
+        step = _solve_newton_system(hessian, gradient, xp)
+
+    solution[:, 0] = 0
+    assert step.dtype == gradient.dtype
+    assert step.device == gradient.device
+    assert_allclose(_convert_to_numpy(step, xp), [-1, -2])
+
+
+def test_newton_cholesky_array_api_zero_curvature():
+    """Refresh the full gradient, including the intercept, at zero curvature."""
+    xp, device = _array_api_for_tests("array_api_strict", "device1", "float64")
+    X = xp.asarray([[1.0], [2.0]], device=device)
+    y = xp.asarray([1.0, 2.0], device=device)
+    coef = xp.asarray([-1000.0, 0.0], device=device)
+    linear_loss = LinearModelLoss(
+        base_loss=HalfPoissonLossArrayAPI(xp=xp, device=device), fit_intercept=True
+    )
+    solver = NewtonCholeskySolver(coef=coef, linear_loss=linear_loss)
+    solver.raw_prediction = X @ coef[:-1] + coef[-1]
+    # The predicted Poisson means exp(raw_prediction) underflow to zero,
+    # giving zero curvature while the gradient remains finite.
+    assert_allclose(_convert_to_numpy(solver.raw_prediction, xp), [-1000.0, -2000.0])
+    assert_array_equal(_convert_to_numpy(xp.exp(solver.raw_prediction), xp), [0.0, 0.0])
+
+    with config_context(array_api_dispatch=True):
+        solver.update_gradient_hessian(X, y, sample_weight=None)
+
+    assert solver.hessian_warning
+    assert solver.hessian is None
+    assert_allclose(_convert_to_numpy(solver.gradient, xp), [-2.5, -1.5])
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name", [("numpy", None), ("array_api_strict", "device1")]
+)
+@pytest.mark.parametrize("dtype_name", ["float32", "float64"])
+@pytest.mark.parametrize("fit_intercept", [False, True])
+def test_newton_cholesky_multinomial_step_padding(
+    array_namespace, device_name, dtype_name, fit_intercept
+):
+    """Pad the unregularized step in the last class without changing its dtype."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    dtype = getattr(xp, dtype_name)
+    X = xp.asarray([[1, 0], [0, 2], [0, 0]], dtype=dtype, device=device)
+    y = xp.asarray([0, 1, 2], dtype=dtype, device=device)
+    if array_namespace == "numpy":
+        base_loss = HalfMultinomialLoss(n_classes=3)
+    else:
+        base_loss = HalfMultinomialLossArrayAPI(n_classes=3, xp=xp, device=device)
+    loss = LinearModelLoss(base_loss=base_loss, fit_intercept=fit_intercept)
+
+    with config_context(array_api_dispatch=True):
+        coef = loss.init_zero_coef(X, dtype=dtype)
+        solver = NewtonCholeskySolver(coef=coef, linear_loss=loss)
+        solver.iteration = 1
+        solver.setup(X, y, sample_weight=None)
+        solver.update_gradient_hessian(X, y, sample_weight=None)
+        # The reduction zeros reference-class coordinates in place.
+        gradient = xp.asarray(solver.gradient, copy=True)
+        hessian = xp.asarray(solver.hessian, copy=True)
+        solver.inner_solve(X, y, sample_weight=None)
+
+    step = solver.coef_newton
+    assert step.dtype == dtype
+    assert_array_equal(_convert_to_numpy(step[2::3], xp), 0)
+    assert_allclose(
+        _convert_to_numpy(hessian @ step, xp),
+        _convert_to_numpy(-gradient, xp),
+        atol=10 * xp.finfo(dtype).eps,
+    )
 
 
 def test_min_norm_subgradient_raises():
@@ -261,13 +411,42 @@ def test_newton_solver_line_search_rejects_null_step(l1_reg_strength):
     gradient do not change at all. Far away from the optimum, such a step must not
     pass as converged line search.
     """
-    coef = np.array([3.0, 3.0])  # far away from the minimum
     X, y, sol = _newton_solver_before_line_search(
-        coef_newton=[0, 0], coef=coef.copy(), l1_reg_strength=l1_reg_strength
+        coef_newton=[0, 0], coef=np.array([3.0, 3.0]), l1_reg_strength=l1_reg_strength
     )
+    _check_line_search_rejects_null_step(X, y, sol, np)
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device, dtype_name",
+    yield_namespace_device_dtype_combinations(include_numpy_namespaces=False),
+)
+def test_newton_cholesky_array_api_line_search_rejects_null_step(
+    array_namespace, device, dtype_name
+):
+    """Detect unchanged coefficients without converting device arrays to NumPy."""
+    xp, device = _array_api_for_tests(array_namespace, device, dtype_name)
+    dtype = getattr(xp, dtype_name or "float64")
+    X = xp.eye(2, dtype=dtype, device=device)
+    y = xp.asarray([1.0, 2.0], dtype=dtype, device=device)
+    coef = xp.asarray([3.0, 3.0], dtype=dtype, device=device)
+    loss = LinearModelLoss(
+        base_loss=HalfPoissonLossArrayAPI(xp=xp, device=device), fit_intercept=False
+    )
+    sol = NewtonCholeskySolver(coef=coef, linear_loss=loss)
+    with config_context(array_api_dispatch=True):
+        sol.setup(X=X, y=y, sample_weight=None)
+        sol.iteration = 1
+        sol.use_fallback_lbfgs_solve = False
+        sol.update_gradient_hessian(X=X, y=y, sample_weight=None)
+        _check_line_search_rejects_null_step(X, y, sol, xp)
+
+
+def _check_line_search_rejects_null_step(X, y, sol, xp):
     sol.coef_newton = -1e-30 * sol.gradient
     sol.gradient_times_newton = sol.gradient @ sol.coef_newton
-    assert_array_equal(coef + sol.coef_newton, coef)
+    assert sol.gradient_times_newton < 0
+    assert xp.all(sol.coef + sol.coef_newton == sol.coef)
     # The line search stops early, smaller step sizes are not tried.
     msg = "Line search of Newton solver .* did not converge after 1 line search"
     with pytest.warns(ConvergenceWarning, match=msg):
