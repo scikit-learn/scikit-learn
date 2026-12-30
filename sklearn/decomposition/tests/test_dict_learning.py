@@ -278,6 +278,29 @@ def test_dict_learning_nonzero_coefs():
     assert len(np.flatnonzero(code)) == 3
 
 
+@pytest.mark.parametrize("algorithm", ["lars", "omp"])
+def test_dict_learning_nonzero_coefs_exceeding_n_components(algorithm):
+    # Regression test for #33454: n_nonzero_coefs > n_components should
+    # be capped at n_components for both 'lars' and 'omp'.
+    n_components = 4
+    dico = DictionaryLearning(
+        n_components=n_components,
+        transform_algorithm=algorithm,
+        transform_n_nonzero_coefs=n_components + 2,
+        random_state=0,
+    )
+    code = dico.fit(X).transform(X)
+    assert code.shape == (X.shape[0], n_components)
+
+    code_se = sparse_encode(
+        X,
+        dico.components_,
+        algorithm=algorithm,
+        n_nonzero_coefs=n_components + 2,
+    )
+    assert code_se.shape == (X.shape[0], n_components)
+
+
 def test_dict_learning_split():
     n_components = 5
     dico = DictionaryLearning(
