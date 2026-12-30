@@ -557,8 +557,9 @@ class AdaBoostClassifier(
 
         # Only boost the weights if it will fit again
         if not iboost == self.n_estimators - 1:
-            # Only boost positive weights. Zero weights stay zero, log(0) = -inf is
-            # fine. An overflow to infinite weights is detected and reported in fit.
+            # Only boost positive weights. Ignore two harmless numpy warnings:
+            # - divide: zero weights stay zero, exp(log(0)) = exp(-inf) = 0.
+            # - over: weights can overflow to inf, `fit` checks for it and warns.
             with np.errstate(divide="ignore", over="ignore"):
                 sample_weight = np.exp(
                     np.log(sample_weight)

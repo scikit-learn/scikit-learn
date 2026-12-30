@@ -1716,9 +1716,7 @@ def test_mse_criterion_object_segfault_smoke_test(Forest):
     # https://github.com/scikit-learn/scikit-learn/issues/12623
     from sklearn.tree._criterion import MSE
 
-    y = y_reg.reshape(-1, 1)
-    n_samples, n_outputs = y.shape
-    mse_criterion = MSE(n_outputs, n_samples)
+    mse_criterion = MSE(1, y_reg.shape[0])
     est = FOREST_REGRESSORS[Forest](n_estimators=2, n_jobs=2, criterion=mse_criterion)
 
     est.fit(X_reg, y_reg)
