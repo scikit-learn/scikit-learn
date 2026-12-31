@@ -477,7 +477,7 @@ The *kernel function* can be any of the following:
 
 * linear: :math:`\langle x, x'\rangle`.
 
-* polynomial: :math:`(\gamma \langle x, x'\rangle + r)^d`, where
+* poly: :math:`(\gamma \langle x, x'\rangle + r)^d`, where
   :math:`d` is specified by parameter ``degree``, :math:`r` by ``coef0``.
 
 * rbf: :math:`\exp(-\gamma \|x-x'\|^2)`, where :math:`\gamma` is
