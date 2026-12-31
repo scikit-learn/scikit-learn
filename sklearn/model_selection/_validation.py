@@ -1699,11 +1699,12 @@ def permutation_test_score(
         fit_params=routed_params.estimator.fit,
         score_params=routed_params.scorer.score,
     )
+    group_indices = _prepare_group_indices(groups)
     permutation_scores = Parallel(n_jobs=n_jobs, verbose=verbose)(
         delayed(_permutation_test_score)(
             clone(estimator),
             X,
-            _shuffle(y, groups, random_state),
+            _shuffle(y, groups, random_state, group_indices=group_indices),
             cv,
             scorer,
             split_params=routed_params.splitter.split,
@@ -1746,10 +1747,32 @@ def _y_constant_within_groups(y, groups):
     return np.array_equal(y, y[first_sample][group_index.ravel()])
 
 
-def _shuffle(y, groups, random_state):
+def _prepare_group_indices(groups):
+    """Precompute per-group index arrays in np.unique order without repeated scans."""
+    if groups is None:
+        return None
+    groups_arr = np.asarray(groups)
+    if (
+        groups_arr.ndim != 1
+        or groups_arr.size == 0
+        or (groups_arr.dtype.kind == "f" and np.isnan(groups_arr).any())
+        or groups_arr.dtype.kind == "O"
+    ):
+        return None
+    order = np.argsort(groups_arr, kind="stable")
+    sorted_groups = groups_arr[order]
+    split_points = np.flatnonzero(sorted_groups[1:] != sorted_groups[:-1]) + 1
+    return np.split(order, split_points)
+
+
+def _shuffle(y, groups, random_state, group_indices=None):
     """Return a shuffled copy of y eventually shuffle among same groups."""
     if groups is None:
         indices = random_state.permutation(len(y))
+    elif group_indices is not None:
+        indices = np.arange(len(groups))
+        for idx in group_indices:
+            indices[idx] = random_state.permutation(idx)
     else:
         indices = np.arange(len(groups))
         for group in np.unique(groups):
