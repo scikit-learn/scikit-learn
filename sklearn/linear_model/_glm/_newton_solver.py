@@ -17,6 +17,7 @@ from sklearn._loss.loss import HalfSquaredError
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model._base import _pre_fit
 from sklearn.linear_model._cd_fast import (
+    GAP_CHECK_FREQ,
     enet_coordinate_descent,
     enet_coordinate_descent_gram,
     enet_coordinate_descent_multinomial,
@@ -1047,7 +1048,6 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
 
         n_samples, n_features = X.shape
         gradient, hessian = self.prepare_gradient_hessian()
-        # TODO: Pass correct y=b (see NewtonCDSolver), or at least y=||b||_2^2.
 
         if self.linear_loss.base_loss.is_multiclass:
             # Often needed variables for the multinomial.
@@ -1148,10 +1148,37 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
         #   y' diag(h) X c = q' c
         #   y = -g / h + X coef
         if self.linear_loss.base_loss.is_multiclass:
-            # TODO(newton-cd): This is still the simple solution. It corresponds to
-            # y = np.ones(n_samples). Consider to pass the correct
-            # y_norm2 = ||b||_2^2 = np.sum(b**2) with b as in NewtonCDSolver.
-            y_norm2 = n_samples
+            # The same with the pointwise hessian h = diag(p) - p p' per sample:
+            #   y = raw_prediction - h^+ g
+            # The Moore-Penrose inverse of h is, see Eq. 20 of Tanabe & Sagae (1992)
+            # https://doi.org/10.1111/J.2517-6161.1992.TB01875.X,
+            #   h^+ = (I - 1 1' / K) diag(p)^-1 (I - 1 1' / K)  with K = n_classes
+            # The pointwise gradient is g = p - e_y, with e_y the unit vector of the
+            # true class. Sample weights enter g and h as the same factor, which
+            # cancels. As 1' g = 0 and diag(p)^-1 g = 1 - e_y / p_y, we get
+            #   h^+ g = -e_y / p_y + c 1
+            # The constant c drops out because y only enters via h y, and h 1 = 0:
+            #   y = raw_prediction + e_y / p_y
+            #   y_norm2 = sum_i sw_i y_i' h_i y_i
+            # This equals ||b||_2^2 with b as in NewtonCDSolver.
+            # Note that hess_pointwise holds the predicted probabilities p.
+            proba = self.hess_pointwise
+            idx = np.arange(n_samples), y.astype(np.intp)
+            p_y = proba[idx]
+            # As Multinomial_LDL_Decomposition, we use 0 as the inverse of 0.
+            mask = p_y > 2 * np.finfo(p_y.dtype).resolution
+            y_cd = self.raw_prediction.copy()
+            y_cd[idx] += np.divide(1, p_y, out=np.zeros_like(p_y), where=mask)
+            # With y centered by p' y per sample, h y = p * y and y' h y = p' y^2.
+            y_cd -= np.einsum("ij,ij->i", proba, y_cd)[:, None]
+            if self.linear_loss.fit_intercept:
+                # Subtract the optimal intercepts Q00^-1 sum_i sw_i h_i y_i.
+                h_y = np.average(proba * y_cd, axis=0, weights=sample_weight)
+                y_cd[:, :-1] -= Q00_inv @ h_y[:-1]
+                y_cd -= np.einsum("ij,ij->i", proba, y_cd)[:, None]
+            y_norm2 = np.average(
+                np.einsum("ij,ij,ij->i", proba, y_cd, y_cd), weights=sample_weight
+            )
         else:
             y_cd = self.raw_prediction.copy()
             mask = self.hess_pointwise != 0
@@ -1181,11 +1208,8 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
             )
 
         # Set self.coef_newton and compute intercept terms.
-        if n_inner_iter == 0:
-            # Safeguard: if nothing changed, nothing should change in this iter.
-            # Without it, intercept terms might change.
-            self.coef_newton = np.zeros_like(self.coef)
-        elif self.is_multinomial_no_penalty:
+        # Note that n_inner_iter == 0 cannot happen because of early_stopping=False.
+        if self.is_multinomial_no_penalty:
             if self.linear_loss.fit_intercept:
                 # Add intercept terms, except for the intercept of the last class.
                 intercepts = Q00_inv @ (q0 - Q0 @ w)
@@ -1205,13 +1229,11 @@ class NewtonCDGramSolver(NewtonCholeskySolver):
 
         # Tighten inner stopping criterion, see Section 5.2, Eq. (28), of
         # Yuan, Ho, Lin (2012).
-        if n_inner_iter == 0:
-            self.inner_tol *= 0.1
-        elif n_inner_iter <= 4:  # Yuan, Ho, Lin (2012) use n_inner_iter <= 1
+        if n_inner_iter <= GAP_CHECK_FREQ:
+            # The inner solver stopped at its first opportunity, i.e. at the latest at
+            # its first periodic check of the dual gap. Without tightening, the outer
+            # iterations can stall. Yuan, Ho, Lin (2012) use n_inner_iter <= 1.
             self.inner_tol *= 0.25
-        # TODO(newton-cd): Check if the following improves convergence
-        # elif n_inner_iter <= 8:
-        #     self.inner_tol *= 0.5
 
         if self.verbose >= 2:
             print(
@@ -1484,11 +1506,7 @@ class NewtonCDSolver(NewtonSolver):
                         early_stopping=False,
                     )
             # Set self.coef_newton and compute intercept terms.
-            if n_inner_iter == 0:
-                # Safeguard: if nothing changed nothing should change in this iter.
-                # Without it, intercept terms might change.
-                self.coef_newton = np.zeros_like(self.coef)
-            elif self.linear_loss.fit_intercept:
+            if self.linear_loss.fit_intercept:
                 # Intercept treatment as in class ElasticNet, i.e. mean centering and
                 # scaling.
                 if X_scale is not None:
@@ -1562,13 +1580,12 @@ class NewtonCDSolver(NewtonSolver):
 
         # Tighten inner stopping criterion, see Section 5.2, Eq. (28), of
         # Yuan, Ho, Lin (2012).
-        if n_inner_iter == 0:
-            self.inner_tol *= 0.1
-        elif n_inner_iter <= 4:  # Yuan, Ho, Lin (2012) use n_inner_iter <= 1
+        # Note that n_inner_iter == 0 cannot happen because of early_stopping=False.
+        if n_inner_iter <= GAP_CHECK_FREQ:
+            # The inner solver stopped at its first opportunity, i.e. at the latest at
+            # its first periodic check of the dual gap. Without tightening, the outer
+            # iterations can stall. Yuan, Ho, Lin (2012) use n_inner_iter <= 1.
             self.inner_tol *= 0.25
-        # elif n_inner_iter <= 8:
-        #     # TODO(newton-cd): Check if this improves convergence
-        #     self.inner_tol *= 0.5
 
         if self.verbose >= 2:
             print(
