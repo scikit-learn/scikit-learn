@@ -1,0 +1,4 @@
+- :func:`utils.estimator_checks.check_estimator` now passes square pairwise
+  matrices to clusterers configured to use precomputed distances or similarities
+  when checking clustering labels.
+  By :user:`Siddhant Rajeev Kumar <srk0704>`.
