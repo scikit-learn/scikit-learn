@@ -20,6 +20,7 @@ from sklearn.utils._array_api import (
     _average,
     _find_matching_floating_dtype,
     _logsumexp,
+    _max_precision_float_dtype,
     get_namespace,
     get_namespace_and_device,
     move_to,
@@ -316,12 +317,16 @@ class GaussianNB(_BaseNB):
         total_var : array-like of shape (number of Gaussians,)
             Updated variance for each Gaussian over the combined set.
         """
-        xp, _ = get_namespace(X)
+        xp, _, device = get_namespace_and_device(X)
         if X.shape[0] == 0:
             return mu, var
 
         # Compute (potentially weighted) mean and variance of new datapoints
         if sample_weight is not None:
+            # A normalized weight can underflow in float32 even when its
+            # contributions to the mean and variance are representable.
+            dtype = _max_precision_float_dtype(xp, device)
+            sample_weight = xp.astype(sample_weight, dtype, copy=False)
             sw_sum = xp.sum(sample_weight)
             n_new = float(sw_sum)
             if n_new == 0.0:
@@ -342,6 +347,9 @@ class GaussianNB(_BaseNB):
         if n_past == 0:
             return new_mu, new_var
 
+        if sample_weight is not None:
+            mu = xp.asarray(mu, dtype=dtype, device=device)
+            var = xp.asarray(var, dtype=dtype, device=device)
         n_total = n_past + n_new
 
         # Combine mean and variance of old and new data using normalized weights
@@ -511,8 +519,9 @@ class GaussianNB(_BaseNB):
                 self.class_count_[i], self.theta_[i, :], self.var_[i, :], X_i, sw_i
             )
 
-            self.theta_[i, :] = new_theta
-            self.var_[i, :] = new_sigma
+            # Weighted updates may use higher precision than the fitted arrays.
+            self.theta_[i, :] = xp.astype(new_theta, self.theta_.dtype, copy=False)
+            self.var_[i, :] = xp.astype(new_sigma, self.var_.dtype, copy=False)
             self.class_count_[i] += N_i
 
         self.var_[:, :] += self.epsilon_
