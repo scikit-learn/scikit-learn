@@ -387,10 +387,10 @@ def lasso_path(
     >>> X = np.array([[1, 2, 3.1], [2.3, 5.4, 4.3]]).T
     >>> y = np.array([1, 2, 3.1])
     >>> # Use lasso_path to compute a coefficient path
-    >>> _, coef_path, _ = lasso_path(X, y, alphas=[5., 1., .5])
+    >>> _, coef_path, _ = lasso_path(X, y, alphas=[5., 1., .5], tol=1e-6)
     >>> print(coef_path)
-    [[0.         0.         0.46874778]
-     [0.2159048  0.4425765  0.23689075]]
+    [[0.         0.         0.46910934]
+     [0.2159048  0.4425765  0.23671024]]
 
     >>> # Now use lars_path and 1D linear interpolation to compute the
     >>> # same path
@@ -987,9 +987,8 @@ class ElasticNet(RegressorMixin, MultiOutputLinearModel):
         If ``True``, X will be copied; else, it may be overwritten.
 
     tol : float, default=1e-4
-        The tolerance for the optimization: if the updates are smaller or equal to
-        ``tol``, the optimization code checks the dual gap for optimality and continues
-        until it is smaller or equal to ``tol``, see Notes below.
+        The tolerance for the optimization: the solver stops as soon as it finds the
+        dual gap to be smaller or equal to ``tol``, see Notes below.
 
     warm_start : bool, default=False
         When set to ``True``, reuse the solution of the previous call to fit as
@@ -1053,11 +1052,12 @@ class ElasticNet(RegressorMixin, MultiOutputLinearModel):
     To avoid unnecessary memory duplication the X argument of the fit method
     should be directly passed as a Fortran-contiguous numpy array.
 
-    The precise stopping criteria based on `tol` are the following: First, check that
-    that maximum coordinate update, i.e. :math:`\\max_j |w_j^{new} - w_j^{old}|`
-    is smaller or equal to `tol` times the maximum absolute coefficient,
-    :math:`\\max_j |w_j|`. If so, then additionally check whether the dual gap is
-    smaller or equal to `tol` times :math:`||y||_2^2 / n_{\\text{samples}}`.
+    The precise stopping criterion based on `tol` is the following: The solver stops if
+    the dual gap is smaller or equal to `tol` times
+    :math:`||y||_2^2 / n_{\\text{samples}}`. The dual gap is computed if the maximum
+    coordinate update, i.e. :math:`\\max_j |w_j^{new} - w_j^{old}|`, is smaller or equal
+    to `tol` times the maximum absolute coefficient, :math:`\\max_j |w_j|`. With an L1
+    penalty, i.e. `l1_ratio > 0`, it is computed at the latest every 10th iteration.
 
     The underlying coordinate descent solver uses gap safe screening rules to speedup
     fitting time, see :ref:`User Guide on coordinate descent <coordinate_descent>`.
@@ -1408,9 +1408,8 @@ class Lasso(ElasticNet):
         The maximum number of iterations.
 
     tol : float, default=1e-4
-        The tolerance for the optimization: if the updates are smaller or equal to
-        ``tol``, the optimization code checks the dual gap for optimality and continues
-        until it is smaller or equal to ``tol``, see Notes below.
+        The tolerance for the optimization: the solver stops as soon as it finds the
+        dual gap to be smaller or equal to ``tol``, see Notes below.
 
     warm_start : bool, default=False
         When set to ``True``, reuse the solution of the previous call to fit as
@@ -1482,11 +1481,12 @@ class Lasso(ElasticNet):
     regularization. Alpha corresponds to `1 / (2C)` in other linear
     models such as :class:`~sklearn.svm.LinearSVC`.
 
-    The precise stopping criteria based on `tol` are the following: First, check that
-    the maximum coordinate update, i.e. :math:`\\max_j |w_j^{new} - w_j^{old}|`
-    is smaller or equal to `tol` times the maximum absolute coefficient,
-    :math:`\\max_j |w_j|`. If so, then additionally check whether the dual gap is
-    smaller or equal to `tol` times :math:`||y||_2^2 / n_{\\text{samples}}`.
+    The precise stopping criterion based on `tol` is the following: The solver stops if
+    the dual gap is smaller or equal to `tol` times
+    :math:`||y||_2^2 / n_{\\text{samples}}`. The dual gap is computed at the latest
+    every 10th iteration, and earlier if the maximum coordinate update, i.e.
+    :math:`\\max_j |w_j^{new} - w_j^{old}|`, is smaller or equal to `tol` times the
+    maximum absolute coefficient, :math:`\\max_j |w_j|`.
 
     The target can be a 2-dimensional array, resulting in the optimization of the
     following objective::
@@ -2102,9 +2102,8 @@ class LassoCV(RegressorMixin, LinearModelCV):
         The maximum number of iterations.
 
     tol : float, default=1e-4
-        The tolerance for the optimization: if the updates are smaller or equal to
-        ``tol``, the optimization code checks the dual gap for optimality and continues
-        until it is smaller or equal to ``tol``.
+        The tolerance for the optimization: the solver stops as soon as it finds the
+        dual gap to be smaller or equal to ``tol``.
 
     copy_X : bool, default=True
         If ``True``, `X` will be copied; otherwise, it may be overwritten.
@@ -2356,9 +2355,8 @@ class ElasticNetCV(RegressorMixin, LinearModelCV):
         The maximum number of iterations.
 
     tol : float, default=1e-4
-        The tolerance for the optimization: if the updates are smaller or equal to
-        ``tol``, the optimization code checks the dual gap for optimality and continues
-        until it is smaller or equal to ``tol``.
+        The tolerance for the optimization: the solver stops as soon as it finds the
+        dual gap to be smaller or equal to ``tol``.
 
     cv : int, cross-validation generator or iterable, default=None
         Determines the cross-validation splitting strategy.
@@ -2623,9 +2621,8 @@ class MultiTaskElasticNet(ElasticNet):
         The maximum number of iterations.
 
     tol : float, default=1e-4
-        The tolerance for the optimization: if the updates are smaller or equal to
-        ``tol``, the optimization code checks the dual gap for optimality and continues
-        until it is smaller or equal to ``tol``.
+        The tolerance for the optimization: the solver stops as soon as it finds the
+        dual gap to be smaller or equal to ``tol``.
 
     warm_start : bool, default=False
         When set to ``True``, reuse the solution of the previous call to fit as
@@ -2920,9 +2917,8 @@ class MultiTaskLasso(MultiTaskElasticNet):
         The maximum number of iterations.
 
     tol : float, default=1e-4
-        The tolerance for the optimization: if the updates are smaller or equal to
-        ``tol``, the optimization code checks the dual gap for optimality and continues
-        until it is smaller or equal to ``tol``.
+        The tolerance for the optimization: the solver stops as soon as it finds the
+        dual gap to be smaller or equal to ``tol``.
 
     warm_start : bool, default=False
         When set to ``True``, reuse the solution of the previous call to fit as
@@ -3083,9 +3079,8 @@ class MultiTaskElasticNetCV(RegressorMixin, LinearModelCV):
         The maximum number of iterations.
 
     tol : float, default=1e-4
-        The tolerance for the optimization: if the updates are smaller or equal to
-        ``tol``, the optimization code checks the dual gap for optimality and continues
-        until it is smaller or equal to ``tol``.
+        The tolerance for the optimization: the solver stops as soon as it finds the
+        dual gap to be smaller or equal to ``tol``.
 
     cv : int, cross-validation generator or iterable, default=None
         Determines the cross-validation splitting strategy.
@@ -3190,10 +3185,10 @@ class MultiTaskElasticNetCV(RegressorMixin, LinearModelCV):
     ...         [[0, 0], [1, 1], [2, 2]])
     MultiTaskElasticNetCV(cv=3)
     >>> print(clf.coef_)
-    [[0.51841231 0.479658]
-     [0.51841231 0.479658]]
+    [[0.56087621 0.43750506]
+     [0.56087621 0.43750506]]
     >>> print(clf.intercept_)
-    [0.001929... 0.001929...]
+    [0.001618... 0.001618...]
     """
 
     _parameter_constraints: dict = {
@@ -3282,9 +3277,8 @@ class MultiTaskLassoCV(RegressorMixin, LinearModelCV):
         The maximum number of iterations.
 
     tol : float, default=1e-4
-        The tolerance for the optimization: if the updates are smaller or equal to
-        ``tol``, the optimization code checks the dual gap for optimality and continues
-        until it is smaller or equal to ``tol``.
+        The tolerance for the optimization: the solver stops as soon as it finds the
+        dual gap to be smaller or equal to ``tol``.
 
     copy_X : bool, default=True
         If ``True``, X will be copied; else, it may be overwritten.

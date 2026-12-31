@@ -113,8 +113,11 @@ def test_initialize_variants():
     [[NMF, {"solver": "cd"}], [NMF, {"solver": "mu"}], [MiniBatchNMF, {}]],
 )
 @pytest.mark.parametrize("init", (None, "nndsvd", "nndsvda", "nndsvdar", "random"))
-@pytest.mark.parametrize("alpha_W", (0.0, 1.0))
-@pytest.mark.parametrize("alpha_H", (0.0, 1.0, "same"))
+# Do not regularize only one of W and H: the objective then has no minimizer, as
+# scaling down the penalized factor and scaling up the other always decreases it.
+@pytest.mark.parametrize(
+    "alpha_W, alpha_H", [(0.0, 0.0), (0.5, 1.0), (1.0, 0.5), (1.0, "same")]
+)
 def test_nmf_fit_nn_output(Estimator, solver, init, alpha_W, alpha_H):
     # Test that the decomposition does not contain negative values
     A = np.c_[5.0 - np.arange(1, 6), 5.0 + np.arange(1, 6)]
@@ -124,12 +127,14 @@ def test_nmf_fit_nn_output(Estimator, solver, init, alpha_W, alpha_H):
         alpha_W=alpha_W,
         alpha_H=alpha_H,
         random_state=0,
+        max_iter=1000,
         **solver,
     )
     transf = model.fit_transform(A)
     assert not ((model.components_ < 0).any() or (transf < 0).any())
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize(
     ["Estimator", "solver"],
     [[NMF, {"solver": "cd"}], [NMF, {"solver": "mu"}], [MiniBatchNMF, {}]],
@@ -196,6 +201,7 @@ def test_nmf_true_reconstruction():
     assert_allclose(X, X_calc, atol=1)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("solver", ["cd", "mu"])
 def test_nmf_transform(solver):
     # Test that fit_transform is equivalent to fit.transform for NMF
@@ -344,6 +350,12 @@ def test_nmf_sparse_transform(Estimator, solver, csc_container):
     assert_allclose(A_fit_tr, A_tr, atol=1e-1)
 
 
+# ignore UserWarning raised when both solver='mu' and init='nndsvd'
+@pytest.mark.filterwarnings(
+    r"ignore:The multiplicative update \('mu'\) solver cannot update zeros present in"
+    r" the initialization"
+)
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("init", ["random", "nndsvd"])
 @pytest.mark.parametrize("solver", ("cd", "mu"))
 @pytest.mark.parametrize("alpha_W", (0.0, 1.0))
@@ -577,6 +589,8 @@ def test_nmf_multiplicative_update_sparse(csr_container):
         assert_allclose(H1, H3, atol=1e-4)
 
 
+# With beta_loss < 0 and X close to zero, WH can contain zeros.
+@pytest.mark.filterwarnings("ignore:divide by zero encountered in power:RuntimeWarning")
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_nmf_negative_beta_loss(csr_container):
     # Test that an error is raised if beta_loss < 0 and X contains zeros.
@@ -628,6 +642,7 @@ def test_minibatch_nmf_negative_beta_loss(beta_loss):
         nmf.fit(X)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize(
     ["Estimator", "solver"],
     [[NMF, {"solver": "cd"}], [NMF, {"solver": "mu"}], [MiniBatchNMF, {}]],
@@ -770,6 +785,7 @@ def test_nmf_underflow():
     assert_almost_equal(res, ref)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize(
     "dtype_in, dtype_out",
     [
@@ -918,6 +934,7 @@ def test_minibatch_nmf_verbose():
         sys.stdout = old_stdout
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("Estimator", [NMF, MiniBatchNMF])
 def test_nmf_n_components_auto(Estimator):
     # Check that n_components is correctly inferred
@@ -1010,6 +1027,12 @@ def test_nmf_custom_init_shape_error():
         nmf.fit(X, H=H, W=rng.random_sample((6, 3)))
 
 
+# ignore UserWarning raised when both solver='mu' and init='nndsvd'
+@pytest.mark.filterwarnings(
+    r"ignore:The multiplicative update \('mu'\) solver cannot update zeros present in"
+    r" the initialization"
+)
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 @pytest.mark.parametrize("init", (None, "nndsvd", "nndsvda", "nndsvdar", "random"))
 @pytest.mark.parametrize("shape", ((30, 10), (10, 30)), ids=("tall", "wide"))
 @pytest.mark.parametrize("solver", ("cd", "mu"))

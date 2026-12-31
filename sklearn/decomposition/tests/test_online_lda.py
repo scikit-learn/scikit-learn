@@ -374,6 +374,8 @@ def test_lda_fit_perplexity(csr_container):
     assert_almost_equal(perplexity1, perplexity2)
 
 
+# The perplexity is undefined (0 / 0) without any words.
+@pytest.mark.filterwarnings("ignore:invalid value encountered in scalar divide")
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_lda_empty_docs(csr_container):
     """Test LDA on empty document (all-zero rows)."""
