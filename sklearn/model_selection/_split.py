@@ -47,6 +47,7 @@ __all__ = [
     "PredefinedSplit",
     "RepeatedKFold",
     "RepeatedStratifiedKFold",
+    "RollingTimeSeriesSplit",
     "ShuffleSplit",
     "StratifiedGroupKFold",
     "StratifiedKFold",
@@ -1304,6 +1305,188 @@ class TimeSeriesSplit(_BaseKFold):
                     indices[:train_end],
                     indices[test_start : test_start + test_size],
                 )
+
+
+class RollingTimeSeriesSplit(BaseCrossValidator):
+    """Rolling Window Cross-Validator.
+
+    Provides train/test indices to split time-series data using a sliding
+    window with fixed `train_size` and `test_size` instead of `n_splits`.
+
+    Parameters
+    ----------
+    train_size : int
+        Size of the training set in each split. When `remainder="absorb"` and
+        `align="right"`, the first training set may be larger than
+        `train_size`.
+
+    test_size : int
+        Size of the test set in each split.
+
+    step_size : int, default=None
+        Number of samples to shift the window between splits.
+        - If None, defaults to `test_size` (resulting in disjoint test sets).
+        - If equal to `train_size`, results in disjoint training sets when
+          `gap=0` and `remainder="drop"`.
+
+    gap : int, default=0
+        Number of samples to exclude from the end of each train set before
+        the test set.
+
+    align : {"right", "left"}, default="right"
+        Anchor point used when `n_samples` does not divide evenly into full
+        splits:
+        - `"right"`: anchors the last split to the end of the dataset to
+          include the most recent observations.
+        - `"left"`: anchors the first split to index 0, leaving any incomplete
+          trailing samples unused.
+
+    remainder : {"drop", "absorb"}, default="drop"
+        How to handle leftover historical samples when `align="right"`:
+        - `"drop"`: discard leftover samples so every split has exactly
+          `train_size` training observations.
+        - `"absorb"`: attach leftover samples at the beginning of the series
+          to the first training set. Has no effect when `align="left"` (emits
+          a `UserWarning`).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from sklearn.model_selection import RollingTimeSeriesSplit
+    >>> X = np.arange(14)
+    >>> cv = RollingTimeSeriesSplit(train_size=4, test_size=1, step_size=4)
+    >>> for i, (train, test) in enumerate(cv.split(X)):
+    ...     print(f"Split {i}: Train={train}, Test={test}")
+    Split 0: Train=[1 2 3 4], Test=[5]
+    Split 1: Train=[5 6 7 8], Test=[9]
+    Split 2: Train=[ 9 10 11 12], Test=[13]
+    >>> # Absorb the historical remainder into the first training set
+    >>> cv_absorb = RollingTimeSeriesSplit(
+    ...     train_size=4, test_size=1, step_size=4, remainder="absorb"
+    ... )
+    >>> for i, (train, test) in enumerate(cv_absorb.split(X)):
+    ...     print(f"Split {i}: Train={train}, Test={test}")
+    Split 0: Train=[0 1 2 3 4], Test=[5]
+    Split 1: Train=[5 6 7 8], Test=[9]
+    Split 2: Train=[ 9 10 11 12], Test=[13]
+    """
+
+    def __init__(
+        self,
+        train_size,
+        test_size,
+        step_size=None,
+        gap=0,
+        align="right",
+        remainder="drop",
+    ):
+        self.train_size = train_size
+        self.test_size = test_size
+        self.step_size = step_size
+        self.gap = gap
+        self.align = align
+        self.remainder = remainder
+
+    def get_n_splits(self, X=None, y=None, groups=None):
+        """Returns the number of splitting iterations in the cross-validator.
+
+        Parameters
+        ----------
+        X : object, default=None
+            Training data used to determine the number of samples.
+
+        y : object, default=None
+            Always ignored, exists for compatibility.
+
+        groups : object, default=None
+            Always ignored, exists for compatibility.
+
+        Returns
+        -------
+        n_splits : int
+            Returns the number of splitting iterations in the cross-validator.
+        """
+        if X is None:
+            raise ValueError("The 'X' parameter is required to calculate n_splits.")
+
+        n_samples = _num_samples(X)
+        step = self.step_size if self.step_size is not None else self.test_size
+
+        min_len = self.train_size + self.gap + self.test_size
+        if n_samples < min_len:
+            return 0
+
+        return (n_samples - min_len) // step + 1
+
+    def split(self, X, y=None, groups=None):
+        """Generate indices to split data into training and test set.
+
+        Parameters
+        ----------
+        X : array-like of shape (n_samples, n_features)
+            Training data, where `n_samples` is the number of samples
+            and `n_features` is the number of features.
+
+        y : array-like of shape (n_samples,), default=None
+            Always ignored, exists for compatibility.
+
+        groups : array-like of shape (n_samples,), default=None
+            Always ignored, exists for compatibility.
+
+        Yields
+        ------
+        train : ndarray
+            The training set indices for that split.
+
+        test : ndarray
+            The testing set indices for that split.
+        """
+        if self.align not in {"right", "left"}:
+            raise ValueError(
+                f"align must be either 'right' or 'left', got {self.align!r}."
+            )
+        if self.remainder not in {"drop", "absorb"}:
+            raise ValueError(
+                f"remainder must be either 'drop' or 'absorb', got {self.remainder!r}."
+            )
+
+        X, y, groups = indexable(X, y, groups)
+        n_samples = _num_samples(X)
+        indices = np.arange(n_samples)
+
+        step = self.step_size if self.step_size is not None else self.test_size
+        gap = self.gap
+
+        n_splits = self.get_n_splits(X, y, groups)
+        if n_splits <= 0:
+            raise ValueError(
+                f"n_samples={n_samples} is too small for the given parameters."
+            )
+
+        if self.align == "left" and self.remainder == "absorb":
+            warnings.warn(
+                "remainder='absorb' has no effect when align='left', because "
+                "leftover samples are located at the end of the series.",
+                UserWarning,
+            )
+
+        block_len = self.train_size + gap + self.test_size
+        total_covered = block_len + (n_splits - 1) * step
+        offset = n_samples - total_covered if self.align == "right" else 0
+
+        for i in range(n_splits):
+            base_start = offset + (i * step)
+
+            if i == 0 and self.align == "right" and self.remainder == "absorb":
+                train_start = 0
+            else:
+                train_start = base_start
+
+            train_end = base_start + self.train_size
+            test_start = train_end + gap
+            test_end = test_start + self.test_size
+
+            yield indices[train_start:train_end], indices[test_start:test_end]
 
 
 class LeaveOneGroupOut(GroupsConsumerMixin, BaseCrossValidator):
