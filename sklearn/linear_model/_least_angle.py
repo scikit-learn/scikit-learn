@@ -824,8 +824,7 @@ def _lars_path_solver(
             # update the sign, important for LAR
             sign_active[idx] = -sign_active[idx]
 
-            if method == "lasso":
-                gamma_ = z_pos
+            gamma_ = z_pos
             drop = True
 
         n_iter += 1
@@ -853,7 +852,7 @@ def _lars_path_solver(
         Cov -= gamma_ * corr_eq_dir
 
         # See if any coefficient has changed sign
-        if drop and method == "lasso":
+        if drop:
             # handle the case when idx is not length of 1
             for ii in idx:
                 arrayfuncs.cholesky_delete(L[:n_active, :n_active], ii)
