@@ -16,6 +16,7 @@ from sklearn.utils.fixes import (
 )
 from sklearn.utils.sparsefuncs import (
     _implicit_column_offset,
+    _implicit_vstack,
     count_nonzero,
     csc_median_axis_0,
     incr_mean_variance_axis,
@@ -1003,6 +1004,61 @@ def test_implit_center_rmatvec(global_random_seed, centered_matrices):
     y = rng.standard_normal(X_dense_centered.shape[0])
     assert_allclose(X_dense_centered.T @ y, X_sparse_centered.rmatvec(y))
     assert_allclose(X_dense_centered.T @ y, X_sparse_centered.T @ y)
+
+
+@pytest.fixture(scope="module", params=CSR_CONTAINERS + CSC_CONTAINERS)
+def vstacked_matrices(request):
+    """Returns equivalent tuple[sp.linalg.LinearOperator, np.ndarray]."""
+    sparse_container = request.param
+
+    rng = np.random.default_rng(42)
+
+    A = rng.standard_normal((100, 50))
+    B_sparse = sparse_container(
+        _sparse_random_array((399, 50), density=0.2, format="csr", rng=rng)
+    )
+    mu = np.asarray(B_sparse.mean(axis=0)).ravel()
+    B = _implicit_column_offset(B_sparse, mu)
+    C = sparse_container(
+        _sparse_random_array((1, 50), density=0.2, format="csr", rng=rng)
+    )
+
+    X_sparse_vstacked = _implicit_vstack((A, B, C))
+    X_dense_vstacked = np.vstack((A, B_sparse.toarray() - mu, C.toarray()))
+
+    return X_sparse_vstacked, X_dense_vstacked
+
+
+def test_implicit_vstack_matmat(global_random_seed, vstacked_matrices):
+    X_sparse_vstacked, X_dense_vstacked = vstacked_matrices
+    rng = np.random.default_rng(global_random_seed)
+    Y = rng.standard_normal((X_dense_vstacked.shape[1], 50))
+    assert_allclose(X_dense_vstacked @ Y, X_sparse_vstacked.matmat(Y))
+    assert_allclose(X_dense_vstacked @ Y, X_sparse_vstacked @ Y)
+
+
+def test_implicit_vstack_matvec(global_random_seed, vstacked_matrices):
+    X_sparse_vstacked, X_dense_vstacked = vstacked_matrices
+    rng = np.random.default_rng(global_random_seed)
+    y = rng.standard_normal(X_dense_vstacked.shape[1])
+    assert_allclose(X_dense_vstacked @ y, X_sparse_vstacked.matvec(y))
+    assert_allclose(X_dense_vstacked @ y, X_sparse_vstacked @ y)
+
+
+def test_implicit_vstack_rmatmat(global_random_seed, vstacked_matrices):
+    X_sparse_vstacked, X_dense_vstacked = vstacked_matrices
+    rng = np.random.default_rng(global_random_seed)
+    Y = rng.standard_normal((X_dense_vstacked.shape[0], 50))
+    assert_allclose(X_dense_vstacked.T @ Y, X_sparse_vstacked.rmatmat(Y))
+    assert_allclose(X_dense_vstacked.T @ Y, X_sparse_vstacked.T @ Y)
+
+
+def test_implicit_vstack_rmatvec(global_random_seed, vstacked_matrices):
+    X_sparse_vstacked, X_dense_vstacked = vstacked_matrices
+    rng = np.random.default_rng(global_random_seed)
+    y = rng.standard_normal(X_dense_vstacked.shape[0])
+    assert_allclose(X_dense_vstacked.T @ y, X_sparse_vstacked.rmatvec(y))
+    assert_allclose(X_dense_vstacked.T @ y, X_sparse_vstacked.T @ y)
 
 
 @pytest.mark.parametrize(
