@@ -1592,7 +1592,8 @@ def permutation_test_score(
 
         `(C + 1) / (n_permutations + 1)`
 
-        Where C is the number of permutations whose score >= the true score.
+        Where C is the number of permutations whose score >= the true score,
+        up to a small relative tolerance for floating point rounding errors.
 
         The best possible p-value is 1/(n_permutations + 1), the worst is 1.0.
 
@@ -1712,7 +1713,8 @@ def permutation_test_score(
         for _ in range(n_permutations)
     )
     permutation_scores = np.array(permutation_scores)
-    pvalue = (np.sum(permutation_scores >= score) + 1.0) / (n_permutations + 1)
+    tol = 10 * np.finfo(score.dtype).eps * np.abs(score)
+    pvalue = (np.sum(permutation_scores >= score - tol) + 1.0) / (n_permutations + 1)
     return score, permutation_scores, pvalue
 
 

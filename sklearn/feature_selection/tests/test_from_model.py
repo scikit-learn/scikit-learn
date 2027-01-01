@@ -103,6 +103,8 @@ def test_max_features_error(max_features, err_type, err_msg):
         transformer.fit(data, y)
 
 
+# max_features=0 selects no features
+@pytest.mark.filterwarnings("ignore:No features were selected:UserWarning")
 @pytest.mark.parametrize("max_features", [0, 2, data.shape[1], None])
 def test_inferred_max_features_integer(max_features):
     """Check max_features_ and output shape for integer max_features."""
@@ -330,6 +332,8 @@ def test_sample_weight():
         ElasticNetCV(l1_ratio=[1], random_state=42),
     ],
 )
+# Some estimators have all coefficients equal to zero.
+@pytest.mark.filterwarnings("ignore:No features were selected:UserWarning")
 def test_coef_default_threshold(estimator):
     X, y = datasets.make_classification(
         n_samples=100,
@@ -681,9 +685,10 @@ def test_from_model_estimator_attribute_error():
 )
 def test_feature_importance_sparse(feature_importance):
     from_model_sparse = SelectFromModel(
-        estimator=LogisticRegression(), importance_getter=feature_importance
+        estimator=LogisticRegression(max_iter=1000),
+        importance_getter=feature_importance,
     )
-    from_model_dense = SelectFromModel(estimator=LogisticRegression())
+    from_model_dense = SelectFromModel(estimator=LogisticRegression(max_iter=1000))
 
     from_model_sparse.fit(data, y)
     from_model_dense.fit(data, y)

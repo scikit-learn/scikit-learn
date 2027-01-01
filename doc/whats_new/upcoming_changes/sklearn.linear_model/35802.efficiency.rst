@@ -1,0 +1,5 @@
+- The solver `"newton-cd"` of :class:`linear_model.LogisticRegression` is faster and
+  uses less memory for multiclass problems with `fit_intercept=True`, in particular on
+  data with many features. Its inner coordinate descent solver now updates the
+  intercepts class by class.
+  By :user:`Christian Lorentzen <lorentzenchr>`.

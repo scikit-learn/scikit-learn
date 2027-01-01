@@ -770,22 +770,25 @@ class SplineTransformer(TransformerMixin, BaseEstimator):
                 knots = np.nanpercentile(X, percentile_ranks, axis=0)
             else:
                 knots = _weighted_percentile(X, sample_weight, percentile_ranks).T
+                # _weighted_percentile keeps the dtype of X.
+                knots = knots.astype(np.float64, copy=False)
 
         else:
             # knots == 'uniform':
             # Note that the variable `knots` has already been validated and
             # `else` is therefore safe.
             # Disregard observations with zero weight.
-            mask = slice(None, None, 1) if sample_weight is None else sample_weight > 0
-            x_min = np.zeros(X.shape[1], dtype=np.float64)
-            x_max = np.zeros(X.shape[1], dtype=np.float64)
-            for feature_idx in range(X.shape[1]):
-                x = X[mask, feature_idx]
-                if np.all(np.isnan(x)):
-                    continue
-                else:
-                    x_min[feature_idx] = np.nanmin(x)
-                    x_max[feature_idx] = np.nanmax(x)
+            if sample_weight is not None:
+                X = X[sample_weight > 0]
+            # np.fmin.reduce and np.fmax.reduce ignore NaN values, like np.nanmin
+            # and np.nanmax, but don't warn when a feature only has missing values.
+            # They return NaN for such a feature, which then gets a [0, 0] base
+            # interval.
+            x_min = np.fmin.reduce(X, axis=0).astype(np.float64)
+            x_max = np.fmax.reduce(X, axis=0).astype(np.float64)
+            all_nan = np.isnan(x_min)
+            x_min[all_nan] = 0
+            x_max[all_nan] = 0
 
             knots = np.linspace(
                 start=x_min,

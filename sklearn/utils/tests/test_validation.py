@@ -157,7 +157,7 @@ def test_as_float_array():
 
 @pytest.mark.filterwarnings("ignore::scipy.sparse.SparseEfficiencyWarning")
 @pytest.mark.parametrize(
-    "X", [np.random.random((10, 2)), _sparse_random_array((10, 2), format="csr")]
+    "X", [np.random.random((10, 2)), _sparse_random_array((10, 2), format="csr", rng=0)]
 )
 def test_as_float_array_nan(X):
     X = X.copy()
@@ -300,6 +300,19 @@ def test_check_array_links_to_imputer_doc_only_for_X(input_name, retype):
         with pytest.raises(ValueError, match=f"Input {input_name} contains NaN") as ctx:
             SVR().fit(data, np.ones(data.shape[0]))
         assert extended_msg in ctx.value.args[0]
+
+
+def test_check_array_inf_and_minus_inf_no_runtime_warning():
+    """Check that an array with both inf and -inf only raises the ValueError.
+
+    The sum of inf and -inf is NaN, for which numpy emits a RuntimeWarning that
+    should not be passed on.
+    """
+    X = np.array([[1.0, np.inf], [2.0, -np.inf]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="Input contains infinity"):
+            check_array(X)
 
 
 def test_check_array_ensure_all_finite_object():
@@ -739,7 +752,7 @@ def test_check_array_accept_sparse_no_exception():
 
 @pytest.fixture(params=["csr", "csc", "coo", "bsr"])
 def X_64bit(request):
-    X = _sparse_random_array((20, 10), format=request.param)
+    X = _sparse_random_array((20, 10), format=request.param, rng=0)
 
     if request.param == "coo":
         if hasattr(X, "coords"):
@@ -2077,6 +2090,8 @@ def test_get_feature_names_pandas_with_ints_no_warning(names):
     Column names with consistent dtypes will not warn, such as int or MultiIndex.
     """
     pd = pytest.importorskip("pandas")
+    if isinstance(names, list) and isinstance(names[0], list):
+        names = pd.MultiIndex.from_arrays(names)
     X = pd.DataFrame([[1, 2], [4, 5], [5, 6]], columns=names)
 
     with warnings.catch_warnings():

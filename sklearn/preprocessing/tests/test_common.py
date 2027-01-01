@@ -39,6 +39,8 @@ def _get_valid_samples_by_column(X, col):
     return X[:, [col]][~np.isnan(X[:, col])]
 
 
+# The data has many diagonals, which is inefficient for the DIA format.
+@pytest.mark.filterwarnings("ignore:Constructing a DIA matrix")
 @pytest.mark.parametrize(
     "est, func, support_sparse, strictly_positive, omit_kwargs",
     [
