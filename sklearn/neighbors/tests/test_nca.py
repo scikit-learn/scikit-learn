@@ -586,3 +586,24 @@ def test_nca_feature_names_out(n_components):
     )
 
     assert_array_equal(names_out, expected_names_out)
+
+
+@pytest.mark.parametrize(
+    "y",
+    [
+        np.array(["a", "b", "a", "b"]),
+        np.array(["a", "b", "a", "b"], dtype=object),
+        ["a", "b", "a", "b"],
+    ],
+)
+def test_nca_non_numeric_labels(y):
+    """Check that NCA accepts non-numeric class labels.
+
+    Non-regression test for gh-35161.
+    """
+    X = np.array([[0, 0], [0, 1], [2, 0], [2, 1]], dtype=float)
+    nca = NeighborhoodComponentsAnalysis(
+        n_components=2, init="identity", random_state=42
+    )
+    X_transformed = nca.fit_transform(X, y)
+    assert X_transformed.shape == X.shape
