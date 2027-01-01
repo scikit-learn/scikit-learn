@@ -246,7 +246,7 @@ class NeighborhoodComponentsAnalysis(
             y,
             validate_separately=(
                 {"accept_sparse": True, "ensure_min_samples": 2},
-                {"accept_sparse": False, "ensure_2d": False},
+                {"accept_sparse": False, "ensure_2d": False, "dtype": None},
             ),
         )
         check_classification_targets(y)
