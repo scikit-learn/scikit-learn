@@ -641,6 +641,80 @@ def test_resample_stratified_replace():
     assert np.unique(X_replace).shape[0] == 100
 
 
+def test_resample_stratified_keeps_rare_class():
+    """Check that stratified resampling does not discard rare classes.
+
+    Non-regression test for
+    https://github.com/scikit-learn/scikit-learn/issues/17321
+    """
+    y = np.array([1, 1, 2, 3, 2, 2, 1, 3, 1, 1, 2, 3, 2, 2, 1, 3, 4, 4])
+    classes, class_counts = np.unique(y, return_counts=True)
+
+    # with as many samples as classes, each class is sampled exactly once
+    y_resampled = resample(
+        y, n_samples=classes.size, replace=False, stratify=y, random_state=0
+    )
+    assert_array_equal(np.sort(y_resampled), classes)
+
+    for n_samples in range(classes.size, y.size + 1):
+        y_resampled = resample(
+            y, n_samples=n_samples, replace=False, stratify=y, random_state=0
+        )
+        n_i = np.array([np.sum(y_resampled == c) for c in classes])
+        assert y_resampled.size == n_samples
+        # every class is represented and no class contributes more samples than
+        # it has
+        assert np.all(n_i >= 1)
+        assert np.all(n_i <= class_counts)
+        # for this data giving the rare class a sample only costs the largest
+        # classes one sample, so the allocation stays within one sample of the
+        # proportions of the original data
+        assert np.all(np.abs(n_i - class_counts / y.size * n_samples) <= 1)
+
+
+def test_resample_stratified_rare_class_skewed():
+    # Even when the proportional share of the rare classes is far below one,
+    # each of them gets a sample as soon as there is room for one sample per
+    # class. The largest class is the only one that can give, so it ends up
+    # further than one sample below its proportional share: it keeps three of
+    # the six samples instead of the 5.82 it is entitled to.
+    y = np.array([0] * 97 + [1, 2, 3])
+
+    y_resampled = resample(y, n_samples=4, replace=False, stratify=y, random_state=0)
+    assert_array_equal(np.sort(y_resampled), [0, 1, 2, 3])
+
+    y_resampled = resample(y, n_samples=6, replace=False, stratify=y, random_state=0)
+    assert_array_equal(np.bincount(y_resampled), [3, 1, 1, 1])
+
+
+def test_resample_stratified_fewer_samples_than_classes():
+    """Check that a proportional allocation is kept when it cannot fit all classes.
+
+    With fewer samples than classes some classes have to be left out, and the
+    rarest one is the first to go.
+    """
+    y = np.array([1, 1, 2, 3, 2, 2, 1, 3, 1, 1, 2, 3, 2, 2, 1, 3, 4, 4])
+
+    y_resampled = resample(y, n_samples=3, replace=False, stratify=y, random_state=0)
+
+    assert y_resampled.size == 3
+    assert_array_equal(np.unique(y_resampled), [1, 2, 3])
+
+
+def test_resample_stratified_keeps_rare_class_replace():
+    """Check that stratified resampling with replacement keeps rare classes."""
+    # class 1 is only one of a hundred samples, so its proportional share is
+    # below one sample for all the sizes below
+    y = np.array([0] * 99 + [1])
+
+    for n_samples in (2, 10, 97):
+        y_resampled = resample(
+            y, n_samples=n_samples, replace=True, stratify=y, random_state=0
+        )
+        assert y_resampled.size == n_samples
+        assert_array_equal(np.unique(y_resampled), [0, 1])
+
+
 def test_resample_stratify_2dy():
     # Make sure y can be 2d when stratifying
     rng = np.random.RandomState(0)

@@ -1,0 +1,6 @@
+- :func:`utils.resample` no longer drops classes when `stratify` is used: if
+  `n_samples` is greater than or equal to the number of classes, the resampled
+  data contains at least one sample of each class. The samples are taken from
+  the class with the largest surplus over its proportional share, so that the
+  allocation stays as close to the class proportions as the one-sample-per-class
+  requirement allows.
