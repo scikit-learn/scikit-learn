@@ -471,7 +471,6 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         acc_prediction_time = 0.0
         X, known_categories = self._preprocess_X(X, reset=True)
         y = _check_y(y, estimator=self)
-        y = self._encode_y(y)
         check_consistent_length(X, y)
         # Do not create unit sample weights by default to later skip some
         # computation
@@ -481,6 +480,7 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
             self._fitted_with_sw = True
 
         sample_weight = self._finalize_sample_weight(sample_weight, y)
+        y = self._encode_y(y)
 
         validation_data_provided = X_val is not None or y_val is not None
         if validation_data_provided:
