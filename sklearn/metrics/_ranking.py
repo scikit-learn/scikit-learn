@@ -2197,8 +2197,10 @@ def top_k_accuracy_score(
     """
     y_true = check_array(y_true, ensure_2d=False, dtype=None)
     y_true = column_or_1d(y_true)
+    if labels is not None:
+        labels = column_or_1d(labels)
     y_type = type_of_target(y_true, input_name="y_true")
-    if y_type == "binary" and labels is not None and len(labels) > 2:
+    if y_type == "binary" and labels is not None and size(labels) > 2:
         y_type = "multiclass"
     if y_type not in {"binary", "multiclass"}:
         raise ValueError(
@@ -2221,12 +2223,20 @@ def top_k_accuracy_score(
                 f"`y_score.shape={y_score.shape}`."
             )
 
+    xp, _, device_ = get_namespace_and_device(y_score)
+    # `y_true` may hold strings, which only NumPy supports, while `y_score` is
+    # e.g. a torch tensor. It is therefore moved to the namespace of `y_score` only
+    # once integer encoded. Until then, `labels` has to follow `y_true` because the
+    # two are compared with each other.
+    xp_y_true, _, device_y_true = get_namespace_and_device(y_true)
+    labels = move_to(labels, xp=xp_y_true, device=device_y_true)
+    sample_weight = move_to(sample_weight, xp=xp, device=device_)
     check_consistent_length(y_true, y_score, sample_weight)
     y_score_n_classes = y_score.shape[1] if y_score.ndim == 2 else 2
 
     if labels is None:
         classes = _unique(y_true)
-        n_classes = len(classes)
+        n_classes = classes.shape[0]
 
         if n_classes != y_score_n_classes:
             raise ValueError(
@@ -2236,15 +2246,14 @@ def top_k_accuracy_score(
                 "to the `labels` parameter."
             )
     else:
-        labels = column_or_1d(labels)
         classes = _unique(labels)
-        n_labels = len(labels)
-        n_classes = len(classes)
+        n_labels = labels.shape[0]
+        n_classes = classes.shape[0]
 
         if n_classes != n_labels:
             raise ValueError("Parameter 'labels' must be unique.")
 
-        if not np.array_equal(classes, labels):
+        if bool(xp_y_true.any(classes != labels)):
             raise ValueError("Parameter 'labels' must be ordered.")
 
         if n_classes != y_score_n_classes:
@@ -2253,8 +2262,11 @@ def top_k_accuracy_score(
                 f"number of classes in 'y_score' ({y_score_n_classes})."
             )
 
-        if len(np.setdiff1d(y_true, classes)):
+        if not bool(xp_y_true.all(xpx.isin(y_true, classes, xp=xp_y_true))):
             raise ValueError("'y_true' contains labels not in parameter 'labels'.")
+
+    y_true_encoded = _encode_labels(y_true, uniques=classes)
+    y_true_encoded = move_to(y_true_encoded, xp=xp, device=device_)
 
     if k >= n_classes:
         warnings.warn(
@@ -2264,26 +2276,29 @@ def top_k_accuracy_score(
             ),
             UndefinedMetricWarning,
         )
-
-    y_true_encoded = _encode_labels(y_true, uniques=classes)
-
-    if y_type == "binary":
-        if k == 1:
-            threshold = 0.5 if y_score.min() >= 0 and y_score.max() <= 1 else 0
-            y_pred = (y_score > threshold).astype(np.int64)
-            hits = y_pred == y_true_encoded
-        else:
-            hits = np.ones_like(y_score, dtype=np.bool_)
-    elif y_type == "multiclass":
-        sorted_pred = np.argsort(y_score, axis=1, kind="mergesort")[:, ::-1]
-        hits = (y_true_encoded == sorted_pred[:, :k].T).any(axis=0)
-
-    if normalize:
-        return float(np.average(hits, weights=sample_weight))
-    elif sample_weight is None:
-        return float(np.sum(hits))
+        hits = xp.ones(y_score.shape[0], dtype=xp.bool, device=device_)
+    elif y_type == "binary":
+        # Integer arrays cannot be compared with a Python float in the array API
+        # standard. For integer scores in [0, 1], both thresholds are equivalent.
+        is_proba = (
+            xp.isdtype(y_score.dtype, "real floating")
+            and bool(xp.min(y_score) >= 0)
+            and bool(xp.max(y_score) <= 1)
+        )
+        threshold = 0.5 if is_proba else 0
+        y_pred = xp.astype(y_score > threshold, xp.int64)
+        hits = y_pred == y_true_encoded
     else:
-        return float(np.dot(hits, sample_weight))
+        # The true class is in the top k iff fewer than k classes rank ahead
+        # of it, which avoids sorting the scores. Ties are resolved in favor
+        # of the highest index.
+        true_idx = y_true_encoded[:, None]
+        true_score = xp.take_along_axis(y_score, true_idx, axis=1)
+        higher_index = xp.arange(n_classes, device=device_) > true_idx
+        ahead = (y_score > true_score) | ((y_score == true_score) & higher_index)
+        hits = xp.count_nonzero(ahead, axis=1) < k
+
+    return float(_average(hits, weights=sample_weight, normalize=normalize, xp=xp))
 
 
 @validate_params(
