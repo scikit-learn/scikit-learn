@@ -89,6 +89,13 @@ python_environment_install_and_activate() {
         echo "Installing pillow from latest sources"
         pip install https://github.com/python-pillow/Pillow/archive/main.zip
     fi
+
+    if [[ "$DISTRIB" == "conda-pip-scipy-rc" ]]; then
+        echo "Installing the SciPy 2.0 release candidate and CPU PyTorch"
+        pip install --pre --upgrade --timeout=60 "scipy>=2.0.0rc1,<2.1" --only-binary :all:
+        check_packages_dev_version scipy
+        pip install --timeout=60 "torch==2.14.1" --index-url https://download.pytorch.org/whl/cpu
+    fi
 }
 
 scikit_learn_install() {
