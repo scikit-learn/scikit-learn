@@ -1,0 +1,6 @@
+- :func:`utils.check_array` now treats the dtypes of pandas, polars and pyarrow
+  dataframes the same way. With `dtype=[np.float64, np.float32]`, polars and pyarrow
+  columns of type `float32` are no longer converted to `float64`. Pandas nullable
+  dtypes, e.g. `Int32`, `Float32` and `boolean`, are no longer converted to `float64`
+  unless integers or booleans have missing values.
+  By :user:`Christian Lorentzen <lorentzenchr>`.
