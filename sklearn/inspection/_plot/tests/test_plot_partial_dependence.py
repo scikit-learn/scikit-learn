@@ -177,17 +177,17 @@ def test_plot_partial_dependence_kind(
 @pytest.mark.parametrize(
     "input_type, feature_names_type",
     [
-        ("pandas", None),
-        ("pandas", "list"),
+        ("dataframe", None),
+        ("dataframe", "list"),
         ("list", "list"),
         ("array", "list"),
-        ("pandas", "array"),
+        ("dataframe", "array"),
         ("list", "array"),
         ("array", "array"),
-        ("pandas", "series"),
+        ("dataframe", "series"),
         ("list", "series"),
         ("array", "series"),
-        ("pandas", "index"),
+        ("dataframe", "index"),
         ("list", "index"),
         ("array", "index"),
     ],
@@ -798,7 +798,7 @@ def test_plot_partial_dependence_does_not_override_ylabel(
 @pytest.mark.parametrize(
     "categorical_features, array_type",
     [
-        (["col_A", "col_C"], "pandas"),
+        (["col_A", "col_C"], "dataframe"),
         ([0, 2], "array"),
         ([True, False, True], "array"),
     ],
@@ -980,7 +980,7 @@ def test_partial_dependence_overwrite_labels(
 @pytest.mark.parametrize(
     "categorical_features, array_type",
     [
-        (["col_A", "col_C"], "pandas"),
+        (["col_A", "col_C"], "dataframe"),
         ([0, 2], "array"),
         ([True, False, True], "array"),
     ],

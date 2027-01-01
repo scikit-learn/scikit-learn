@@ -1413,21 +1413,36 @@ def test_num_samples_on_non_standard_shape():
 
 
 @pytest.mark.parametrize(
-    "constructor_name", ["list", "tuple", "array", "series", "polars_series"]
+    "constructor_kwargs",
+    [
+        {"constructor_type": "list"},
+        {"constructor_type": "tuple"},
+        {"constructor_type": "array"},
+        {"constructor_type": "series", "constructor_lib": "pandas"},
+        {"constructor_type": "series", "constructor_lib": "polars"},
+    ],
 )
-def test_num_samples_on_1d(constructor_name):
+def test_num_samples_on_1d(constructor_kwargs):
     """Test _num_samples on different 1d input X."""
-    X = _convert_container(list(range(3)), constructor_name)
+    X = _convert_container(list(range(3)), **constructor_kwargs)
     assert _num_samples(X) == 3
 
 
 @pytest.mark.parametrize(
-    "constructor_name",
-    ["list", "tuple", "array", "sparse", "pandas", "pyarrow", "polars"],
+    "constructor_kwargs",
+    [
+        {"constructor_type": "list"},
+        {"constructor_type": "tuple"},
+        {"constructor_type": "array"},
+        {"constructor_type": "array", "sparse_container": "matrix"},
+        {"constructor_type": "dataframe", "constructor_lib": "pandas"},
+        {"constructor_type": "dataframe", "constructor_lib": "pyarrow"},
+        {"constructor_type": "dataframe", "constructor_lib": "polars"},
+    ],
 )
-def test_num_samples_on_dataframe_likes(constructor_name):
+def test_num_samples_on_dataframe_likes(constructor_kwargs):
     """Test _num_samples on different dataframe-like input X."""
-    X = _convert_container([[1, 11], [2, 22], [3, 33]], constructor_name)
+    X = _convert_container([[1, 11], [2, 22], [3, 33]], **constructor_kwargs)
     assert _num_samples(X) == 3
 
 
@@ -2029,13 +2044,22 @@ def test_check_pandas_sparse_valid(ntype1, ntype2, expected_subtype):
 
 
 @pytest.mark.parametrize(
-    "constructor_name",
-    ["list", "tuple", "array", "pandas", "sparse_csr", "sparse_csc"],
+    "constructor_type, constructor_kwargs",
+    [(input_type, {}) for input_type in ("list", "tuple", "array", "dataframe")]
+    + [
+        (
+            "array",
+            {"sparse_container": sparse_container, "sparse_format": sparse_format},
+        )
+        for sparse_container, sparse_format in product(
+            ("matrix", "array"), ("csr", "csc")
+        )
+    ],
 )
-def test_num_features(constructor_name):
+def test_num_features(constructor_type, constructor_kwargs):
     """Check _num_features for array-likes."""
     X = [[1, 2, 3], [4, 5, 6]]
-    X = _convert_container(X, constructor_name)
+    X = _convert_container(X, constructor_type, **constructor_kwargs)
     assert _num_features(X) == 3
 
 
@@ -2100,12 +2124,17 @@ def test_get_feature_names_pandas_with_ints_no_warning(names):
     assert names is None
 
 
-@pytest.mark.parametrize("constructor_name", ["pyarrow", "pandas", "polars"])
-def test_get_feature_names_4_dataframes(constructor_name):
+@pytest.mark.parametrize("constructor_lib", ["pyarrow", "pandas", "polars"])
+def test_get_feature_names_4_dataframes(constructor_lib):
     """Test _get_features_names on dataframes."""
     data = [[1, 4, 2], [3, 3, 6]]
     columns = ["col_0", "col_1", "col_2"]
-    df = _convert_container(data, constructor_name, column_names=columns)
+    df = _convert_container(
+        data,
+        "dataframe",
+        constructor_lib=constructor_lib,
+        column_names=columns,
+    )
     feature_names = _get_feature_names(df)
 
     assert_array_equal(feature_names, columns)
@@ -2156,17 +2185,27 @@ class PassthroughTransformer(BaseEstimator):
 
 
 @pytest.mark.parametrize(
-    ["constructor_name", "feature_names", "msg"],
+    ["constructor_type", "constructor_lib", "feature_names", "msg"],
     [
-        ("array", ["x0", "x1", "x2"], "input_features should have length equal to"),
-        ("pandas", ["a", "b", "c"], "input_features is not equal to"),
-        ("polars", ["a", "b", "c"], "input_features is not equal to"),
+        (
+            "array",
+            "pandas",
+            ["x0", "x1", "x2"],
+            "input_features should have length equal to",
+        ),
+        ("dataframe", "pandas", ["a", "b", "c"], "input_features is not equal to"),
+        ("dataframe", "polars", ["a", "b", "c"], "input_features is not equal to"),
     ],
 )
-def test_check_feature_names_in(constructor_name, feature_names, msg):
+def test_check_feature_names_in(constructor_type, constructor_lib, feature_names, msg):
     """Check behavior of check_feature_names_in for arrays."""
     X = np.array([[0.0, 1.0, 2.0]])
-    X = _convert_container(X, constructor_name, column_names=["a", "b", "c"])
+    X = _convert_container(
+        X,
+        constructor_type,
+        constructor_lib=constructor_lib,
+        column_names=["a", "b", "c"],
+    )
     est = PassthroughTransformer().fit(X)
 
     names = est.get_feature_names_out()
@@ -2178,7 +2217,7 @@ def test_check_feature_names_in(constructor_name, feature_names, msg):
 
     # remove n_feature_in_
     del est.n_features_in_
-    if constructor_name == "array":
+    if constructor_type == "array":
         with pytest.raises(ValueError, match="Unable to generate feature names"):
             est.get_feature_names_out()
     else:
@@ -2546,19 +2585,25 @@ def test_check_categorical_features_raises(categorical_features, expected_msg):
         ("from_dtype", False),
     ],
 )
-@pytest.mark.parametrize("constructor_name", ["array", "pandas", "polars"])
-def test_check_categorical_features(categorical_features, on_array, constructor_name):
+@pytest.mark.parametrize(
+    "constructor_type, constructor_lib",
+    [("array", "pandas"), ("dataframe", "pandas"), ("dataframe", "polars")],
+)
+def test_check_categorical_features(
+    categorical_features, on_array, constructor_type, constructor_lib
+):
     """Test that check_categorical_features returns as expected on simple data."""
     rng = np.random.RandomState(0)
     n_samples, n_features = 30, 4
     X = rng.randint(0, 3, size=(n_samples, n_features))
-    if constructor_name == "array" and not on_array:
+    if constructor_type == "array" and not on_array:
         return
-    elif constructor_name == "polars":
+    elif constructor_lib == "polars":
         X = X.astype(str)
     X = _convert_container(
         X,
-        constructor_name,
+        constructor_type,
+        constructor_lib=constructor_lib,
         column_names=["a", "b", "c", "d"],
         categorical_feature_names=["b", "c"],
     )
@@ -2577,26 +2622,42 @@ def test_num_samples_pa_chunked_array():
 
 
 @pytest.mark.parametrize(
-    "constructor_name",
+    "constructor_kwargs",
     [
-        "list",
-        "tuple",
-        "array",
-        "series",
-        "polars_series",
-        "pyarrow_array",
-        "sparse_csr",
-        "sparse_csc_array",
-        "pandas",
-        "polars",
-        "pyarrow",
-        "index",
+        {"constructor_type": "list"},
+        {"constructor_type": "tuple"},
+        {"constructor_type": "array"},
+        {"constructor_type": "series", "constructor_lib": "pandas"},
+        {"constructor_type": "series", "constructor_lib": "polars"},
+        {"constructor_type": "series", "constructor_lib": "pyarrow"},
+        {
+            "constructor_type": "array",
+            "sparse_container": "matrix",
+            "sparse_format": "csr",
+        },
+        {
+            "constructor_type": "array",
+            "sparse_container": "array",
+            "sparse_format": "csc",
+        },
+        {"constructor_type": "dataframe", "constructor_lib": "pandas"},
+        {"constructor_type": "dataframe", "constructor_lib": "polars"},
+        {"constructor_type": "dataframe", "constructor_lib": "pyarrow"},
+        {"constructor_type": "index"},
     ],
 )
-def test_indexable_return_type(constructor_name):
+def test_indexable_return_type(constructor_kwargs):
     """Test that indexable returns objects of expected type."""
-    X = _convert_container(list(range(3)), constructor_name)
-    if constructor_name == "sparse_csc_array":
+    data = (
+        [[0], [1], [2]]
+        if constructor_kwargs["constructor_type"] == "dataframe"
+        else list(range(3))
+    )
+    X = _convert_container(data, **constructor_kwargs)
+    if (
+        constructor_kwargs.get("sparse_container") == "array"
+        and constructor_kwargs.get("sparse_format") == "csc"
+    ):
         expected_type = sp.csr_array
     else:
         expected_type = type(X)

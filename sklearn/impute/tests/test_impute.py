@@ -30,7 +30,6 @@ from sklearn.utils.fixes import (
     CSC_CONTAINERS,
     CSR_CONTAINERS,
     LIL_CONTAINERS,
-    SCIPY_VERSION_BELOW_1_12,
 )
 
 # For tests with data that contains features without any observed values.
@@ -288,12 +287,12 @@ def test_imputation_mean_median_error_invalid_type(strategy, dtype):
 
 
 @pytest.mark.parametrize("strategy", ["mean", "median"])
-@pytest.mark.parametrize("constructor_name", ["list", "pandas"])
+@pytest.mark.parametrize("constructor_type", ["list", "dataframe"])
 def test_imputation_mean_median_error_invalid_type_list_pandas(
-    strategy, constructor_name
+    strategy, constructor_type
 ):
     X = [["a", "b", 3], [4, "e", 6], ["g", "h", 9]]
-    X = _convert_container(X, constructor_name)
+    X = _convert_container(X, constructor_type)
     msg = "non-numeric data:\ncould not convert string to float:"
     with pytest.raises(ValueError, match=msg):
         imputer = SimpleImputer(strategy=strategy)
@@ -1786,26 +1785,29 @@ def test_imputer_transform_preserves_numeric_dtype(dtype_test):
 
 
 @ignore_empty_features_warning
-@pytest.mark.parametrize("array_type", ["array", "sparse"])
 @pytest.mark.parametrize("strategy", ["mean", "median", "most_frequent"])
+@pytest.mark.parametrize("csr_container", [None] + CSR_CONTAINERS)
 @pytest.mark.parametrize("keep_empty_features", [True, False])
-def test_simple_imputer_keep_empty_features(strategy, array_type, keep_empty_features):
+def test_simple_imputer_keep_empty_features(
+    strategy, csr_container, keep_empty_features
+):
     """Check the behaviour of `keep_empty_features` with all strategies but
     'constant'.
     """
     X = np.array([[np.nan, 2], [np.nan, 3], [np.nan, 6]])
-    X = _convert_container(X, array_type)
+    if csr_container is not None:
+        X = csr_container(X)
     imputer = SimpleImputer(strategy=strategy, keep_empty_features=keep_empty_features)
 
     for method in ["fit_transform", "transform"]:
         X_imputed = getattr(imputer, method)(X)
         if keep_empty_features:
             assert X_imputed.shape == X.shape
-            if SCIPY_VERSION_BELOW_1_12 and array_type == "sparse":
-                constant_feature = X_imputed[:, [0]].toarray()
-            else:
-                col0 = X_imputed[:, 0]
-                constant_feature = col0.toarray() if array_type == "sparse" else col0
+            constant_feature = (
+                X_imputed[:, 0]
+                if csr_container is None
+                else X_imputed[:, [0]].toarray()
+            )
             assert_array_equal(constant_feature, 0)
         else:
             assert X_imputed.shape == (X.shape[0], X.shape[1] - 1)

@@ -644,21 +644,14 @@ def test_cross_val_score_predict_groups():
             cross_val_predict(estimator=clf, X=X, y=y, cv=cv)
 
 
-@pytest.mark.parametrize(
-    ["input_type", "target_type"],
-    [
-        ("pandas", "series"),
-        ("polars", "polars_series"),
-        ("pyarrow", "pyarrow_array"),
-    ],
-)
-def test_cross_val_and_permutation_test_on_dataframe(input_type, target_type):
+@pytest.mark.parametrize("constructor_lib", ["pandas", "polars", "pyarrow"])
+def test_cross_val_and_permutation_test_on_dataframe(constructor_lib):
     """Test that cross_val_predict, cross_val_score and permutation_test_score don't
     destroy dataframes"""
     # X dataframe, y series
     # 3 fold cross val is used so we need at least 3 samples per class
-    X_df = _convert_container(X, input_type)
-    y_ser = _convert_container(y2, target_type)
+    X_df = _convert_container(X, "dataframe", constructor_lib=constructor_lib)
+    y_ser = _convert_container(y2, "series", constructor_lib=constructor_lib)
     input_type = type(X_df)
     target_type = type(y_ser)
 

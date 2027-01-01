@@ -240,8 +240,8 @@ def test_ard_accuracy_on_easy_problem(global_random_seed, n_samples, n_features)
     assert abs_coef_error < 1e-10
 
 
-@pytest.mark.parametrize("constructor_name", ["array", "pandas"])
-def test_return_std(constructor_name, global_random_seed):
+@pytest.mark.parametrize("constructor_type", ["array", "dataframe"])
+def test_return_std(constructor_type, global_random_seed):
     # Test return_std option for both Bayesian regressors
     rng = np.random.RandomState(global_random_seed)
 
@@ -259,10 +259,10 @@ def test_return_std(constructor_name, global_random_seed):
     b = 1.0
 
     X = rng.random_sample((n_train, d))
-    X = _convert_container(X, constructor_name)
+    X = _convert_container(X, constructor_type)
 
     X_test = rng.random_sample((n_test, d))
-    X_test = _convert_container(X_test, constructor_name)
+    X_test = _convert_container(X_test, constructor_type)
 
     for decimal, noise_mult in enumerate([1, 0.1, 0.01]):
         y = f_noise(X, noise_mult)

@@ -914,12 +914,17 @@ def test_estimator_getstate_using_slots_error_message():
         pickle.dumps(Estimator())
 
 
-@pytest.mark.parametrize("constructor_name", ["pandas", "pyarrow", "polars"])
-def test_feature_names_in_on_dataframes(constructor_name):
+@pytest.mark.parametrize("constructor_lib", ["pandas", "pyarrow", "polars"])
+def test_feature_names_in_on_dataframes(constructor_lib):
     """Test that feature_names_in_ is correctly set for dataframe X."""
     data = [[1, 4, 2], [3, 3, 6]]
     columns = ["col_0", "col_1", "col_2"]
-    df = _convert_container(data, constructor_name, column_names=columns)
+    df = _convert_container(
+        data,
+        "dataframe",
+        constructor_lib=constructor_lib,
+        column_names=columns,
+    )
 
     class NoOpTransformer(TransformerMixin, BaseEstimator):
         def fit(self, X, y=None):
@@ -934,13 +939,15 @@ def test_feature_names_in_on_dataframes(constructor_name):
     assert_array_equal(no_op.feature_names_in_, columns)
     X_out = no_op.transform(df)
 
-    if constructor_name != "pyarrow":
+    if constructor_lib != "pyarrow":
         # pyarrow does not work with `np.asarray`
         # https://github.com/apache/arrow/issues/34886
         assert_allclose(df, X_out)
 
     bad_names = ["a", "b", "c"]
-    df_bad = _convert_container(data, constructor_name, column_names=bad_names)
+    df_bad = _convert_container(
+        data, "dataframe", constructor_lib=constructor_lib, column_names=bad_names
+    )
     with pytest.raises(ValueError, match="The feature names should match"):
         no_op.transform(df_bad)
 

@@ -1765,10 +1765,10 @@ def test_categorical_features_improve_fit(GradientBoosting):
     assert numerical.score(X, y) < 0.9
 
 
-@pytest.mark.parametrize("constructor_name", ["pandas", "polars"])
-def test_categorical_from_dtype(constructor_name):
+@pytest.mark.parametrize("constructor_lib", ["pandas", "polars"])
+def test_categorical_from_dtype(constructor_lib):
     """String categories are detected from the dataframe dtypes and encoded."""
-    pytest.importorskip(constructor_name)
+    pytest.importorskip(constructor_lib)
     rng = np.random.RandomState(0)
     categories = np.array(["a", "b", "c", "d"])
     X = np.empty((200, 2), dtype=object)
@@ -1777,9 +1777,9 @@ def test_categorical_from_dtype(constructor_name):
     y = np.isin(X[:, 1], ["a", "c"]).astype(int)
     X = _convert_container(
         X,
-        constructor_name,
+        "dataframe",
+        constructor_lib=constructor_lib,
         column_names=["f_num", "f_cat"],
-        dtype=object,
         categorical_feature_names=["f_cat"],
     )
 
