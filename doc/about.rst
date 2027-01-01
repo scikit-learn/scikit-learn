@@ -38,13 +38,13 @@ central roles, however a more complete list of contributors can be found `on
 GitHub
 <https://github.com/scikit-learn/scikit-learn/graphs/contributors>`__.
 
-Active Core Contributors
-------------------------
+Active Core Contributor Teams
+-----------------------------
 
-Maintainers Team
-................
+Core-devs
+.........
 
-The following people are currently maintainers, in charge of
+The following people are currently core contributors, in charge of
 consolidating scikit-learn's development and maintenance:
 
 .. include:: maintainers.rst
