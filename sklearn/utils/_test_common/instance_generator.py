@@ -533,6 +533,12 @@ INIT_PARAMS = {
 # TODO(devtools): allow third-party developers to pass test specific params to checks
 PER_ESTIMATOR_CHECK_PARAMS: dict = {
     # TODO(devtools): check that function names here exist in checks for the estimator
+    AdaBoostClassifier: {
+        # Apply the check's min_weight_fraction_leaf to the underlying tree.
+        "check_class_weight_classifiers": dict(
+            estimator=DecisionTreeClassifier(max_depth=1, min_weight_fraction_leaf=0.01)
+        ),
+    },
     AgglomerativeClustering: {"check_dict_unchanged": dict(n_clusters=1)},
     BayesianGaussianMixture: {"check_dict_unchanged": dict(max_iter=5, n_init=2)},
     BernoulliRBM: {"check_dict_unchanged": dict(n_components=1, n_iter=5)},
