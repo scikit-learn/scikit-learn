@@ -1403,7 +1403,10 @@ def test_warm_start_multitask_lasso():
 
 
 @pytest.mark.parametrize("variant", ["dense", "sparse", "gram", "multi_task"])
-def test_enet_cd_screening_with_warm_start_at_optimum(variant):
+@pytest.mark.parametrize(
+    "l1_ratio, do_screening", [(0.5, True), (0.5, False), (0, False)]
+)
+def test_enet_cd_screening_with_warm_start_at_optimum(variant, l1_ratio, do_screening):
     """Test that gap safe screening keeps the active features of a perfect warm start.
 
     With a warm start at the optimum, the dual gap is exactly zero. Calculated within
@@ -1415,6 +1418,10 @@ def test_enet_cd_screening_with_warm_start_at_optimum(variant):
     Note that early_stopping=False is needed to get to the screening with such a
     small dual gap. This is the way the inner solvers of NewtonCDSolver and
     NewtonCDGramSolver are called.
+
+    The warm start is only off for the last feature, which has zero norm. Coordinate
+    descent never updates such a feature and must set its non-zero start value to
+    zero, with and without screening, and also for a pure L2 penalty.
     """
     n_samples, n_features = 50, 8
     # Whether features are wrongly screened out depends on rounding errors. We
@@ -1422,22 +1429,32 @@ def test_enet_cd_screening_with_warm_start_at_optimum(variant):
     # in the screening, roughly every 4th dataset fails.
     for seed in range(30):
         rng = np.random.RandomState(seed)
-        X = np.asfortranarray(rng.standard_normal((n_samples, n_features)))
+        X = rng.standard_normal((n_samples, n_features))
         y = X @ rng.standard_normal(n_features) + rng.standard_normal(n_samples)
-        params = dict(alphas=[1.0], l1_ratio=0.5, tol=1e-14, precompute=False)
+        if variant == "multi_task":
+            y = np.c_[y, X @ rng.standard_normal(n_features)]
+        # Append a feature with zero norm.
+        X = np.asfortranarray(np.c_[X, np.zeros(n_samples)])
+        params = dict(
+            alphas=[1.0],
+            l1_ratio=l1_ratio,
+            tol=1e-14,
+            precompute=False,
+            do_screening=do_screening,
+        )
         if variant == "sparse":
             X = sparse.csc_array(X)
         elif variant == "gram":
             params.update(precompute=X.T @ X, Xy=X.T @ y)
-        elif variant == "multi_task":
-            y = np.c_[y, X @ rng.standard_normal(n_features)]
 
         _, coef, _ = enet_path(X, y, **params)
         assert np.count_nonzero(coef) >= 1
+        coef_init = coef[..., 0].copy()
+        coef_init[..., -1] = 1
         _, coef_warm, _, n_iter = enet_path(
             X,
             y,
-            coef_init=coef[..., 0].copy(),
+            coef_init=coef_init,
             early_stopping=False,
             return_n_iter=True,
             **params,
