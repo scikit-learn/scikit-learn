@@ -868,3 +868,17 @@ def test_lassolarsic_noise_variance(fit_intercept):
 
     model.set_params(lassolarsic__noise_variance=1.0)
     model.fit(X, y).predict(X)
+
+
+def test_lar_path_does_not_diverge_when_coefficient_changes_sign():
+    # Regression test for gh-35913: with method="lar", a step in which an
+    # active coefficient crosses zero must stop at the crossing (and drop
+    # the variable), otherwise the path diverges and the final fit is far
+    # worse than the starting point.
+    X_bc, y_bc = datasets.load_breast_cancer(return_X_y=True)
+    X_bc = StandardScaler().fit_transform(X_bc)
+    _, _, coef_path_lar = lars_path(X_bc, y_bc, method="lar")
+    _, _, coef_path_lasso = lars_path(X_bc, y_bc, method="lasso")
+    assert_allclose(coef_path_lar, coef_path_lasso)
+    # The LAR fit must be a sane regression fit, not a diverged path.
+    assert Lars().fit(X_bc, y_bc).score(X_bc, y_bc) > 0.5
