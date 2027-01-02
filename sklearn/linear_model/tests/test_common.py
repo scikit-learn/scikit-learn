@@ -42,7 +42,7 @@ from sklearn.linear_model import (
     TweedieRegressor,
 )
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, StandardScaler
 from sklearn.svm import LinearSVC, LinearSVR
 from sklearn.utils._testing import assert_allclose, set_random_state
 from sklearn.utils.fixes import CSR_CONTAINERS
@@ -153,6 +153,28 @@ def test_balance_property(model, with_sample_weight, global_random_seed):
         assert np.average(model.predict(X), weights=sw, axis=0) == pytest.approx(
             np.average(y, weights=sw, axis=0), rel=rel
         )
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        Ridge(),
+        LogisticRegression(solver="newton-cholesky", tol=1e-10),
+        PoissonRegressor(solver="newton-cholesky", tol=1e-10),
+    ],
+)
+def test_one_hot_l2_coefficients_sum_to_zero(model):
+    # With an unpenalized intercept, centering each block of coefficients
+    # preserves the linear predictor and minimizes the L2 penalty.
+    X = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [1, 2]]
+    y = [0, 0, 1, 0, 1, 1, 1]
+    encoder = OneHotEncoder(sparse_output=False)
+    model.fit(encoder.fit_transform(X), y)
+
+    # Check the binary and three-category features separately.
+    coef = model.coef_.ravel()
+    assert_allclose(coef[:2].sum(), 0, atol=1e-8)
+    assert_allclose(coef[2:].sum(), 0, atol=1e-8)
 
 
 @pytest.mark.filterwarnings("ignore:The default of 'normalize'")
