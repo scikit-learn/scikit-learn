@@ -125,6 +125,74 @@ def test_gnb_sample_weight(global_random_seed):
     clf = GaussianNB().fit(X, y, sample_weight=sample_weight)
 
 
+def test_gnb_small_positive_sample_weight():
+    X = np.array([[0.0], [1.0], [10.0], [11.0]])
+    y = np.array([0, 0, 1, 1])
+    expected = GaussianNB().fit(X, y)
+    clf = GaussianNB().fit(X, y, sample_weight=np.full(len(y), 1e-10))
+    assert_allclose(clf.theta_, expected.theta_)
+    assert_allclose(clf.var_, expected.var_)
+    assert_allclose(clf.predict_proba(X), expected.predict_proba(X))
+
+    # _update_mean_variance supports scalar past moments with sample_weight.
+    mu, var = GaussianNB._update_mean_variance(1.0, 0.0, 1.0, X[:2], np.full(2, 1e-10))
+    assert_allclose(mu, [0.0], atol=1e-9)
+    assert_allclose(var, [1.0], atol=1e-9)
+
+
+@pytest.mark.parametrize(
+    "dtype, weight_scale, x_scale",
+    [
+        (np.float32, 1e-25, 1.0),
+        (np.float32, 1e-25, 1e-12),
+        (np.float32, 1e25, 1e10),
+        (np.float64, 1e-180, 1.0),
+        (np.float64, 1e-180, 1e-80),
+        (np.float64, 1e200, 1e80),
+    ],
+)
+def test_gnb_extreme_sample_weight_scale(dtype, weight_scale, x_scale):
+    # Extreme weight scales combined with small or large feature scales must
+    # preserve class means, variances, and priors in both fit and partial_fit.
+    X = np.array([[0], [1], [2], [3], [1], [2], [3], [4]], dtype=dtype) * dtype(x_scale)
+    y = np.array([0, 0, 1, 1, 0, 0, 1, 1])
+    weights = np.array([1, 2, 3, 4, 2, 1, 4, 3], dtype=dtype)
+    expected = GaussianNB(var_smoothing=0).fit(X, y, sample_weight=weights)
+    scaled_weights = weights * dtype(weight_scale)
+
+    clf_fit = GaussianNB(var_smoothing=0).fit(X, y, sample_weight=scaled_weights)
+    clf_pf = GaussianNB(var_smoothing=0)
+    for batch in (slice(0, 4), slice(4, 8)):
+        clf_pf.partial_fit(
+            X[batch], y[batch], classes=[0, 1], sample_weight=scaled_weights[batch]
+        )
+
+    for clf in (clf_fit, clf_pf):
+        assert clf.theta_.dtype == dtype
+        assert clf.var_.dtype == dtype
+        assert_allclose(clf.theta_, expected.theta_, atol=0)
+        assert_allclose(clf.var_, expected.var_, atol=0)
+        assert_allclose(clf.class_prior_, expected.class_prior_, atol=0)
+
+
+def test_gnb_unbalanced_sample_weight():
+    # The smaller normalized weight underflows in float32, but its
+    # contributions to both the mean and variance are representable.
+    X = np.array([[1e13], [0], [1], [2]], dtype=np.float32)
+    y = np.array([0, 0, 1, 1])
+    weights = np.array([1e-25, 1e25, 1, 1], dtype=np.float32)
+    expected = GaussianNB(var_smoothing=0).fit(X.astype(np.float64), y, weights)
+    clf = GaussianNB(var_smoothing=0).fit(X, y, weights)
+    online = GaussianNB(var_smoothing=0)
+    for batch in ([0, 2], [1, 3]):
+        online.partial_fit(
+            X[batch], y[batch], classes=[0, 1], sample_weight=weights[batch]
+        )
+    for model in (clf, online):
+        assert_allclose(model.theta_, expected.theta_, atol=0)
+        assert_allclose(model.var_, expected.var_, atol=0)
+
+
 def test_gnb_neg_priors():
     """Test whether an error is raised in case of negative priors"""
     clf = GaussianNB(priors=np.array([-1.0, 2.0]))
