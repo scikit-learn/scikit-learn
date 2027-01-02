@@ -1,0 +1,4 @@
+- :class:`decomposition.PCA` with `n_components="mle"` is now much faster to fit
+  on data with many features: inferring the number of components is now
+  O(n_features^2) instead of O(n_features^3).
+  By :user:`J Berg <jberg5>`.
