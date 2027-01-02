@@ -949,6 +949,7 @@ class StackingRegressor(RegressorMixin, _BaseStacking):
 
     Examples
     --------
+    >>> import numpy as np
     >>> from sklearn.datasets import load_diabetes
     >>> from sklearn.linear_model import RidgeCV
     >>> from sklearn.svm import LinearSVR
@@ -956,7 +957,7 @@ class StackingRegressor(RegressorMixin, _BaseStacking):
     >>> from sklearn.ensemble import StackingRegressor
     >>> X, y = load_diabetes(return_X_y=True)
     >>> estimators = [
-    ...     ('lr', RidgeCV()),
+    ...     ('lr', RidgeCV(alphas=np.logspace(-6, 6, 13))),
     ...     ('svr', LinearSVR(random_state=42))
     ... ]
     >>> reg = StackingRegressor(
@@ -969,7 +970,7 @@ class StackingRegressor(RegressorMixin, _BaseStacking):
     ...     X, y, random_state=42
     ... )
     >>> reg.fit(X_train, y_train).score(X_test, y_test)
-    0.3...
+    0.4...
     """
 
     def __init__(

@@ -51,7 +51,7 @@ ESTIMATORS = {
     ),
     "K-nn": KNeighborsRegressor(),
     "Linear regression": LinearRegression(),
-    "Ridge": RidgeCV(),
+    "Ridge": RidgeCV(alphas=np.logspace(-3, 3, 7)),
 }
 
 y_test_predict = dict()

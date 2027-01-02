@@ -256,7 +256,7 @@ from sklearn.linear_model import RidgeCV
 from sklearn.preprocessing import MinMaxScaler, OneHotEncoder
 
 one_hot_encoder = OneHotEncoder(handle_unknown="ignore", sparse_output=False)
-alphas = np.logspace(-6, 6, 25)
+alphas = np.logspace(-10, 6, 33)
 naive_linear_pipeline = make_pipeline(
     ColumnTransformer(
         transformers=[

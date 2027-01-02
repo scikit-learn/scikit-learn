@@ -72,10 +72,20 @@ _ = df.plot.scatter(x="X", y="y")
 #    `passthrough=True`, `final_estimator` should be a pipeline with proper
 #    preprocessing.
 
+import warnings
+
 from sklearn.ensemble import HistGradientBoostingRegressor, StackingRegressor
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import RidgeCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import PolynomialFeatures, SplineTransformer, StandardScaler
+
+# alpha is not tuned in this example, ignore the boundary warning
+warnings.filterwarnings(
+    "ignore",
+    message="The optimal value for the regularization",
+    category=ConvergenceWarning,
+)
 
 linear_ridge = make_pipeline(StandardScaler(), RidgeCV())
 

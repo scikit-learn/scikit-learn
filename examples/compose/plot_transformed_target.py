@@ -79,9 +79,19 @@ def compute_score(y_true, y_pred):
 
 
 # %%
+import warnings
+
 from sklearn.compose import TransformedTargetRegressor
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import RidgeCV
 from sklearn.metrics import PredictionErrorDisplay
+
+# alpha is not tuned in this example, ignore the boundary warning
+warnings.filterwarnings(
+    "ignore",
+    message="The optimal value for the regularization",
+    category=ConvergenceWarning,
+)
 
 f, (ax0, ax1) = plt.subplots(1, 2, sharey=True)
 
