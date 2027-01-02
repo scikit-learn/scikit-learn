@@ -907,6 +907,13 @@ def test_vectorizer_inverse_transform(Vectorizer):
     for terms, terms3 in zip(inversed_data, inversed_data3):
         assert_array_equal(np.sort(terms), np.sort(terms3))
 
+    # Check that inverse_transform also works on sparse arrays. SciPy < 1.15
+    # cannot take a row of a sparse array as a 1D slice.
+    transformed_data4 = sparse.csr_array(transformed_data)
+    inversed_data4 = vectorizer.inverse_transform(transformed_data4)
+    for terms, terms4 in zip(inversed_data, inversed_data4):
+        assert_array_equal(np.sort(terms), np.sort(terms4))
+
 
 def test_count_vectorizer_pipeline_grid_selection():
     # raw documents

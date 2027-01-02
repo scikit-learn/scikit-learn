@@ -1,0 +1,9 @@
+- :meth:`feature_extraction.text.CountVectorizer.inverse_transform`,
+  :meth:`feature_extraction.text.TfidfVectorizer.inverse_transform`, and
+  :func:`utils.safe_indexing` with an integer key, no longer raise a
+  `NotImplementedError` on sparse arrays with SciPy < 1.15. Under
+  `config_context(sparse_interface="sparray")`, the same fix applies to
+  :class:`impute.SimpleImputer` with `strategy="constant"` on sparse data, and
+  to the `coef_` attribute of multiclass :class:`svm.SVC` and
+  :class:`svm.NuSVC` with `kernel="linear"` fitted on sparse data.
+  By :user:`Virgil Chan <virchan>`.

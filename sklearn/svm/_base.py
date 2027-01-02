@@ -24,7 +24,7 @@ from sklearn.utils import (
 from sklearn.utils._param_validation import Hidden, Interval, StrOptions
 from sklearn.utils._sparse import _align_api_if_sparse
 from sklearn.utils.extmath import safe_sparse_dot
-from sklearn.utils.fixes import SCIPY_VERSION_BELOW_1_12
+from sklearn.utils.fixes import SCIPY_VERSION_BELOW_1_15
 from sklearn.utils.metaestimators import available_if
 from sklearn.utils.multiclass import (
     _ovr_decision_function,
@@ -64,7 +64,7 @@ def _one_vs_one_coef(dual_coef, n_support, support_vectors):
             # SVs for class1:
             sv2 = support_vectors[sv_locs[class2] : sv_locs[class2 + 1], :]
 
-            if SCIPY_VERSION_BELOW_1_12:
+            if SCIPY_VERSION_BELOW_1_15:
                 # dual coef for class1 SVs:
                 alpha1 = dual_coef[[class2 - 1], sv_locs[class1] : sv_locs[class1 + 1]]
                 # dual coef for class2 SVs:

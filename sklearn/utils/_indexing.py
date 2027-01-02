@@ -19,7 +19,7 @@ from sklearn.utils._array_api import (
 from sklearn.utils._dataframe import is_pyarrow_data
 from sklearn.utils._param_validation import Interval, validate_params
 from sklearn.utils.extmath import _approximate_mode
-from sklearn.utils.fixes import SCIPY_VERSION_BELOW_1_12
+from sklearn.utils.fixes import SCIPY_VERSION_BELOW_1_15
 from sklearn.utils.validation import (
     _check_sample_weight,
     _is_arraylike_not_scalar,
@@ -54,7 +54,7 @@ def _array_indexing(array, key, key_dtype, axis):
     if issparse(array):
         if key_dtype == "bool":
             key = np.asarray(key)
-        elif SCIPY_VERSION_BELOW_1_12:
+        elif SCIPY_VERSION_BELOW_1_15:
             if isinstance(key, numbers.Integral):
                 key = [key]
     if isinstance(key, tuple):
