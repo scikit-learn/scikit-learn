@@ -18,6 +18,7 @@ from sklearn.utils._param_validation import (
     RealNotInt,
     validate_params,
 )
+from sklearn.utils.random import sample_without_replacement
 
 __all__ = [
     "PatchExtractor",
@@ -386,6 +387,11 @@ def extract_patches_2d(image, patch_size, *, max_patches=None, random_state=None
         of patches. If `max_patches` is None it corresponds to the total number
         of patches that can be extracted.
 
+        If `max_patches` is not None, patch locations are sampled uniformly at
+        random without replacement, so no patch is returned twice. An integer
+        `max_patches` larger than the total number of patches is capped to that
+        total, in which case all the patches are returned, in a random order.
+
     random_state : int, RandomState instance, default=None
         Determines the random number generator used for random sampling when
         `max_patches` is not None. Use an int to make the randomness
@@ -396,9 +402,11 @@ def extract_patches_2d(image, patch_size, *, max_patches=None, random_state=None
     -------
     patches : array of shape (n_patches, patch_height, patch_width) or \
         (n_patches, patch_height, patch_width, n_channels)
-        The collection of patches extracted from the image, where `n_patches`
-        is either `max_patches` or the total number of patches that can be
-        extracted.
+        The collection of patches extracted from the image. `n_patches` is
+        the total number of patches that can be extracted,
+        `(image_height - patch_height + 1) * (image_width - patch_width + 1)`,
+        if `max_patches` is None; `min(max_patches, total)` if `max_patches`
+        is an int; and `int(max_patches * total)` if `max_patches` is a float.
 
     Examples
     --------
@@ -447,8 +455,11 @@ def extract_patches_2d(image, patch_size, *, max_patches=None, random_state=None
     n_patches = _compute_n_patches(i_h, i_w, p_h, p_w, max_patches)
     if max_patches:
         rng = check_random_state(random_state)
-        i_s = rng.randint(i_h - p_h + 1, size=n_patches)
-        j_s = rng.randint(i_w - p_w + 1, size=n_patches)
+        n_h, n_w = i_h - p_h + 1, i_w - p_w + 1
+        flat_indices = sample_without_replacement(
+            n_h * n_w, n_patches, random_state=rng
+        )
+        i_s, j_s = np.unravel_index(flat_indices, (n_h, n_w))
         patches = extracted_patches[i_s, j_s, 0]
     else:
         patches = extracted_patches
@@ -544,6 +555,9 @@ class PatchExtractor(TransformerMixin, BaseEstimator):
         a float in (0, 1), it is taken to mean a proportion of the total number
         of patches. If set to None, extract all possible patches.
 
+        If `max_patches` is not None, patch locations are sampled without
+        replacement in each image. See :func:`extract_patches_2d` for details.
+
     random_state : int, RandomState instance, default=None
         Determines the random number generator used for random sampling when
         `max_patches is not None`. Use an int to make the randomness
@@ -634,8 +648,9 @@ class PatchExtractor(TransformerMixin, BaseEstimator):
         patches : array of shape (n_patches, patch_height, patch_width) or \
                 (n_patches, patch_height, patch_width, n_channels)
             The collection of patches extracted from the images, where
-            `n_patches` is either `n_samples * max_patches` or the total
-            number of patches that can be extracted.
+            `n_patches` is `n_samples` times the number of patches extracted
+            per image. See the `max_patches` parameter for how that number
+            is computed.
         """
         X = validate_data(
             self,

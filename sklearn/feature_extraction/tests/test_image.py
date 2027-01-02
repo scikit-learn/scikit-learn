@@ -206,6 +206,37 @@ def test_extract_patches_less_than_max_patches(downsampled_face):
     assert patches.shape == (expected_n_patches, p_h, p_w)
 
 
+@pytest.mark.parametrize("max_patches", [1, 10, 0.5, 25, 26, 1000])
+def test_extract_patches_max_patches_without_replacement(
+    max_patches, global_random_seed
+):
+    """Check that patches are sampled without replacement.
+
+    Non-regression test for issue #9390.
+    """
+    # Every pixel has a distinct value, so all the patches are distinct.
+    i_h, i_w, p_h, p_w = 6, 7, 2, 3
+    image = np.arange(i_h * i_w).reshape(i_h, i_w)
+    n_total = (i_h - p_h + 1) * (i_w - p_w + 1)  # 25
+
+    patches = extract_patches_2d(
+        image, (p_h, p_w), max_patches=max_patches, random_state=global_random_seed
+    )
+    patches = patches.reshape(len(patches), -1)
+    unique_patches = np.unique(patches, axis=0)
+
+    # (a) No patch is returned twice.
+    assert len(unique_patches) == len(patches)
+
+    # (b) When max_patches covers every patch, the result is the same set of
+    # patches as max_patches=None, up to the order.
+    if isinstance(max_patches, int) and max_patches >= n_total:
+        all_patches = extract_patches_2d(image, (p_h, p_w))
+        all_patches = np.unique(all_patches.reshape(n_total, -1), axis=0)
+        assert len(patches) == n_total
+        np.testing.assert_array_equal(unique_patches, all_patches)
+
+
 def test_reconstruct_patches_perfect(downsampled_face):
     face = downsampled_face
     p_h, p_w = 16, 16
