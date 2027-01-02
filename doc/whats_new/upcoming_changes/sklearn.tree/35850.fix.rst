@@ -1,0 +1,11 @@
+- Decision trees with categorical splits no longer have undefined behavior when
+  predicting on feature values that cannot be encoded categories. Such values
+  reach a tree that is used without the encoder of its estimator, for instance
+  with `predict` of the trees in `estimators_` of
+  :class:`ensemble.RandomForestClassifier` or
+  :class:`ensemble.RandomForestRegressor`, or with the `tree_` attribute of
+  :class:`tree.DecisionTreeClassifier` or :class:`tree.DecisionTreeRegressor`.
+  Depending on the platform, predictions were arbitrary or memory could be read
+  out of bounds. These values are now treated as missing values, as unknown
+  categories are.
+  By :user:`Adrin Jalali <adrinjalali>`.
