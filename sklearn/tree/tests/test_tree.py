@@ -3160,6 +3160,22 @@ def test_quantile_criterion_recovers_conditional_quantile(quantile, global_rando
     assert_allclose(levels, quantile, atol=0.05)
 
 
+def test_absolute_error_best_first_leaf_nodes():
+    """Check best-first tree building with MAE when some frontier nodes are leaves.
+
+    Non-regression test for
+    https://github.com/scikit-learn/scikit-learn/issues/35764
+    """
+    X = np.array([[0.0], [1.0], [2.0], [3.0]])
+    y = np.array([0.0, 0.0, 1.0, 5.0])
+    reg = DecisionTreeRegressor(
+        criterion="absolute_error", max_leaf_nodes=3, random_state=0
+    ).fit(X, y)
+
+    assert reg.get_n_leaves() == 3
+    assert_allclose(reg.predict(X), y)
+
+
 def test_splitting_with_missing_values():
     # Non regression test for https://github.com/scikit-learn/scikit-learn/issues/32178
     X = (
