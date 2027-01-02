@@ -26,6 +26,8 @@ from sklearn.callback._testing.estimators import (
     ParentFitEstimator,
     ThirdPartyEstimator,
 )
+from sklearn.utils._testing import skip_callback_test_if_wasm
+from sklearn.utils.fixes import _IS_WASM
 
 
 def _make_callback_ctx(
@@ -288,7 +290,16 @@ def test_callback_hooks_called(Callback):
     assert callback.count_hooks("teardown") == 1
 
 
-@pytest.mark.parametrize("n_jobs", [1, 2])
+@pytest.mark.parametrize(
+    "n_jobs",
+    [
+        1,
+        pytest.param(
+            2,
+            marks=pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded"),
+        ),
+    ],
+)
 def test_meta_estimator_autopropagated_callback_hooks_called(n_jobs):
     """Check the number of callback hook calls in a meta-estimator.
 
@@ -297,7 +308,6 @@ def test_meta_estimator_autopropagated_callback_hooks_called(n_jobs):
     number of tasks from all the levels of the global task tree (which contains the
     task tree of the meta-estimator and the task trees of each sub-estimator).
     """
-
     n_outer, n_inner, max_iter = 2, 3, 5
     callback = RecordingAutoPropagatedCallback()
     MetaEstimator(
@@ -314,7 +324,16 @@ def test_meta_estimator_autopropagated_callback_hooks_called(n_jobs):
     assert callback.count_hooks("teardown") == 1
 
 
-@pytest.mark.parametrize("n_jobs", [1, 2])
+@pytest.mark.parametrize(
+    "n_jobs",
+    [
+        1,
+        pytest.param(
+            2,
+            marks=pytest.mark.skipif(_IS_WASM, reason="WASM is monothreaded"),
+        ),
+    ],
+)
 def test_meta_estimator_callback_hooks_called(n_jobs):
     """Check the number of callback hook calls in a meta-estimator.
 
@@ -335,6 +354,7 @@ def test_meta_estimator_callback_hooks_called(n_jobs):
     assert callback.count_hooks("teardown") == n_fits
 
 
+@skip_callback_test_if_wasm
 def test_nested_parallel_meta_estimator_callbacks():
     """Check callbacks under nested loky (process) and threading parallelism.
 
