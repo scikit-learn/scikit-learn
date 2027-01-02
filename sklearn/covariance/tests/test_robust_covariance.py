@@ -7,9 +7,18 @@ import warnings
 import numpy as np
 import pytest
 
-from sklearn import datasets
+from sklearn import config_context, datasets
 from sklearn.covariance import MinCovDet, empirical_covariance, fast_mcd
-from sklearn.utils._testing import assert_array_almost_equal
+from sklearn.utils._array_api import (
+    _atol_for_type,
+    move_to,
+    yield_namespace_device_dtype_combinations,
+)
+from sklearn.utils._testing import (
+    _array_api_for_tests,
+    assert_allclose,
+    assert_array_almost_equal,
+)
 
 X = datasets.load_iris().data
 X_1d = X[:, 0]
@@ -217,3 +226,38 @@ def test_mincovdet_bias_on_normal(n_samples, n_features, global_random_seed):
     mean_var_ratio = np.sum(var_mcd) / np.sum(var_emp)
 
     assert mean_var_ratio > threshold, "MinCovDet underestimates the Gaussian variance"
+
+
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize(
+    "n_samples, n_features, assume_centered",
+    [(3, 1, False), (100, 1, False), (100, 3, True), (600, 3, False), (1600, 3, False)],
+)
+def test_mincovdet_array_api(
+    array_namespace, device_name, dtype_name, n_samples, n_features, assume_centered
+):
+    """MinCovDet should return the same result with array API inputs."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+
+    X_np = np.random.RandomState(0).randn(n_samples, n_features).astype(dtype_name)
+    X_xp = xp.asarray(X_np, device=device)
+
+    mcd_np = MinCovDet(assume_centered=assume_centered, random_state=0).fit(X_np)
+    with config_context(array_api_dispatch=True):
+        mcd_xp = MinCovDet(assume_centered=assume_centered, random_state=0).fit(X_xp)
+
+    attributes = ["raw_location_", "location_", "covariance_"]
+    if n_features == 1:
+        # The raw support depends on how the sort breaks a tie between the two
+        # end points of the shortest half.
+        attributes = ["raw_location_"]
+    for attribute in attributes:
+        assert_allclose(
+            getattr(mcd_np, attribute),
+            move_to(getattr(mcd_xp, attribute), xp=np, device="cpu"),
+            atol=_atol_for_type(dtype_name),
+            err_msg=attribute,
+        )
