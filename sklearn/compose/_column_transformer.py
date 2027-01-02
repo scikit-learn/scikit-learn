@@ -7,6 +7,7 @@ different columns.
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+import warnings
 from collections import Counter
 from functools import partial
 from itertools import chain
@@ -510,6 +511,20 @@ class ColumnTransformer(TransformerMixin, _BaseComposition):
 
         The results are then stored in `self._transformer_to_input_indices`.
         """
+        if hasattr(X, "columns") and any(
+            isinstance(col, (int, np.integer)) and not isinstance(col, (bool, np.bool_))
+            for col in X.columns
+        ):
+            warnings.warn(
+                "DataFrame has integer column names, which are ambiguous. "
+                "scikit-learn interprets integers as column positions and ignores "
+                "integer column names; columns are selected by position. Cast "
+                "column names to strings to select columns by name, e.g. "
+                "`df.columns = df.columns.astype(str)`.",
+                UserWarning,
+                stacklevel=3,
+            )
+
         all_columns = []
         transformer_to_input_indices = {}
         for name, _, columns in self.transformers:

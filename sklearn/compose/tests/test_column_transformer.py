@@ -22,6 +22,7 @@ from sklearn.compose import (
 from sklearn.exceptions import NotFittedError
 from sklearn.feature_extraction import DictVectorizer
 from sklearn.feature_selection import VarianceThreshold
+from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import (
     FunctionTransformer,
     Normalizer,
@@ -2898,3 +2899,63 @@ def test_metadata_routing_with_remainder_no_error(remainder):
 
 # End of Metadata Routing Tests
 # =============================
+
+
+def test_column_transformer_integer_column_names_warns():
+    """Warn when pandas DataFrame has integer column names.
+
+    Non-regression test for gh-30983: integer column names are ambiguous because
+    scikit-learn interprets integers as column positions.
+    """
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame([[1, 3], [2, 4]], columns=[0, 1])
+
+    ct = ColumnTransformer(transformers=[("num", SimpleImputer(), [0, 1])])
+    with pytest.warns(UserWarning, match="integer column names"):
+        ct.fit(df)
+
+    # Default RangeIndex columns are also integer column names.
+    df_default = pd.DataFrame([[1, 3], [2, 4]])
+    ct = ColumnTransformer(transformers=[("num", SimpleImputer(), [0, 1])])
+    with pytest.warns(UserWarning, match="integer column names"):
+        ct.fit(df_default)
+
+
+def test_column_transformer_integer_column_names_make_column_selector():
+    """Warn when make_column_selector returns integer column names (gh-30983)."""
+    pd = pytest.importorskip("pandas")
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.random((10, 3))).iloc[:, [0, -1]]
+
+    ct = ColumnTransformer(
+        transformers=[
+            (
+                "continuous",
+                SimpleImputer(),
+                make_column_selector(dtype_include="number"),
+            )
+        ]
+    )
+
+    with pytest.warns(UserWarning, match="integer column names"):
+        with pytest.raises(ValueError, match=r"all features must be in \[0, 1\]"):
+            ct.fit(X)
+
+
+def test_column_transformer_string_column_names_no_warning():
+    """String or bool column names do not trigger the integer-names warning."""
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame([[1, 3], [2, 4]], columns=["a", "b"])
+
+    ct = ColumnTransformer(transformers=[("num", SimpleImputer(), ["a", "b"])])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        ct.fit(df)
+        ct.transform(df)
+
+    df_bool = pd.DataFrame([[1, 3], [2, 4]], columns=[True, False])
+    ct = ColumnTransformer(transformers=[("num", SimpleImputer(), [0, 1])])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        ct.fit(df_bool)
+        ct.transform(df_bool)
