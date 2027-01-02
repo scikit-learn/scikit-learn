@@ -2,7 +2,7 @@ import joblib
 import numpy as np
 import pytest
 
-from sklearn.datasets import make_blobs
+from sklearn.datasets import load_digits, make_blobs
 from sklearn.exceptions import NotFittedError
 from sklearn.model_selection import GridSearchCV
 from sklearn.neighbors import KDTree, KernelDensity, NearestNeighbors
@@ -250,3 +250,25 @@ def test_bandwidth(bandwidth):
     else:
         h = bandwidth
     assert kde.bandwidth_ == pytest.approx(h)
+
+
+@pytest.mark.parametrize("algorithm", ["kd_tree", "ball_tree"])
+@pytest.mark.parametrize("leaf_size", [10, 40, 100])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_gaussian_kde_log_density_in_tails(algorithm, leaf_size, weighted):
+    # Regression test for #7492: splitting a leaf corrupted small log densities.
+    digits = load_digits().data
+    X, query = digits[:81], digits[-100:-80]
+    bandwidth = 0.175
+    weights = np.arange(len(X), dtype=float) if weighted else np.ones(len(X))
+    positive = weights > 0
+    squared_distances = ((query[:, None] - X[positive]) ** 2).sum(axis=2)
+    terms = -0.5 * squared_distances / bandwidth**2 + np.log(weights[positive])
+    expected = (
+        np.logaddexp.reduce(terms, axis=1)
+        - np.log(weights.sum())
+        - X.shape[1] * np.log(bandwidth * np.sqrt(2 * np.pi))
+    )
+    kde = KernelDensity(algorithm=algorithm, leaf_size=leaf_size, bandwidth=bandwidth)
+    kde.fit(X, sample_weight=weights if weighted else None)
+    assert_allclose(kde.score_samples(query), expected, rtol=0, atol=1e-10)
