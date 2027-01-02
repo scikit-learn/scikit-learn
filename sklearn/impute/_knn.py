@@ -1,10 +1,13 @@
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+from math import ceil
 from numbers import Integral
 
 import numpy as np
+from joblib import effective_n_jobs
 
+from sklearn._config import get_config
 from sklearn.base import _fit_context
 from sklearn.impute._base import _BaseImputer
 from sklearn.metrics import pairwise_distances_chunked
@@ -13,12 +16,24 @@ from sklearn.neighbors._base import _get_weights
 from sklearn.utils._mask import _get_mask
 from sklearn.utils._missing import is_scalar_nan
 from sklearn.utils._param_validation import Hidden, Interval, StrOptions
+from sklearn.utils.parallel import Parallel, delayed
 from sklearn.utils.validation import (
     FLOAT_DTYPES,
     _check_feature_names_in,
     check_is_fitted,
     validate_data,
 )
+
+# Dispatching the imputation of a chunk of samples to threads has a fixed cost,
+# which is not worth paying for a small chunk. A chunk is imputed sequentially
+# when the number of distances to go through to impute it,
+# `n_values_to_impute * n_samples_fit`, is below this threshold.
+_MIN_DISTANCES_FOR_THREADS = 10**7
+# Imputing a column for a few samples at a time is dominated by the overhead of
+# the Python interpreter, which threads do not reduce. Threads are used when
+# the columns of a chunk need this number of distances on average, and a thread
+# is not given fewer samples at a time than needed to reach it.
+_MIN_DISTANCES_FOR_TASK = 10**5
 
 
 class KNNImputer(_BaseImputer):
@@ -81,6 +96,20 @@ class KNNImputer(_BaseImputer):
 
         .. versionadded:: 1.2
 
+    n_jobs : int, default=None
+        The maximum number of threads used by `transform` to select the
+        neighbors and average their values, once the distances to the training
+        samples are computed. Fewer threads are used when there are few values
+        to impute or when `working_memory` is small. The computation of the
+        distances is not affected by `n_jobs`.
+        When `weights` is a callable, it is called from these threads, on
+        batches of samples.
+        ``None`` means 1 unless in a :obj:`joblib.parallel_backend` context.
+        ``-1`` means using all processors. See :term:`Glossary <n_jobs>`
+        for more details.
+
+        .. versionadded:: 1.10
+
     Attributes
     ----------
     indicator_ : :class:`~sklearn.impute.MissingIndicator`
@@ -133,6 +162,7 @@ class KNNImputer(_BaseImputer):
         "weights": [StrOptions({"uniform", "distance"}), callable, Hidden(None)],
         "metric": [StrOptions(set(_NAN_METRICS)), callable],
         "copy": ["boolean"],
+        "n_jobs": [Integral, None],
     }
 
     def __init__(
@@ -145,6 +175,7 @@ class KNNImputer(_BaseImputer):
         copy=True,
         add_indicator=False,
         keep_empty_features=False,
+        n_jobs=None,
     ):
         super().__init__(
             missing_values=missing_values,
@@ -155,6 +186,7 @@ class KNNImputer(_BaseImputer):
         self.weights = weights
         self.metric = metric
         self.copy = copy
+        self.n_jobs = n_jobs
 
     def _calc_impute(self, dist_pot_donors, n_neighbors, fit_X_col, mask_fit_X_col):
         """Helper function to impute a single column.
@@ -307,10 +339,13 @@ class KNNImputer(_BaseImputer):
         dist_idx_map = np.zeros(X.shape[0], dtype=int)
         dist_idx_map[row_missing_idx] = np.arange(row_missing_idx.shape[0])
 
-        def process_chunk(dist_chunk, start):
+        def gen_receivers(dist_chunk, start, batch_size):
+            # Generate the tuples `(col, receivers_idx)` of the samples of the
+            # chunk to impute for each column, at most `batch_size` samples at
+            # a time.
             row_missing_chunk = row_missing_idx[start : start + len(dist_chunk)]
 
-            # Find and impute missing by column
+            # Find missing by column
             for col in range(X.shape[1]):
                 if not valid_mask[col]:
                     # column was all missing during training
@@ -321,44 +356,120 @@ class KNNImputer(_BaseImputer):
                     # column has no missing values
                     continue
 
-                (potential_donors_idx,) = np.nonzero(non_missing_fix_X[:, col])
-
                 # receivers_idx are indices in X
                 receivers_idx = row_missing_chunk[np.flatnonzero(col_mask)]
+                for i in range(0, len(receivers_idx), batch_size):
+                    yield col, receivers_idx[i : i + batch_size]
 
-                # distances for samples that needed imputation for column
+        def impute_receivers(dist_chunk, start, col, receivers_idx):
+            # Impute the column `col` of the samples `receivers_idx` in place.
+            (potential_donors_idx,) = np.nonzero(non_missing_fix_X[:, col])
+
+            # distances for samples that needed imputation for column
+            dist_subset = dist_chunk[dist_idx_map[receivers_idx] - start][
+                :, potential_donors_idx
+            ]
+
+            # receivers with all nan distances impute with mean
+            all_nan_dist_mask = np.isnan(dist_subset).all(axis=1)
+            all_nan_receivers_idx = receivers_idx[all_nan_dist_mask]
+
+            if all_nan_receivers_idx.size:
+                col_mean = np.ma.array(
+                    self._fit_X[:, col], mask=mask_fit_X[:, col]
+                ).mean()
+                X[all_nan_receivers_idx, col] = col_mean
+
+                if len(all_nan_receivers_idx) == len(receivers_idx):
+                    # all receivers imputed with mean
+                    return
+
+                # receivers with at least one defined distance
+                receivers_idx = receivers_idx[~all_nan_dist_mask]
                 dist_subset = dist_chunk[dist_idx_map[receivers_idx] - start][
                     :, potential_donors_idx
                 ]
 
-                # receivers with all nan distances impute with mean
-                all_nan_dist_mask = np.isnan(dist_subset).all(axis=1)
-                all_nan_receivers_idx = receivers_idx[all_nan_dist_mask]
+            n_neighbors = min(self.n_neighbors, len(potential_donors_idx))
+            value = self._calc_impute(
+                dist_subset,
+                n_neighbors,
+                self._fit_X[potential_donors_idx, col],
+                mask_fit_X[potential_donors_idx, col],
+            )
+            X[receivers_idx, col] = value
 
-                if all_nan_receivers_idx.size:
-                    col_mean = np.ma.array(
-                        self._fit_X[:, col], mask=mask_fit_X[:, col]
-                    ).mean()
-                    X[all_nan_receivers_idx, col] = col_mean
+        def gen_tasks(dist_chunk, start, n_receivers_task):
+            # Group the tuples `(col, receivers_idx)` in lists of about
+            # `n_receivers_task` samples to impute.
+            task, n_receivers = [], 0
+            for col, receivers_idx in gen_receivers(
+                dist_chunk, start, batch_size=n_receivers_task
+            ):
+                task.append((col, receivers_idx))
+                n_receivers += len(receivers_idx)
+                if n_receivers >= n_receivers_task:
+                    yield task
+                    task, n_receivers = [], 0
+            if task:
+                yield task
 
-                    if len(all_nan_receivers_idx) == len(receivers_idx):
-                        # all receivers imputed with mean
-                        continue
+        def impute_task(dist_chunk, start, task):
+            for col, receivers_idx in task:
+                impute_receivers(dist_chunk, start, col, receivers_idx)
 
-                    # receivers with at least one defined distance
-                    receivers_idx = receivers_idx[~all_nan_dist_mask]
-                    dist_subset = dist_chunk[dist_idx_map[receivers_idx] - start][
-                        :, potential_donors_idx
-                    ]
+        n_jobs = effective_n_jobs(self.n_jobs)
+        n_samples_fit = self._fit_X.shape[0]
+        # Number of samples whose distances to the training samples fit in
+        # `working_memory`, with 8 bytes for a distance.
+        working_memory_bytes = get_config()["working_memory"] * 2**20
+        max_n_receivers = int(working_memory_bytes // (8 * n_samples_fit))
+        min_n_receivers_task = ceil(_MIN_DISTANCES_FOR_TASK / n_samples_fit)
+        # A thread makes temporary arrays of a few times the size of the
+        # distances of the samples that it imputes at a time for a column. The
+        # samples imputed at a time by all the threads are limited to
+        # `max_n_receivers`: the threads together use a memory similar to the
+        # one needed to impute a chunk of `working_memory` sequentially. Fewer
+        # threads are used when this limit would leave them too few samples.
+        n_threads = max(1, min(n_jobs, max_n_receivers // min_n_receivers_task))
+        # Threads are required because `impute_receivers` modifies X in place.
+        parallel = Parallel(n_jobs=n_threads, require="sharedmem")
 
-                n_neighbors = min(self.n_neighbors, len(potential_donors_idx))
-                value = self._calc_impute(
-                    dist_subset,
-                    n_neighbors,
-                    self._fit_X[potential_donors_idx, col],
-                    mask_fit_X[potential_donors_idx, col],
+        def process_chunk(dist_chunk, start):
+            n_samples_chunk = len(dist_chunk)
+            use_threads = False
+            if n_threads > 1:
+                row_missing_chunk = row_missing_idx[start : start + n_samples_chunk]
+                n_missing_by_col = np.count_nonzero(
+                    mask[row_missing_chunk][:, valid_mask], axis=0
                 )
-                X[receivers_idx, col] = value
+                n_values_to_impute = int(n_missing_by_col.sum())
+                n_distances = n_values_to_impute * n_samples_fit
+                n_cols_to_impute = int(np.count_nonzero(n_missing_by_col))
+                use_threads = (
+                    n_distances >= _MIN_DISTANCES_FOR_THREADS
+                    and n_distances >= _MIN_DISTANCES_FOR_TASK * n_cols_to_impute
+                )
+
+            if not use_threads:
+                # Impute all the samples of the chunk at once for each column.
+                impute_task(
+                    dist_chunk,
+                    start,
+                    gen_receivers(dist_chunk, start, batch_size=n_samples_chunk),
+                )
+                return
+
+            # The values to impute are independent of each other: they are
+            # split into tasks of similar sizes, a few of them for each thread.
+            n_receivers_task = max(
+                ceil(n_values_to_impute / (4 * n_threads)), min_n_receivers_task
+            )
+            n_receivers_task = min(n_receivers_task, max_n_receivers // n_threads)
+            parallel(
+                delayed(impute_task)(dist_chunk, start, task)
+                for task in gen_tasks(dist_chunk, start, n_receivers_task)
+            )
 
         # process in fixed-memory chunks
         gen = pairwise_distances_chunked(
@@ -369,9 +480,11 @@ class KNNImputer(_BaseImputer):
             ensure_all_finite=ensure_all_finite,
             reduce_func=process_chunk,
         )
-        for chunk in gen:
-            # process_chunk modifies X in place. No return value.
-            pass
+        # Entering the context reuses the same threads for all the chunks.
+        with parallel:
+            for chunk in gen:
+                # process_chunk modifies X in place. No return value.
+                pass
 
         if self.keep_empty_features:
             Xc = X

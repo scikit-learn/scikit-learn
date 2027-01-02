@@ -1,0 +1,3 @@
+- :class:`impute.KNNImputer` has a new parameter `n_jobs` to use several threads in
+  `transform` to select the neighbors and to average their values.
+  By :user:`Belal Embaby <Bembaby>`.
