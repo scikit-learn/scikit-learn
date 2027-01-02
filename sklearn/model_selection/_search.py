@@ -534,6 +534,14 @@ class BaseSearchCV(
         _check_refit(self, "score")
         check_is_fitted(self)
 
+        if self.multimetric_ and callable(self.refit):
+            raise ValueError(
+                f"{type(self).__name__}.score is not available when using multi-metric "
+                "scoring with a callable `refit`, because `refit` does not name the "
+                "metric to use. Use `scorer_` to score `best_estimator_` with a "
+                "specific metric instead."
+            )
+
         _raise_for_params(params, self, "score")
 
         if _routing_enabled():
@@ -1427,7 +1435,8 @@ class GridSearchCV(BaseSearchCV):
         returns the selected ``best_index_`` given ``cv_results_``. In that
         case, the ``best_estimator_`` and ``best_params_`` will be set
         according to the returned ``best_index_`` while the ``best_score_``
-        attribute will not be available.
+        attribute will not be available. With multiple metric evaluation, the
+        ``score`` method will not be available either.
 
         The refitted estimator is made available at the ``best_estimator_``
         attribute and permits using ``predict`` directly on this
@@ -1809,7 +1818,8 @@ class RandomizedSearchCV(BaseSearchCV):
         returns the selected ``best_index_`` given the ``cv_results_``. In that
         case, the ``best_estimator_`` and ``best_params_`` will be set
         according to the returned ``best_index_`` while the ``best_score_``
-        attribute will not be available.
+        attribute will not be available. With multiple metric evaluation, the
+        ``score`` method will not be available either.
 
         The refitted estimator is made available at the ``best_estimator_``
         attribute and permits using ``predict`` directly on this
