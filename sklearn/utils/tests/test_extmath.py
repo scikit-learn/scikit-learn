@@ -15,8 +15,7 @@ from sklearn.utils import gen_batches
 from sklearn.utils._arpack import _init_arpack_v0
 from sklearn.utils._array_api import (
     _max_precision_float_dtype,
-    array_device,
-    get_namespace,
+    assert_same_namespace_and_device,
     move_to,
     yield_namespace_device_dtype_combinations,
 )
@@ -724,9 +723,9 @@ def test_incremental_weighted_mean_and_variance_array_api(
 
     # The attributes like mean and var are computed and set with respect to the
     # maximum supported float dtype
-    assert array_device(mean_xp) == array_device(X_xp)
+    assert_same_namespace_and_device(mean_xp, X_xp)
     assert mean_xp.dtype == _max_precision_float_dtype(xp, device=device)
-    assert array_device(var_xp) == array_device(X_xp)
+    assert_same_namespace_and_device(var_xp, X_xp)
     assert var_xp.dtype == _max_precision_float_dtype(xp, device=device)
 
     mean_xp = move_to(mean_xp, xp=np, device="cpu")
@@ -1112,9 +1111,9 @@ def test_randomized_svd_array_api_compliance(array_namespace, device_name, dtype
         u_np, s_np, vt_np = randomized_svd(X, n_components, random_state=0)
         u_xp, s_xp, vt_xp = randomized_svd(X_xp, n_components, random_state=0)
 
-        assert get_namespace(u_xp)[0].__name__ == xp.__name__
-        assert get_namespace(s_xp)[0].__name__ == xp.__name__
-        assert get_namespace(vt_xp)[0].__name__ == xp.__name__
+        assert_same_namespace_and_device(u_xp, X_xp)
+        assert_same_namespace_and_device(s_xp, X_xp)
+        assert_same_namespace_and_device(vt_xp, X_xp)
 
         assert_allclose(move_to(u_xp, xp=np, device="cpu"), u_np, atol=atol)
         assert_allclose(move_to(s_xp, xp=np, device="cpu"), s_np, atol=atol)
@@ -1141,7 +1140,7 @@ def test_randomized_range_finder_array_api_compliance(
         Q_np = randomized_range_finder(X, size=size, n_iter=n_iter, random_state=0)
         Q_xp = randomized_range_finder(X_xp, size=size, n_iter=n_iter, random_state=0)
 
-        assert get_namespace(Q_xp)[0].__name__ == xp.__name__
+        assert_same_namespace_and_device(Q_xp, X_xp)
         assert_allclose(move_to(Q_xp, xp=np, device="cpu"), Q_np, atol=atol)
 
     max_dtype = _max_precision_float_dtype(xp, device=device)
@@ -1157,6 +1156,6 @@ def test_randomized_range_finder_array_api_compliance(
         Q_np = randomized_range_finder(X_int, size=size, n_iter=n_iter, random_state=0)
         Q_xp = randomized_range_finder(X_xp, size=size, n_iter=n_iter, random_state=0)
 
-        assert get_namespace(Q_xp)[0].__name__ == xp.__name__
+        assert_same_namespace_and_device(Q_xp, X_xp)
         assert Q_xp.dtype == max_dtype
         assert_allclose(move_to(Q_xp, xp=np, device="cpu"), Q_np, atol=atol)
