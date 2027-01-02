@@ -1,0 +1,9 @@
+- The solvers `"sag"` and `"saga"` of :class:`linear_model.LogisticRegression`,
+  :class:`linear_model.LogisticRegressionCV`, :class:`linear_model.Ridge` and
+  :class:`linear_model.RidgeClassifier` now draw samples proportional to
+  ``sample_weight`` when the weights are heavily unbalanced. Previously the
+  draw was uniform and only the gradient was scaled by the weight, which could
+  prevent convergence, for example when duplicate rows are collapsed into
+  integer counts. Fits without ``sample_weight`` and fits with nearly uniform
+  weights are not affected.
+  By :user:`Summar <devsummar>`.
