@@ -487,12 +487,22 @@ cdef float64_t _log_kernel_norm(float64_t h, intp_t d,
     elif kernel == LINEAR_KERNEL:
         factor = logVn(d) - log(d + 1.)
     elif kernel == COSINE_KERNEL:
-        # this is derived from a chain rule integration
+        # The radial integral int_0^1 r^(d-1) cos(pi r / 2) dr, from the power
+        # series of cos integrated term by term:
+        #   sum_k (-1)^k (pi/2)^(2k) / ((2k)! (d + 2k)).
+        # The terms alternate in sign, but their magnitudes decrease
+        # factorially, so the cancellation is not numerically significant and
+        # the sum is numerically accurate for all supported feature dimensions
+        # (the previous recursion was wrong for even d and lost all precision
+        # for d >= ~15). 30 terms are more than enough.
         factor = 0
-        tmp = 2. / PI
-        for k in range(1, d + 1, 2):
-            factor += tmp
-            tmp *= -(d - k) * (d - k - 1) * (2. / PI) ** 2
+        tmp = 1.
+        for k in range(30):
+            if k % 2 == 0:
+                factor += tmp / (d + 2 * k)
+            else:
+                factor -= tmp / (d + 2 * k)
+            tmp *= (PI / 2) ** 2 / ((2 * k + 1) * (2 * k + 2))
         factor = log(factor) + logSn(d - 1)
     else:
         raise ValueError("Kernel code not recognized")

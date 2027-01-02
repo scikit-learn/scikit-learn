@@ -1,6 +1,8 @@
 import joblib
 import numpy as np
 import pytest
+from scipy.integrate import quad
+from scipy.special import gamma
 
 from sklearn.datasets import make_blobs
 from sklearn.exceptions import NotFittedError
@@ -64,6 +66,30 @@ def test_kernel_density(kernel, bandwidth):
         for atol in [1e-6, 1e-2]:
             for breadth_first in (True, False):
                 check_results(kernel, bandwidth, atol, rtol, X, Y, dens_true)
+
+
+@pytest.mark.parametrize(
+    "kernel", ["gaussian", "tophat", "epanechnikov", "exponential", "linear", "cosine"]
+)
+@pytest.mark.parametrize("n_features", [1, 2, 3, 4, 5, 6, 20, 30])
+def test_kernel_density_integrates_to_one(kernel, n_features):
+    # The density of a single point must integrate to 1 over R^d. Integrate
+    # radially, independently of kernel_norm, which is otherwise only checked
+    # against itself. Non-regression test for the cosine kernel, which was wrong
+    # for even d and inaccurate for large d.
+    kde = KernelDensity(kernel=kernel, bandwidth=1.0).fit(np.zeros((1, n_features)))
+
+    def density(r):
+        x = np.zeros((1, n_features))
+        x[0, 0] = r
+        return np.exp(kde.score_samples(x)[0])
+
+    sphere_area = 2 * np.pi ** (n_features / 2) / gamma(n_features / 2)
+    upper = np.inf if kernel in ("gaussian", "exponential") else 1.0
+    total, _ = quad(
+        lambda r: sphere_area * r ** (n_features - 1) * density(r), 0, upper
+    )
+    assert total == pytest.approx(1.0, rel=1e-6)
 
 
 def test_kernel_density_sampling(n_samples=100, n_features=3):
