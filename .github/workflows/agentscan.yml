@@ -57,7 +57,7 @@ jobs:
           fi
       - name: AgentScan
         if: steps.author.outputs.skip != 'true'
-        uses: MatteoGabriele/agentscan-action@v2.8.0
+        uses: MatteoGabriele/agentscan-action@v2.8.1
         # A failed scan (GitHub API error, rate limit) should not show up as a
         # failed check on the PR of a contributor.
         continue-on-error: true
