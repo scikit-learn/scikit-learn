@@ -450,6 +450,8 @@ def test_stratified_kfold_ratios(k, shuffle, kfold):
     assert np.ptp(test_sizes) <= 1
 
 
+# One class has a single member on purpose.
+@pytest.mark.filterwarnings("ignore:The least populated class in y has only")
 @pytest.mark.parametrize("shuffle", [False, True])
 @pytest.mark.parametrize("k", [4, 6, 7])
 @pytest.mark.parametrize("kfold", (StratifiedKFold, StratifiedGroupKFold))

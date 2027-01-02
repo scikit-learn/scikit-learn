@@ -389,6 +389,8 @@ def test_random_search(max_resources, n_candidates, expected_n_candidates):
         assert sh.n_resources_[-1] == max_resources
 
 
+# HalvingRandomSearchCV warns if the parameter grid is smaller than n_candidates.
+@pytest.mark.filterwarnings("ignore:The total space of parameters")
 @pytest.mark.parametrize(
     "param_distributions, expected_n_candidates",
     [
@@ -414,6 +416,8 @@ def test_random_search_discrete_distributions(
     assert sh.n_candidates_[0] == expected_n_candidates
 
 
+# HalvingRandomSearchCV warns if the parameter grid is smaller than n_candidates.
+@pytest.mark.filterwarnings("ignore:The total space of parameters")
 @pytest.mark.parametrize("Est", (HalvingGridSearchCV, HalvingRandomSearchCV))
 @pytest.mark.parametrize(
     "params, expected_error_message",
@@ -741,6 +745,8 @@ def test_base_estimator_inputs(Est):
     assert (all_cv_results_df["n_resources"] == passed_n_samples).all()
 
 
+# HalvingRandomSearchCV warns if the parameter grid is smaller than n_candidates.
+@pytest.mark.filterwarnings("ignore:The total space of parameters")
 @pytest.mark.parametrize("Est", (HalvingGridSearchCV, HalvingRandomSearchCV))
 def test_groups_support(Est):
     # Check if ValueError (when groups is None) propagates to
