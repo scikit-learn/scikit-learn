@@ -16,6 +16,7 @@ import scipy
 import scipy.sparse.linalg
 
 from sklearn.externals._packaging.version import parse as parse_version
+from sklearn.utils._missing import is_pandas_na
 from sklearn.utils.parallel import _get_threadpool_controller
 
 _IS_32BIT = 8 * struct.calcsize("P") == 32
@@ -38,7 +39,13 @@ DIA_CONTAINERS = [scipy.sparse.dia_matrix, scipy.sparse.dia_array]
 
 
 def _object_dtype_isnan(X):
-    return X != X
+    try:
+        return X != X
+    except TypeError:
+        return np.vectorize(
+            lambda x: is_pandas_na(x) or x != x,
+            otypes=[bool],
+        )(X)
 
 
 # TODO: Remove when Scipy 1.12 is the minimum supported version
