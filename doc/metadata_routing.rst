@@ -238,7 +238,9 @@ which accepts at least one metadata. For instance, if an estimator supports
   will expect a param called ``sample_weight``. This means the mapping between the
   metadata required by the object, e.g. ``sample_weight`` and the variable name provided
   by the user, e.g. ``my_weights`` is done at the router level, and not by the consuming
-  object itself.
+  object itself. Hence, if a meta-estimator requests a metadata under an alias, its
+  child estimators requesting the same metadata must use an alias too, otherwise a
+  ``ValueError`` is raised when this metadata is passed.
 
 Metadata are requested in the same way for scorers using ``set_score_request``.
 

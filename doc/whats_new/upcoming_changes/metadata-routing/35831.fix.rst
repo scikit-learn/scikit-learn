@@ -1,0 +1,4 @@
+- Passing metadata to a nested meta-estimator that requests it under an alias, while
+  one of its child objects requests the same metadata without an alias, now raises a
+  `ValueError` instead of passing the metadata to the wrong object.
+  By :user:`Hamza Abdelhedi <BabaSanfour>`.
