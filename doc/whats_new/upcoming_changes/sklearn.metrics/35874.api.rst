@@ -1,0 +1,6 @@
+- :func:`metrics.pairwise.paired_distances`,
+  :func:`metrics.pairwise.paired_euclidean_distances`,
+  :func:`metrics.pairwise.paired_manhattan_distances`, and
+  :func:`metrics.pairwise.paired_cosine_distances` are deprecated in 1.11 and will
+  be removed in 1.13.
+  By :user:`Success Moses <SuccessMoses>` and :user:`Kamran Faroze <Kamranfaroz>`.

@@ -16,12 +16,18 @@ from scipy.spatial.distance import (
 
 from sklearn import config_context
 from sklearn.exceptions import DataConversionWarning
+
+# TODO(1.13): Remove deprecated paired_*_distances and paired_distances imports
 from sklearn.metrics.pairwise import (
-    PAIRED_DISTANCES,
+    _PAIRED_DISTANCES,
     PAIRWISE_BOOLEAN_FUNCTIONS,
     PAIRWISE_DISTANCE_FUNCTIONS,
     PAIRWISE_KERNEL_FUNCTIONS,
     _euclidean_distances_upcast,
+    _paired_cosine_distances,
+    _paired_distances,
+    _paired_euclidean_distances,
+    _paired_manhattan_distances,
     additive_chi2_kernel,
     check_paired_arrays,
     check_pairwise_arrays,
@@ -580,7 +586,7 @@ def test_pairwise_kernels_filter_param():
         pairwise_kernels(X, Y, metric="rbf", **params)
 
 
-@pytest.mark.parametrize("metric, func", PAIRED_DISTANCES.items())
+@pytest.mark.parametrize("metric, func", _PAIRED_DISTANCES.items())
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
 def test_paired_distances(metric, func, csr_container):
     # Test the pairwise_distance helper function.
@@ -590,7 +596,7 @@ def test_paired_distances(metric, func, csr_container):
     # Euclidean distance, with Y != X.
     Y = rng.random_sample((5, 4))
 
-    S = paired_distances(X, Y, metric=metric)
+    S = _paired_distances(X, Y, metric=metric)
     S2 = func(X, Y)
     assert_allclose(S, S2)
     S3 = func(csr_container(X), csr_container(Y))
@@ -612,15 +618,15 @@ def test_paired_distances_callable(global_dtype):
     # Euclidean distance, with Y != X.
     Y = rng.random_sample((5, 4)).astype(global_dtype, copy=False)
 
-    S = paired_distances(X, Y, metric="manhattan")
-    S2 = paired_distances(X, Y, metric=lambda x, y: np.abs(x - y).sum(axis=0))
+    S = _paired_distances(X, Y, metric="manhattan")
+    S2 = _paired_distances(X, Y, metric=lambda x, y: np.abs(x - y).sum(axis=0))
     assert_allclose(S, S2)
 
     # Test that a value error is raised when the lengths of X and Y should not
     # differ
     Y = rng.random_sample((3, 4))
     with pytest.raises(ValueError):
-        paired_distances(X, Y)
+        _paired_distances(X, Y)
 
 
 # XXX: thread-safety bug tracked at:
@@ -1382,7 +1388,7 @@ def test_paired_euclidean_distances():
     # Check the paired Euclidean distances computation
     X = [[0], [0]]
     Y = [[1], [2]]
-    D = paired_euclidean_distances(X, Y)
+    D = _paired_euclidean_distances(X, Y)
     assert_allclose(D, [1.0, 2.0])
 
 
@@ -1390,15 +1396,15 @@ def test_paired_manhattan_distances():
     # Check the paired manhattan distances computation
     X = [[0], [0]]
     Y = [[1], [2]]
-    D = paired_manhattan_distances(X, Y)
+    D = _paired_manhattan_distances(X, Y)
     assert_allclose(D, [1.0, 2.0])
 
 
 def test_paired_cosine_distances():
-    # Check the paired manhattan distances computation
+    # Check the paired cosine distances computation
     X = [[0], [0]]
     Y = [[1], [2]]
-    D = paired_cosine_distances(X, Y)
+    D = _paired_cosine_distances(X, Y)
     assert_allclose(D, [0.5, 0.5])
 
 
@@ -1863,3 +1869,28 @@ def test_sparse_manhattan_readonly_dataset(csr_container):
     Parallel(n_jobs=2, max_nbytes=0)(
         delayed(manhattan_distances)(m1, m2) for m1, m2 in zip(matrices1, matrices2)
     )
+
+
+# TODO(1.13): Remove
+@pytest.mark.parametrize(
+    "public_func, private_func",
+    [
+        (paired_distances, _paired_distances),
+        (paired_euclidean_distances, _paired_euclidean_distances),
+        (paired_manhattan_distances, _paired_manhattan_distances),
+        (paired_cosine_distances, _paired_cosine_distances),
+    ],
+)
+def test_paired_distances_deprecation(public_func, private_func):
+    rng = np.random.RandomState(0)
+    X = rng.random_sample((5, 4))
+    Y = rng.random_sample((5, 4))
+
+    warn_msg = (
+        rf"`sklearn\.metrics\.pairwise\.{public_func.__name__}` is deprecated "
+        r"in version 1\.11 and will be removed in 1\.13\."
+    )
+    with pytest.warns(FutureWarning, match=warn_msg) as record:
+        res = public_func(X, Y)
+    assert len(record) == 1
+    assert_allclose(res, private_func(X, Y))

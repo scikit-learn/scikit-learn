@@ -861,10 +861,6 @@ API_REFERENCE = {
                     "pairwise.linear_kernel",
                     "pairwise.manhattan_distances",
                     "pairwise.nan_euclidean_distances",
-                    "pairwise.paired_cosine_distances",
-                    "pairwise.paired_distances",
-                    "pairwise.paired_euclidean_distances",
-                    "pairwise.paired_manhattan_distances",
                     "pairwise.pairwise_kernels",
                     "pairwise.polynomial_kernel",
                     "pairwise.rbf_kernel",
@@ -1371,4 +1367,12 @@ DEPRECATED_API_REFERENCE = {
 }
 """
 
-DEPRECATED_API_REFERENCE = {}  # pyrefly: ignore[var-annotated]
+# TODO(1.13): Remove paired_distances and paired_*_distances
+DEPRECATED_API_REFERENCE = {
+    "1.13": [
+        "metrics.pairwise.paired_cosine_distances",
+        "metrics.pairwise.paired_distances",
+        "metrics.pairwise.paired_euclidean_distances",
+        "metrics.pairwise.paired_manhattan_distances",
+    ],
+}

@@ -11,6 +11,8 @@ from sklearn.utils._param_validation import (
     generate_valid_param,
     make_constraint,
 )
+from sklearn.utils._testing import ignore_warnings
+from sklearn.utils.deprecation import _is_deprecated
 
 
 def _get_func_info(func_module):
@@ -280,6 +282,7 @@ PARAM_VALIDATION_FUNCTION_LIST = [
     "sklearn.metrics.pairwise.linear_kernel",
     "sklearn.metrics.pairwise.manhattan_distances",
     "sklearn.metrics.pairwise.nan_euclidean_distances",
+    # TODO(1.13): Remove deprecated paired_*_distances and paired_distances
     "sklearn.metrics.pairwise.paired_cosine_distances",
     "sklearn.metrics.pairwise.paired_distances",
     "sklearn.metrics.pairwise.paired_euclidean_distances",
@@ -345,9 +348,15 @@ def test_function_param_validation(func_module):
 
     parameter_constraints = getattr(func, "_skl_parameter_constraints")
 
-    _check_function_param_validation(
-        func, func_name, func_params, required_params, parameter_constraints
-    )
+    if _is_deprecated(func):
+        with ignore_warnings(category=FutureWarning):
+            _check_function_param_validation(
+                func, func_name, func_params, required_params, parameter_constraints
+            )
+    else:
+        _check_function_param_validation(
+            func, func_name, func_params, required_params, parameter_constraints
+        )
 
 
 PARAM_VALIDATION_CLASS_WRAPPER_LIST = [

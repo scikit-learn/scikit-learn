@@ -41,6 +41,7 @@ from sklearn.utils._param_validation import (
     validate_params,
 )
 from sklearn.utils._sparse import _align_api_if_sparse
+from sklearn.utils.deprecation import deprecated
 from sklearn.utils.extmath import row_norms, safe_sparse_dot
 from sklearn.utils.fixes import parse_version, sp_base_version
 from sklearn.utils.parallel import Parallel, delayed
@@ -1158,12 +1159,22 @@ def cosine_distances(X, Y=None):
 
 
 # Paired distances
+# TODO(1.13): Remove
+@deprecated(
+    "`sklearn.metrics.pairwise.paired_euclidean_distances` is deprecated in "
+    "version 1.11 and will be removed in 1.13. Compute row-wise Euclidean norms "
+    "directly instead."
+)
 @validate_params(
     {"X": ["array-like", "sparse matrix"], "Y": ["array-like", "sparse matrix"]},
     prefer_skip_nested_validation=True,
 )
 def paired_euclidean_distances(X, Y):
     """Compute the paired euclidean distances between X and Y.
+
+    .. deprecated:: 1.11
+        This function is deprecated in version 1.11 and will be removed in
+        1.13. Compute row-wise Euclidean norms directly instead.
 
     Distances are calculated between (X[0], Y[0]), (X[1], Y[1]), ..., etc.
 
@@ -1189,19 +1200,34 @@ def paired_euclidean_distances(X, Y):
     >>> from sklearn.metrics.pairwise import paired_euclidean_distances
     >>> X = [[0, 0, 0], [1, 1, 1]]
     >>> Y = [[1, 0, 0], [1, 1, 0]]
-    >>> paired_euclidean_distances(X, Y)
+    >>> paired_euclidean_distances(X, Y)  # doctest: +SKIP
     array([1., 1.])
     """
+    return _paired_euclidean_distances(X, Y)
+
+
+def _paired_euclidean_distances(X, Y):
+    """Compute the paired euclidean distances between X and Y."""
     X, Y = check_paired_arrays(X, Y)
     return row_norms(X - Y)
 
 
+# TODO(1.13): Remove
+@deprecated(
+    "`sklearn.metrics.pairwise.paired_manhattan_distances` is deprecated in "
+    "version 1.11 and will be removed in 1.13. Compute row-wise L1 norms "
+    "directly instead."
+)
 @validate_params(
     {"X": ["array-like", "sparse matrix"], "Y": ["array-like", "sparse matrix"]},
     prefer_skip_nested_validation=True,
 )
 def paired_manhattan_distances(X, Y):
     """Compute the paired L1 distances between X and Y.
+
+    .. deprecated:: 1.11
+        This function is deprecated in version 1.11 and will be removed in
+        1.13. Compute row-wise L1 norms directly instead.
 
     Distances are calculated between (X[0], Y[0]), (X[1], Y[1]), ..., etc.
 
@@ -1228,9 +1254,14 @@ def paired_manhattan_distances(X, Y):
     >>> import numpy as np
     >>> X = np.array([[1, 1, 0], [0, 1, 0], [0, 0, 1]])
     >>> Y = np.array([[0, 1, 0], [0, 0, 1], [0, 0, 0]])
-    >>> paired_manhattan_distances(X, Y)
+    >>> paired_manhattan_distances(X, Y)  # doctest: +SKIP
     array([1., 2., 1.])
     """
+    return _paired_manhattan_distances(X, Y)
+
+
+def _paired_manhattan_distances(X, Y):
+    """Compute the paired L1 distances between X and Y."""
     X, Y = check_paired_arrays(X, Y)
     xp, _ = get_namespace(X, Y)
     diff = X - Y
@@ -1241,13 +1272,20 @@ def paired_manhattan_distances(X, Y):
         return xp.sum(xp.abs(diff), axis=-1)
 
 
+# TODO(1.13): Remove
+@deprecated(
+    "`sklearn.metrics.pairwise.paired_cosine_distances` is deprecated in "
+    "version 1.11 and will be removed in 1.13."
+)
 @validate_params(
     {"X": ["array-like", "sparse matrix"], "Y": ["array-like", "sparse matrix"]},
     prefer_skip_nested_validation=True,
 )
 def paired_cosine_distances(X, Y):
-    """
-    Compute the paired cosine distances between X and Y.
+    """Compute the paired cosine distances between X and Y.
+
+    .. deprecated:: 1.11
+        This function is deprecated in version 1.11 and will be removed in 1.13.
 
     Distances are calculated between (X[0], Y[0]), (X[1], Y[1]), ..., etc.
 
@@ -1278,13 +1316,19 @@ def paired_cosine_distances(X, Y):
     >>> from sklearn.metrics.pairwise import paired_cosine_distances
     >>> X = [[0, 0, 0], [1, 1, 1]]
     >>> Y = [[1, 0, 0], [1, 1, 0]]
-    >>> paired_cosine_distances(X, Y)
+    >>> paired_cosine_distances(X, Y)  # doctest: +SKIP
     array([0.5       , 0.184])
     """
+    return _paired_cosine_distances(X, Y)
+
+
+def _paired_cosine_distances(X, Y):
+    """Compute the paired cosine distances between X and Y."""
     X, Y = check_paired_arrays(X, Y)
     return 0.5 * row_norms(normalize(X) - normalize(Y), squared=True)
 
 
+# TODO(1.13): Remove
 PAIRED_DISTANCES = {
     "cosine": paired_cosine_distances,
     "euclidean": paired_euclidean_distances,
@@ -1294,7 +1338,21 @@ PAIRED_DISTANCES = {
     "cityblock": paired_manhattan_distances,
 }
 
+_PAIRED_DISTANCES = {
+    "cosine": _paired_cosine_distances,
+    "euclidean": _paired_euclidean_distances,
+    "l2": _paired_euclidean_distances,
+    "l1": _paired_manhattan_distances,
+    "manhattan": _paired_manhattan_distances,
+    "cityblock": _paired_manhattan_distances,
+}
 
+
+# TODO(1.13): Remove
+@deprecated(
+    "`sklearn.metrics.pairwise.paired_distances` is deprecated in version 1.11 "
+    "and will be removed in 1.13."
+)
 @validate_params(
     {
         "X": ["array-like"],
@@ -1304,8 +1362,10 @@ PAIRED_DISTANCES = {
     prefer_skip_nested_validation=True,
 )
 def paired_distances(X, Y, *, metric="euclidean", **kwds):
-    """
-    Compute the paired distances between X and Y.
+    """Compute the paired distances between X and Y.
+
+    .. deprecated:: 1.11
+        This function is deprecated in version 1.11 and will be removed in 1.13.
 
     Distances are calculated between (X[0], Y[0]), (X[1], Y[1]), ..., etc.
 
@@ -1349,12 +1409,16 @@ def paired_distances(X, Y, *, metric="euclidean", **kwds):
     >>> from sklearn.metrics.pairwise import paired_distances
     >>> X = [[0, 1], [1, 1]]
     >>> Y = [[0, 1], [2, 1]]
-    >>> paired_distances(X, Y)
+    >>> paired_distances(X, Y)  # doctest: +SKIP
     array([0., 1.])
     """
+    return _paired_distances(X, Y, metric=metric, **kwds)
 
-    if metric in PAIRED_DISTANCES:
-        func = PAIRED_DISTANCES[metric]
+
+def _paired_distances(X, Y, *, metric="euclidean", **kwds):
+    """Compute the paired distances between X and Y."""
+    if metric in _PAIRED_DISTANCES:
+        func = _PAIRED_DISTANCES[metric]
         return func(X, Y)
     elif callable(metric):
         # Check the matrix first (it is usually done by the metric)
