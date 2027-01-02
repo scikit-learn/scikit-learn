@@ -379,8 +379,15 @@ def smacof(
 
     best_pos, best_stress = None, None
 
+    # Use the same random starts regardless of n_jobs, while preserving
+    # the random state used for a single initialization.
+    if n_init == 1:
+        seeds = [random_state]
+    else:
+        seeds = random_state.randint(np.iinfo(np.int32).max, size=n_init)
+
     if effective_n_jobs(n_jobs) == 1 or n_init == 1:
-        for it in range(n_init):
+        for seed in seeds:
             pos, stress, n_iter_ = _smacof_single(
                 dissimilarities,
                 metric=metric,
@@ -389,7 +396,7 @@ def smacof(
                 max_iter=max_iter,
                 verbose=verbose,
                 eps=eps,
-                random_state=random_state,
+                random_state=seed,
                 normalized_stress=normalized_stress,
             )
             if best_stress is None or stress < best_stress:
@@ -397,7 +404,6 @@ def smacof(
                 best_pos = pos.copy()
                 best_iter = n_iter_
     else:
-        seeds = random_state.randint(np.iinfo(np.int32).max, size=n_init)
         results = Parallel(n_jobs=n_jobs, verbose=max(verbose - 1, 0))(
             delayed(_smacof_single)(
                 dissimilarities,

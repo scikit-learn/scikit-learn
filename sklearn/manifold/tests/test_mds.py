@@ -129,16 +129,22 @@ def test_smacof_error():
 # TODO: remove mark once loky bug is fixed:
 # https://github.com/joblib/loky/issues/458
 @pytest.mark.thread_unsafe
-def test_MDS():
+@pytest.mark.parametrize("metric_mds", [True, False])
+def test_mds_parallel(metric_mds):
+    # Multiple random starts should use the same initializations for any n_jobs.
     sim = np.array([[0, 5, 3, 4], [5, 0, 2, 2], [3, 2, 0, 1], [4, 2, 1, 0]])
-    mds_clf = mds.MDS(
-        metric_mds=False,
-        n_jobs=3,
-        n_init=3,
-        metric="precomputed",
-        init="random",
-    )
-    mds_clf.fit(sim)
+    params = {
+        "metric_mds": metric_mds,
+        "n_init": 3,
+        "metric": "precomputed",
+        "init": "random",
+        "random_state": 0,
+    }
+    sequential = mds.MDS(n_jobs=1, **params).fit(sim)
+    parallel = mds.MDS(n_jobs=3, **params).fit(sim)
+
+    assert_allclose(parallel.stress_, sequential.stress_)
+    assert_allclose(parallel.embedding_, sequential.embedding_)
 
 
 @pytest.mark.parametrize("k", [0.5, 1.5, 2])
