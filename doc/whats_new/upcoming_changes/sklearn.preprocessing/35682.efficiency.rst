@@ -1,0 +1,5 @@
+- :meth:`preprocessing.SplineTransformer.transform` is faster: up to ~1.35x with
+  the default `include_bias=True`, ~1.9x with `include_bias=False` and ~6x with
+  `sparse_output=True` and `n_knots=10`. The sparse output is slower than before
+  with several hundred knots.
+  By :user:`Arthur Lacote <cakedev0>`.
