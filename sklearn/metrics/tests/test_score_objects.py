@@ -382,6 +382,7 @@ def test_check_scoring_gridsearchcv():
     assert_array_equal(scores, 1)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
 @pytest.mark.parametrize(
     "scorer_name, metric",
     [
@@ -591,6 +592,7 @@ def test_raises_on_score_list():
         grid_search.fit(X, y)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.UndefinedMetricWarning")
 def test_classification_scorer_sample_weight():
     # Test that classification scorers support sample_weight or raise sensible
     # errors
