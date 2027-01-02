@@ -71,6 +71,7 @@ from sklearn.utils.validation import (
     _check_method_params,
     _check_pos_label_consistency,
     _check_psd_eigenvalues,
+    _check_random_state_faster,
     _check_response_method,
     _check_sample_weight,
     _check_y,
@@ -110,6 +111,27 @@ def test_make_rng():
 
     with pytest.raises(ValueError):
         check_random_state("some invalid seed")
+
+
+def test_check_random_state_faster():
+    def check_rng(rng):
+        assert isinstance(rng, np.random.RandomState)
+        assert rng.get_state()["bit_generator"] != "MT19937"
+
+    check_rng(_check_random_state_faster(None))
+    check_rng(_check_random_state_faster(np.random))
+
+    rng_42 = _check_random_state_faster(42)
+    check_rng(rng_42)
+    assert _check_random_state_faster(42).randint(100) == rng_42.randint(100)
+
+    assert _check_random_state_faster(rng_42) is rng_42
+
+    rng_42 = _check_random_state_faster(42)
+    assert _check_random_state_faster(43).randint(100) != rng_42.randint(100)
+
+    with pytest.raises(TypeError):
+        _check_random_state_faster("some invalid seed")
 
 
 def test_as_float_array():

@@ -44,7 +44,12 @@ from sklearn.utils import _align_api_if_sparse, check_random_state
 from sklearn.utils._param_validation import Interval, StrOptions, validate_params
 from sklearn.utils.extmath import safe_sparse_dot
 from sklearn.utils.random import sample_without_replacement
-from sklearn.utils.validation import check_array, check_is_fitted, validate_data
+from sklearn.utils.validation import (
+    _check_random_state_faster,
+    check_array,
+    check_is_fitted,
+    validate_data,
+)
 
 __all__ = [
     "GaussianRandomProjection",
@@ -579,7 +584,7 @@ class GaussianRandomProjection(BaseRandomProjection):
         components : ndarray of shape (n_components, n_features)
             The generated random matrix.
         """
-        random_state = check_random_state(self.random_state)
+        random_state = _check_random_state_faster(self.random_state)
         return _gaussian_random_matrix(
             n_components, n_features, random_state=random_state
         )
