@@ -545,11 +545,19 @@ API_REFERENCE = {
         "sections": [
             {
                 "title": None,
-                "autosummary": ["partial_dependence", "permutation_importance"],
+                "autosummary": [
+                    "accumulated_local_effects",
+                    "partial_dependence",
+                    "permutation_importance",
+                ],
             },
             {
                 "title": "Plotting",
-                "autosummary": ["DecisionBoundaryDisplay", "PartialDependenceDisplay"],
+                "autosummary": [
+                    "AccumulatedLocalEffectsDisplay",
+                    "DecisionBoundaryDisplay",
+                    "PartialDependenceDisplay",
+                ],
             },
         ],
     },

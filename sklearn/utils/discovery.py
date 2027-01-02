@@ -164,7 +164,7 @@ def all_displays():
     >>> from sklearn.utils.discovery import all_displays
     >>> displays = all_displays()
     >>> displays[0]
-    ('CalibrationDisplay', <class 'sklearn.calibration.CalibrationDisplay'>)
+    ('AccumulatedLocalEffectsDisplay', <class '...AccumulatedLocalEffectsDisplay'>)
     """
     # lazy import to avoid circular imports from sklearn.base
     from sklearn.utils._testing import ignore_warnings
@@ -222,7 +222,7 @@ def all_functions():
     >>> functions = all_functions()
     >>> name, function = functions[0]
     >>> name
-    'accuracy_score'
+    'accumulated_local_effects'
     """
     # lazy import to avoid circular imports from sklearn.base
     from sklearn.utils._testing import ignore_warnings

@@ -112,6 +112,7 @@ values of the curves.
 .. rubric:: Examples
 
 * :ref:`sphx_glr_auto_examples_inspection_plot_partial_dependence_visualization_api.py`
+* :ref:`sphx_glr_auto_examples_inspection_plot_accumulated_local_effects_visualization_api.py`
 * :ref:`sphx_glr_auto_examples_miscellaneous_plot_roc_curve_visualization_api.py`
 * :ref:`sphx_glr_auto_examples_miscellaneous_plot_display_object_visualization.py`
 * :ref:`sphx_glr_auto_examples_calibration_plot_compare_calibration.py`
@@ -127,6 +128,7 @@ Display Objects
 .. autosummary::
 
    calibration.CalibrationDisplay
+   inspection.AccumulatedLocalEffectsDisplay
    inspection.PartialDependenceDisplay
    inspection.DecisionBoundaryDisplay
    metrics.ConfusionMatrixDisplay

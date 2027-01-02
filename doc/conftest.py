@@ -82,6 +82,13 @@ def setup_preprocessing():
         raise SkipTest("Skipping preprocessing.rst, pandas not installed")
 
 
+def setup_accumulated_local_effects():
+    try:
+        import pandas  # noqa: F401
+    except ImportError:
+        raise SkipTest("Skipping accumulated_local_effects.rst, pandas not installed")
+
+
 def skip_if_matplotlib_not_installed(fname):
     try:
         import matplotlib  # noqa: F401
@@ -121,8 +128,11 @@ def pytest_runtest_setup(item):
         setup_grid_search()
     elif fname.endswith("modules/preprocessing.rst"):
         setup_preprocessing()
+    elif fname.endswith("modules/accumulated_local_effects.rst"):
+        setup_accumulated_local_effects()
 
     rst_files_requiring_matplotlib = [
+        "modules/accumulated_local_effects.rst",
         "modules/partial_dependence.rst",
         "modules/tree.rst",
     ]
