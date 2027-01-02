@@ -2105,12 +2105,13 @@ def _check_sample_weight(
               then the dtype is preserved.
             - Else the output has NumPy's default dtype: `np.float64`.
 
-        If `dtype` is not `{np.float32, np.float64, None}`, then output will
-        be `np.float64`.
+        If `dtype` is any other dtype (e.g. an integer dtype or `np.float16`) and
+        `force_float_dtype=True`, then the output has the highest precision float
+        dtype supported by the device: usually `np.float64`.
 
     force_float_dtype : bool, default=True
-        Whether `X` should be forced to be float dtype, when `dtype` is a non-float
-        dtype or None.
+        Whether `sample_weight` should be forced to `np.float32` or `np.float64` when
+        `dtype` is neither of them (including when it is None).
 
     ensure_non_negative : bool, default=False,
         Whether or not the weights are expected to be non-negative.

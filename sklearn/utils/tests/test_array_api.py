@@ -25,6 +25,7 @@ from sklearn.utils._array_api import (
     _count_nonzero,
     _expit,
     _fill_diagonal,
+    _find_matching_floating_dtype,
     _interp,
     _is_numpy_namespace,
     _logit,
@@ -721,6 +722,22 @@ def test_max_precision_float_dtype(namespace, device_name, dtype_name):
     assert _max_precision_float_dtype(xp, device) == expected_dtype
 
 
+@pytest.mark.parametrize(
+    "namespace, device_name",
+    dict.fromkeys(
+        [(ns, device) for ns, device, _ in yield_namespace_device_dtype_combinations()]
+        + [("array_api_strict", "no_float64")]
+    ),
+)
+def test_find_matching_floating_dtype_integer(namespace, device_name):
+    """Check that integer arrays lead to the default float dtype of their device."""
+    xp, device = _array_api_for_tests(namespace, device_name)
+    X = xp.asarray([1, 2, 3], device=device)
+    with config_context(array_api_dispatch=True):
+        dtype = _find_matching_floating_dtype(X, xp=xp)
+    assert dtype == xp.asarray(0.0, device=device).dtype
+
+
 @pytest.mark.skipif(
     os.environ.get("SCIPY_ARRAY_API") != "1", reason="SCIPY_ARRAY_API not set to 1."
 )
@@ -1161,7 +1178,7 @@ def test_interp(x, xp, fp, left, right, namespace, device_name, dtype_name):
 )
 def test_interp_empty_x(namespace, device_name, dtype_name):
     # See https://github.com/numpy/numpy/issues/30316
-    xp_actual, device = _array_api_for_tests(namespace, device_name)
+    xp_actual, device = _array_api_for_tests(namespace, device_name, dtype_name)
 
     with config_context(array_api_dispatch=True):
         dtype = getattr(xp_actual, dtype_name) if dtype_name else None
