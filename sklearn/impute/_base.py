@@ -657,7 +657,8 @@ class SimpleImputer(_BaseImputer):
                 else:
                     mask = _get_mask(X.data, self.missing_values)
                 indexes = np.repeat(
-                    np.arange(len(X.indptr) - 1, dtype=int), np.diff(X.indptr)
+                    np.arange(len(X.indptr) - 1, dtype=int),
+                    np.diff(X.indptr).astype(np.intp, copy=False),
                 )[mask]
 
                 X.data[mask] = valid_statistics[indexes]

@@ -94,7 +94,7 @@ def inplace_csr_row_scale(X, scale):
         Array of precomputed sample-wise values to use for scaling.
     """
     assert scale.shape[0] == X.shape[0]
-    X.data *= np.repeat(scale, np.diff(X.indptr))
+    X.data *= np.repeat(scale, np.diff(X.indptr).astype(np.intp, copy=False))
 
 
 def mean_variance_axis(X, axis, weights=None, return_sum_weights=False):
