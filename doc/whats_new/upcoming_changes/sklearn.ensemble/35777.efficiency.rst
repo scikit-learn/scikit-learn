@@ -1,0 +1,4 @@
+- Fitting :class:`ensemble.HistGradientBoostingClassifier` and
+  :class:`ensemble.HistGradientBoostingRegressor` is faster: the samples of a tree
+  node are now split into its two children without branch mispredictions.
+  By :user:`Christian Lorentzen <lorentzenchr>`.
