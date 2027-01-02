@@ -565,6 +565,14 @@ class CalibratedClassifierCV(ClassifierMixin, MetaEstimatorMixin, BaseEstimator)
                 this_estimator,
                 _CLASSIFIER_RESPONSE_METHODS,
             ).__name__
+            if _routing_enabled():
+                # cross_val_predict performs its own process_routing on cv and
+                # estimator, so pass raw fit_params before aliases are resolved.
+                cv_params = dict(fit_params)
+                if sample_weight is not None:
+                    cv_params["sample_weight"] = sample_weight
+            else:
+                cv_params = routed_params.estimator.fit
             predictions = cross_val_predict(
                 estimator=this_estimator,
                 X=X,
@@ -572,7 +580,7 @@ class CalibratedClassifierCV(ClassifierMixin, MetaEstimatorMixin, BaseEstimator)
                 cv=cv,
                 method=method_name,
                 n_jobs=self.n_jobs,
-                params=routed_params.estimator.fit,
+                params=cv_params,
             )
             classes = self.classes_
             if (
