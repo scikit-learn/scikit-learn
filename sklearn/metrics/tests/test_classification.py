@@ -225,6 +225,33 @@ def test_classification_report_labels_subset_superset(labels, show_micro_avg):
         assert "micro avg" not in report
 
 
+@pytest.mark.parametrize("dtype", [np.int8, np.uint64, bool])
+def test_accuracy_score_integer_vectors(dtype):
+    y_true = np.array([0, 1, 1, 0], dtype=dtype)
+    y_pred = np.array([0, 1, 0, 0])
+    for normalize, expected in [(True, 0.75), (False, 3.0)]:
+        score = accuracy_score(y_true, y_pred, normalize=normalize)
+        assert score == expected
+        assert score == accuracy_score(
+            y_true.tolist(), y_pred.tolist(), normalize=normalize
+        )
+    assert accuracy_score(y_true, y_pred, sample_weight=[1, 1, 2, 0]) == 0.5
+    with pytest.raises(ValueError, match="inconsistent numbers of samples"):
+        accuracy_score(y_true, y_pred[:-1])
+    with pytest.raises(ValueError, match="Found empty input array"):
+        accuracy_score(y_true[:0], y_pred[:0])
+
+
+def test_hamming_loss_integer_vectors():
+    y_true = np.array([0, 1, 1, 0], dtype=np.uint8)
+    y_pred = np.array([0, 1, 0, 0])
+    assert hamming_loss(y_true, y_pred) == 0.25
+    assert hamming_loss(y_true.tolist(), y_pred.tolist()) == 0.25
+    assert hamming_loss(y_true, y_pred, sample_weight=[1, 1, 2, 0]) == 0.5
+    with pytest.raises(ValueError, match="inconsistent numbers of samples"):
+        hamming_loss(y_true, y_pred[:-1])
+
+
 def test_multilabel_accuracy_score_subset_accuracy():
     # Dense label indicator matrix format
     y1 = np.array([[0, 1, 1], [1, 0, 1]])
