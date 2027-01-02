@@ -10,6 +10,7 @@ the lower the better.
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+import math
 import warnings
 from numbers import Real
 
@@ -45,6 +46,7 @@ __all__ = [
     "mean_absolute_error",
     "mean_absolute_percentage_error",
     "mean_gamma_deviance",
+    "mean_gaussian_log_loss",
     "mean_pinball_loss",
     "mean_poisson_deviance",
     "mean_squared_error",
@@ -432,6 +434,141 @@ def mean_pinball_loss(
     # a scalar array that we convert to a Python float to
     # consistently return the same eager evaluated value.
     # Therefore, `axis=None`.
+    return float(_average(output_errors, weights=multioutput, xp=xp))
+
+
+@validate_params(
+    {
+        "y_true": ["array-like"],
+        "y_pred": ["array-like"],
+        "y_std": ["array-like"],
+        "sample_weight": ["array-like", None],
+        "multioutput": [StrOptions({"raw_values", "uniform_average"}), "array-like"],
+    },
+    prefer_skip_nested_validation=True,
+)
+def mean_gaussian_log_loss(
+    y_true, y_pred, y_std, *, sample_weight=None, multioutput="uniform_average"
+):
+    """Mean Gaussian negative log-likelihood regression loss.
+
+    Evaluates a predicted mean and standard deviation, for example the output of
+    `predict(X, return_std=True)`, against the observed targets. Each target is
+    scored under a Gaussian distribution with mean `y_pred` and standard deviation
+    `y_std`. Lower is better, and the loss can be negative.
+
+    Read more in the :ref:`User Guide <mean_gaussian_log_loss>`.
+
+    .. versionadded:: 1.11
+
+    Parameters
+    ----------
+    y_true : array-like of shape (n_samples,) or (n_samples, n_outputs)
+        Ground truth (correct) target values.
+
+    y_pred : array-like of shape (n_samples,) or (n_samples, n_outputs)
+        Predicted mean of the target values.
+
+    y_std : array-like of shape (n_samples,) or (n_samples, n_outputs)
+        Predicted standard deviation of the target values, as returned by
+        `predict(X, return_std=True)`. This is a standard deviation, not a variance:
+        pass `np.sqrt(var)` if you have a variance. Must be strictly positive. A
+        :class:`~sklearn.gaussian_process.GaussianProcessRegressor` whose kernel
+        has no :class:`~sklearn.gaussian_process.kernels.WhiteKernel` term can
+        return a standard deviation of zero at the training points.
+
+    sample_weight : array-like of shape (n_samples,), default=None
+        Sample weights.
+
+    multioutput : {'raw_values', 'uniform_average'}  or array-like of shape \
+            (n_outputs,), default='uniform_average'
+        Defines aggregating of multiple output values.
+        Array-like value defines weights used to average errors.
+
+        'raw_values' :
+            Returns a full set of errors in case of multioutput input.
+
+        'uniform_average' :
+            Errors of all outputs are averaged with uniform weight.
+
+    Returns
+    -------
+    loss : float or ndarray of floats
+        If multioutput is 'raw_values', then the loss is returned for each
+        output separately.
+        If multioutput is 'uniform_average' or an ndarray of weights, then the
+        weighted average of all output losses is returned.
+
+        The loss has no lower bound and can be negative. It depends on the unit of
+        the target: rescaling `y_true`, `y_pred` and `y_std` by `a > 0` adds `log(a)`.
+
+    References
+    ----------
+    .. [1] C. E. Rasmussen and C. K. I. Williams, `Gaussian Processes for Machine
+       Learning <https://gaussianprocess.org/gpml/chapters/RW.pdf>`_, MIT Press,
+       2006, Section 2.5.
+
+    .. [2] A. P. Dawid and P. Sebastiani, `Coherent dispersion criteria for optimal
+       experimental design <https://doi.org/10.1214/aos/1018031101>`_, The Annals
+       of Statistics 27(1), 65-81, 1999.
+
+    Examples
+    --------
+    >>> from sklearn.metrics import mean_gaussian_log_loss
+    >>> y_true = [3, -0.5, 2, 7]
+    >>> y_pred = [2.5, 0.0, 2, 8]
+    >>> y_std = [0.5, 0.5, 1.0, 2.0]
+    >>> mean_gaussian_log_loss(y_true, y_pred, y_std)
+    1.026...
+    >>> y_true = [[0.5, 1], [-1, 1], [7, -6]]
+    >>> y_pred = [[0, 2], [-1, 2], [8, -5]]
+    >>> y_std = [[1, 2], [0.5, 1], [2, 1]]
+    >>> mean_gaussian_log_loss(y_true, y_pred, y_std)
+    1.263...
+    >>> mean_gaussian_log_loss(y_true, y_pred, y_std, multioutput='raw_values')
+    array([1.00227187, 1.52498759])
+    >>> mean_gaussian_log_loss(y_true, y_pred, y_std, multioutput=[0.3, 0.7])
+    1.368...
+    """
+    xp, _, device = get_namespace_and_device(y_pred)
+    # Validate y_true, y_pred and sample_weight with the same checks and error
+    # messages as the other regression metrics. y_std is validated separately below.
+    _, y_true, y_pred, sample_weight, multioutput = (
+        _check_reg_targets_with_floating_dtype(
+            y_true, y_pred, sample_weight, multioutput, xp=xp, device=device
+        )
+    )
+    y_std = move_to(y_std, xp=xp, device=device)
+    check_consistent_length(y_true, y_std)
+    y_std = check_array(y_std, ensure_2d=False, dtype=y_pred.dtype, input_name="y_std")
+    if y_std.ndim == 1:
+        y_std = xp.reshape(y_std, (-1, 1))
+    if y_std.shape[1] != y_pred.shape[1]:
+        raise ValueError(
+            "y_pred and y_std have different number of output "
+            f"({y_pred.shape[1]}!={y_std.shape[1]})"
+        )
+    invalid = y_std <= 0
+    if xp.any(invalid):
+        n_invalid = int(xp.sum(xp.astype(invalid, y_std.dtype)))
+        raise ValueError(
+            "mean_gaussian_log_loss can only be used on strictly positive y_std, "
+            f"got {n_invalid} value(s) that are zero or negative."
+        )
+
+    z = (y_true - y_pred) / y_std
+    # For the log term, log(y_std) instead of 0.5 * log(y_std**2) avoids overflow
+    # and underflow when squaring a very large or very small standard deviation.
+    loss = 0.5 * math.log(2 * math.pi) + xp.log(y_std) + 0.5 * z**2
+    output_errors = _average(loss, weights=sample_weight, axis=0, xp=xp)
+
+    if isinstance(multioutput, str) and multioutput == "raw_values":
+        return output_errors
+
+    if isinstance(multioutput, str) and multioutput == "uniform_average":
+        # pass None as weights to _average: uniform mean
+        multioutput = None
+
     return float(_average(output_errors, weights=multioutput, xp=xp))
 
 

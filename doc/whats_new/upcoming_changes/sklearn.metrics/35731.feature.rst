@@ -1,0 +1,3 @@
+- :func:`metrics.mean_gaussian_log_loss` is a new regression metric: the mean Gaussian
+  negative log-likelihood of the targets given a predicted mean and standard deviation.
+  By :user:`Angelo Ferrari <Ferrangelo>`.

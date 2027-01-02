@@ -148,3 +148,34 @@ _ = plt.title("Gaussian process regression on a noisy dataset")
 # predictive uncertainty near to the training samples is larger because we
 # explicitly model a given level target noise independent of the input
 # variable.
+
+# %%
+# Scoring the predicted standard deviation
+# ----------------------------------------
+#
+# The mean squared error only evaluates the mean prediction. The
+# :func:`~sklearn.metrics.mean_gaussian_log_loss` also evaluates the predicted
+# standard deviation. We score the Gaussian process fitted on the noisy targets on
+# new noisy observations of the same function. The standard deviation returned by
+# `predict` does not include the noise variance given through `alpha`. We add this
+# variance, and call the resulting standard deviation well calibrated because it
+# describes the noisy targets. We compare it with an overconfident standard
+# deviation (10 times too small) and an underconfident one (10 times too large).
+from sklearn.metrics import mean_gaussian_log_loss, mean_squared_error
+
+y_test_noisy = y + rng.normal(loc=0.0, scale=noise_std, size=y.shape)
+well_calibrated_std = np.sqrt(std_prediction**2 + noise_std**2)
+
+mse = mean_squared_error(y_test_noisy, mean_prediction)
+print(f"Mean squared error: {mse:.2f} (same for all three)")
+scales = {"well calibrated": 1.0, "overconfident": 0.1, "underconfident": 10.0}
+for name, scale in scales.items():
+    loss = mean_gaussian_log_loss(
+        y_test_noisy, mean_prediction, scale * well_calibrated_std
+    )
+    print(f"Gaussian log loss, {name} standard deviation: {loss:.2f}")
+
+# %%
+# The mean squared error cannot tell the three standard deviations apart, while the
+# Gaussian log loss is lowest for the well calibrated one and penalizes both
+# overconfidence and underconfidence.

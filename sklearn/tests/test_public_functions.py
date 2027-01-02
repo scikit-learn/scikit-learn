@@ -258,6 +258,7 @@ PARAM_VALIDATION_FUNCTION_LIST = [
     "sklearn.metrics.mean_absolute_error",
     "sklearn.metrics.mean_absolute_percentage_error",
     "sklearn.metrics.mean_gamma_deviance",
+    "sklearn.metrics.mean_gaussian_log_loss",
     "sklearn.metrics.mean_pinball_loss",
     "sklearn.metrics.mean_poisson_deviance",
     "sklearn.metrics.mean_squared_error",
