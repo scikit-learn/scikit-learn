@@ -61,7 +61,33 @@ if [[ "$USE_PYTEST_RUN_PARALLEL" == "1" ]]; then
     TEST_CMD="$TEST_CMD --parallel-threads $NUM_CORES --iterations 1"
 fi
 
-TEST_CMD="$TEST_CMD --pyargs sklearn"
+# Test impact: when the test-impact job listed the tests a change can reach, run only
+# those (as module ids, like --pyargs sklearn). An empty list: no test runs the
+# changed code. Off when tests are picked from the commit message.
+TEST_ARGS="sklearn"
+if [[ "$TIA_RUN_ALL" == "false" && -z "$SELECTED_TESTS" && -f "$TIA_TESTS_FILE" ]]; then
+    if [[ ! -s "$TIA_TESTS_FILE" ]]; then
+        echo "Test impact: no test runs the changed code."
+        exit 0
+    fi
+    # sklearn/linear_model/tests/test_base.py::test_x -> sklearn.linear_model.tests.test_base::test_x
+    if python - "$TIA_TESTS_FILE" > tia_tests.txt <<'EOF_PY'
+import sys
+for line in open(sys.argv[1]):
+    path, sep, name = line.rstrip("\n").partition("::")
+    if not (path.startswith("sklearn/") and path.endswith(".py")):
+        sys.exit(f"Test impact: {line.strip()!r} isn't a test in sklearn/")
+    print(path[:-3].replace("/", ".") + sep + name)
+EOF_PY
+    then
+        echo "Test impact: running the $(wc -l < tia_tests.txt | tr -d ' ') tests the change can reach"
+        TEST_ARGS="@tia_tests.txt"
+    else
+        echo "Test impact: running every test"
+    fi
+fi
+
+TEST_CMD="$TEST_CMD --pyargs $TEST_ARGS"
 
 set -x
 eval "$TEST_CMD"

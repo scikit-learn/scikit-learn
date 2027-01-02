@@ -573,6 +573,9 @@ Continuous Integration (CI)
   Linux, Mac and Windows, with different dependencies and settings, building
   wheels and source distributions.
 * CircleCI is used to build the docs for viewing.
+* On pull requests, the unit test jobs run only the tests the change can affect,
+  picked from the code each test ran on ``main`` (test impact). Pushes to ``main``
+  and the nightly builds run every test.
 
 .. _commit_markers:
 
@@ -591,6 +594,7 @@ Commit Message Marker  Action Taken by CI
 [free-threaded]        Build & test with CPython 3.14 free-threaded
 [pyodide]              Build & test with Pyodide
 [float32]              Run float32 tests by setting :ref:`SKLEARN_RUN_FLOAT32_TESTS=1 <envvar_SKLEARN_RUN_FLOAT32_TESTS>`.
+[all tests]            Run every unit test, not only those the change can affect (see below)
 [all random seeds]     Run tests using the `global_random_seed` fixture with all random seeds.
                        See `this <https://github.com/scikit-learn/scikit-learn/issues/28959>`_
                        for more details about the commit message format
