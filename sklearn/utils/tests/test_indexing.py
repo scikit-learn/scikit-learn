@@ -113,25 +113,6 @@ def test_determine_key_type_slice_error():
         _determine_key_type(slice(0, 2, 1), accept_slice=False)
 
 
-@pytest.mark.parametrize("array_type", ["pandas", "polars", "pyarrow"])
-@pytest.mark.parametrize(
-    "key, expected_key",
-    [
-        (np.str_("col_1"), "col_1"),
-        ([np.str_("col_0"), np.str_("col_2")], ["col_0", "col_2"]),
-        (slice(np.str_("col_0"), np.str_("col_1")), slice("col_0", "col_1")),
-    ],
-)
-def test_safe_indexing_np_str_key(array_type, key, expected_key):
-    # Check that numpy string scalars work end-to-end with safe_indexing.
-    df = _convert_container(
-        [[1, 2, 3], [4, 5, 6]], array_type, column_names=["col_0", "col_1", "col_2"]
-    )
-    assert_allclose_dense_sparse(
-        safe_indexing(df, key, axis=1), safe_indexing(df, expected_key, axis=1)
-    )
-
-
 @skip_if_array_api_compat_not_configured
 @pytest.mark.parametrize(
     "array_namespace, device_name, dtype_name",
@@ -228,7 +209,9 @@ def test_safe_indexing_1d_container(array_type, indices_type):
     "array_type", ["array", "sparse", "pandas", "polars", "pyarrow"]
 )
 @pytest.mark.parametrize("indices_type", ["list", "tuple", "array", "series", "slice"])
-@pytest.mark.parametrize("indices", [[1, 2], ["col_1", "col_2"]])
+@pytest.mark.parametrize(
+    "indices", [[1, 2], ["col_1", "col_2"], [np.str_("col_1"), np.str_("col_2")]]
+)
 def test_safe_indexing_2d_container_axis_1(array_type, indices_type, indices):
     # validation of the indices
     # we make a copy because indices is mutable and shared between tests
@@ -352,7 +335,7 @@ def test_safe_indexing_1d_scalar(array_type):
         ("pyarrow", "pyarrow_array"),
     ],
 )
-@pytest.mark.parametrize("indices", [2, "col_2"])
+@pytest.mark.parametrize("indices", [2, "col_2", np.str_("col_2")])
 def test_safe_indexing_2d_scalar_axis_1(array_type, expected_output_type, indices):
     column_names = ["col_0", "col_1", "col_2"]
     array = _convert_container(
