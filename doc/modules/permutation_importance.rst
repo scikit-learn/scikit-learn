@@ -149,6 +149,8 @@ reuses model predictions.
   guaranteed and different metrics might lead to significantly different feature
   importances, in particular for models trained for imbalanced classification problems,
   for which **the choice of the classification metric can be critical**.
+  For an example where the importance changes sign across metrics, see
+  :ref:`sphx_glr_auto_examples_inspection_plot_permutation_importance_imbalanced.py`.
 
 Outline of the permutation importance algorithm
 -----------------------------------------------
