@@ -1,0 +1,4 @@
+- Added :class:`~sklearn.model_selection.GroupTimeSeriesSplit`, a time series
+  cross-validator that never splits a group between train and test.
+  `test_size`, `max_train_size` and `gap` count whole groups.
+  By :user:`Gaurav Chawla <getgaurav2>`

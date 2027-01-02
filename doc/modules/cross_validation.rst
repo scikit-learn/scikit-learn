@@ -934,6 +934,33 @@ Here is a visualization of the cross-validation behavior.
    :align: center
    :scale: 75%
 
+.. _group_time_series_split:
+
+Group Time Series Split
+^^^^^^^^^^^^^^^^^^^^^^^
+
+:class:`GroupTimeSeriesSplit` is a variation of :class:`TimeSeriesSplit` for data
+where samples belong to groups that must not be divided between train and test,
+for instance all the rows recorded on the same day in panel data.
+
+Samples must already be sorted chronologically and the samples of a group must be
+contiguous. Groups are ordered by first appearance; their labels are not sorted.
+`test_size`, `max_train_size` and `gap` count whole groups, so test sets hold the
+same number of groups but not necessarily the same number of samples.
+
+Example of 3-split time series cross-validation on 4 groups::
+
+  >>> from sklearn.model_selection import GroupTimeSeriesSplit
+
+  >>> X = np.arange(8).reshape(-1, 1)
+  >>> groups = ["mon", "mon", "tue", "tue", "tue", "wed", "thu", "thu"]
+  >>> gtscv = GroupTimeSeriesSplit(n_splits=3)
+  >>> for train, test in gtscv.split(X, groups=groups):
+  ...     print("%s %s" % (train, test))
+  [0 1] [2 3 4]
+  [0 1 2 3 4] [5]
+  [0 1 2 3 4 5] [6 7]
+
 A note on shuffling
 ===================
 
