@@ -286,7 +286,8 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         if not reset:
             if self._preprocessor is None:
                 return validate_data(self, X, reset=False, **check_X_kwargs)
-            return self._preprocessor.transform(X)
+            X = self._preprocessor.transform(X)
+            return self._encode_categorical_missing(X)
 
         # At this point, reset is False, which runs during `fit`.
         self.is_categorical_ = _check_categorical_features(X, self.categorical_features)
@@ -303,7 +304,7 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
             categories="auto",
             handle_unknown="use_encoded_value",
             unknown_value=np.nan,
-            encoded_missing_value=np.nan,
+            encoded_missing_value=-1,
             dtype=X_DTYPE,
         )
 
@@ -317,6 +318,7 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         )
         self._preprocessor.set_output(transform="default")
         X = self._preprocessor.fit_transform(X)
+        X = self._encode_categorical_missing(X)
         # check categories found by the OrdinalEncoder and get their encoded values
         known_categories = self._check_categories()
         self.n_features_in_ = self._preprocessor.n_features_in_
@@ -331,6 +333,27 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
 
         return X, known_categories
 
+    def _encode_categorical_missing(self, X):
+        # Categorical columns precede numerical columns in the
+        # ColumnTransformer output.
+        encoder = self._preprocessor.named_transformers_["encoder"]
+
+        for feature_idx, categories in enumerate(encoder.categories_):
+            if not len(categories) or not is_scalar_nan(categories[-1]):
+                continue
+
+            missing_code = len(categories) - 1
+            missing_mask = X[:, feature_idx] == -1
+
+            # Preserve existing behavior when there is no spare
+            # categorical bin for the missing category.
+            if missing_code < self.max_bins:
+                X[missing_mask, feature_idx] = missing_code
+            else:
+                X[missing_mask, feature_idx] = np.nan
+
+        return X
+
     def _check_categories(self):
         """Check categories found by the preprocessor and return their encoded values.
 
@@ -340,11 +363,9 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         For non-categorical features, the corresponding entry is ``None``.
 
         For categorical features, the corresponding entry is an array
-        containing the categories as encoded by the preprocessor (an
-        ``OrdinalEncoder``), excluding missing values. The entry is therefore
-        ``np.arange(n_categories)`` where ``n_categories`` is the number of
-        unique values in the considered feature column, after removing missing
-        values.
+        containing the encoded categories. Observed missing values are
+        included as an additional category when sufficient bin capacity
+        is available. Otherwise, they use the reserved missing-value bin.
 
         If ``n_categories > self.max_bins`` for any feature, a ``ValueError``
         is raised.
@@ -357,10 +378,13 @@ class BaseHistGradientBoosting(BaseEstimator, ABC):
         for feature_idx, categories in zip(
             categorical_column_indices, encoder.categories_
         ):
-            # OrdinalEncoder always puts np.nan as the last category if the
-            # training data has missing values. Here we remove it because it is
-            # already added by the _BinMapper.
-            if len(categories) and is_scalar_nan(categories[-1]):
+            # Include observed missing values as a category when
+            # there is sufficient categorical bin capacity.
+            if (
+                len(categories)
+                and is_scalar_nan(categories[-1])
+                and categories.size > self.max_bins
+            ):
                 categories = categories[:-1]
             if categories.size > self.max_bins:
                 try:
@@ -1583,9 +1607,11 @@ class HistGradientBoostingRegressor(RegressorMixin, BaseHistGradientBoosting):
           This is the case, for instance, for pandas and polars DataFrames.
 
         For each categorical feature, there must be at most `max_bins` unique
-        categories. Missing values for categorical features should be
-        represented by ``np.nan``; unknown categories at prediction time are
-        also treated as missing values.
+        non-missing categories. Missing values observed during fitting are
+        encoded as an additional category when bin capacity allows.
+        Unknown categories at prediction time use the reserved missing-value
+        bin. When no additional categorical bin is available, missing and
+        unknown categories share the reserved bin.
 
         Read more in the :ref:`User Guide <categorical_support_gbdt>` and
         :ref:`sphx_glr_auto_examples_ensemble_plot_gradient_boosting_categorical.py`.
@@ -1967,9 +1993,11 @@ class HistGradientBoostingClassifier(ClassifierMixin, BaseHistGradientBoosting):
           This is the case, for instance, for pandas and polars DataFrames.
 
         For each categorical feature, there must be at most `max_bins` unique
-        categories. Missing values for categorical features should be
-        represented by ``np.nan``; unknown categories at prediction time are
-        also treated as missing values.
+        non-missing categories. Missing values observed during fitting are
+        encoded as an additional category when bin capacity allows.
+        Unknown categories at prediction time use the reserved missing-value
+        bin. When no additional categorical bin is available, missing and
+        unknown categories share the reserved bin.
 
         Read more in the :ref:`User Guide <categorical_support_gbdt>`.
 

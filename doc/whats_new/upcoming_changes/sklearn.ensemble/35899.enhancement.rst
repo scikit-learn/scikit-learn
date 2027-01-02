@@ -1,0 +1,4 @@
+- :class:`ensemble.HistGradientBoostingClassifier` and
+  :class:`ensemble.HistGradientBoostingRegressor` distinguish observed
+  categorical missing values from unknown categories when bin capacity permits.
+  By :user:`marrkann08-max`.

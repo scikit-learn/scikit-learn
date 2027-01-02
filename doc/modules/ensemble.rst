@@ -299,12 +299,12 @@ parameter. For an example using histogram-based gradient boosting on categorical
 features, see
 :ref:`sphx_glr_auto_examples_ensemble_plot_gradient_boosting_categorical.py`.
 
-If there are missing values during training, the missing values will be
-treated as a proper category. If there are no missing values during training,
-then at prediction time, missing values are mapped to the child node that has
-the most samples (just like for continuous features). When predicting,
-categories that were not seen during fit time will be treated as missing
-values.
+Missing values observed during training are encoded as a separate
+category when the number of non-missing categories is below `max_bins`.
+Unknown categories at prediction time use the reserved missing-value bin.
+If no additional categorical bin is available, missing and unknown
+categories share the reserved bin. Missing values not observed during
+training also use the reserved bin.
 
 .. dropdown:: Split finding with categorical features
 
