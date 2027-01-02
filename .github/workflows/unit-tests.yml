@@ -374,6 +374,22 @@ jobs:
       JOB_NAME: *scipy-dev-job-name
     steps: *unit-tests-steps
 
+  # TODO: Remove this job once the pylatest lock files have SciPy >= 2.0.
+  scipy-rc:
+    name: &scipy-rc-job-name
+      Linux x86-64 pylatest_pip_scipy_rc
+    runs-on: ubuntu-24.04
+    needs: [lint, retrieve-commit-message, retrieve-selected-tests]
+    if: contains(needs.retrieve-commit-message.outputs.message, '[scipy-dev]') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    env:
+      DISTRIB: conda-pip-scipy-rc
+      LOCK_FILE: build_tools/github/pylatest_pip_openblas_pandas_linux-64_conda.lock
+      SCIPY_ARRAY_API: 1
+      SKLEARN_WARNINGS_AS_ERRORS: 1
+      CHECK_PYTEST_SOFT_DEPENDENCY: true
+      JOB_NAME: *scipy-rc-job-name
+    steps: *unit-tests-steps
+
   debian-32bit:
     name: &debian-32bit-job-name
       Linux i386 debian_32bit
