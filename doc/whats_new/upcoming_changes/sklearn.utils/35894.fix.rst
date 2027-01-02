@@ -1,0 +1,5 @@
+- :func:`utils.safe_indexing` (and callers such as
+  :class:`compose.ColumnTransformer` and
+  :func:`inspection.partial_dependence`) now supports `numpy.str_` scalar,
+  list, tuple, and slice column keys instead of raising a `ValueError`.
+  By :user:`Yao Xiao <Charlie-XIAO>`.

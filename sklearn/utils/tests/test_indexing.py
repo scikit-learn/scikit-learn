@@ -91,6 +91,10 @@ def test_polars_indexing():
         (["col_0", "col_1", "col_2"], "str"),
         (("col_0", "col_1", "col_2"), "str"),
         (slice("begin", "end"), "str"),
+        (np.str_("col_0"), "str"),
+        ([np.str_("col_0"), np.str_("col_1"), np.str_("col_2")], "str"),
+        ((np.str_("col_0"), np.str_("col_1"), np.str_("col_2")), "str"),
+        (slice(np.str_("begin"), np.str_("end")), "str"),
         (np.array(["col_0", "col_1", "col_2"]), "str"),
         (np.array(["col_0", "col_1", "col_2"], dtype=object), "str"),
     ],
@@ -205,7 +209,9 @@ def test_safe_indexing_1d_container(array_type, indices_type):
     "array_type", ["array", "sparse", "pandas", "polars", "pyarrow"]
 )
 @pytest.mark.parametrize("indices_type", ["list", "tuple", "array", "series", "slice"])
-@pytest.mark.parametrize("indices", [[1, 2], ["col_1", "col_2"]])
+@pytest.mark.parametrize(
+    "indices", [[1, 2], ["col_1", "col_2"], [np.str_("col_1"), np.str_("col_2")]]
+)
 def test_safe_indexing_2d_container_axis_1(array_type, indices_type, indices):
     # validation of the indices
     # we make a copy because indices is mutable and shared between tests
@@ -329,7 +335,7 @@ def test_safe_indexing_1d_scalar(array_type):
         ("pyarrow", "pyarrow_array"),
     ],
 )
-@pytest.mark.parametrize("indices", [2, "col_2"])
+@pytest.mark.parametrize("indices", [2, "col_2", np.str_("col_2")])
 def test_safe_indexing_2d_scalar_axis_1(array_type, expected_output_type, indices):
     column_names = ["col_0", "col_1", "col_2"]
     array = _convert_container(
