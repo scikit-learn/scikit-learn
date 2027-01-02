@@ -724,7 +724,7 @@ def test_logistic_cv_multinomial_score(scoring, multiclass_agg_list):
     del params["alpha"]
 
     # we store the params to set them further in _log_reg_scoring_path
-    for key in ["C", "warm_start", "class_weight"]:
+    for key in ["C", "warm_start", "class_weight", "categorical_features"]:
         del params[key]
     lr.fit(X[train], y[train])
     for averaging in multiclass_agg_list:

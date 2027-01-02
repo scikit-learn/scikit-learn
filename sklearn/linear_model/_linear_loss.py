@@ -11,6 +11,7 @@ import numpy as np
 from scipy import sparse
 
 from sklearn.externals import array_api_compat
+from sklearn.linear_model._design_matrix import _DesignMatrix
 from sklearn.utils._array_api import (
     _is_numpy_namespace,
     _ravel,
@@ -24,6 +25,9 @@ from sklearn.utils.extmath import safe_sparse_dot, squared_norm
 
 def sandwich_dot(X, W):
     """Compute the sandwich product X.T @ diag(W) @ X."""
+    if isinstance(X, _DesignMatrix):
+        # Blocks with structure, e.g. one-hot encoded categoricals, have a faster way.
+        return X.sandwich(W)
     # TODO: This "sandwich product" is the main computational bottleneck for solvers
     # that use the full hessian matrix. Here, thread parallelism would pay-off the
     # most.
@@ -856,7 +860,11 @@ class LinearModelLoss:
 
             # Precompute as much as possible: hX, hX_sum and hessian_sum
             hessian_sum = xp.sum(hess_pointwise)
-            if sparse.issparse(X):
+            if isinstance(X, _DesignMatrix):
+                # A _DesignMatrix can't form diag(h) @ X explicitly. We use
+                # X' @ (h * (X @ s)) instead.
+                hX = None
+            elif sparse.issparse(X):
                 hX = (
                     sparse.dia_array((hess_pointwise, 0), shape=(n_samples, n_samples))
                     @ X
@@ -866,7 +874,9 @@ class LinearModelLoss:
 
             if self.fit_intercept:
                 # Calculate the double derivative with respect to the intercept.
-                if sparse.issparse(X):
+                if hX is None:
+                    hX_sum = X.T @ hess_pointwise
+                elif sparse.issparse(X):
                     # Note: In case hX is sparse, hX.sum is a matrix object.
                     hX_sum = xp.asarray(hX.sum(axis=0))
                 else:
@@ -879,7 +889,9 @@ class LinearModelLoss:
             # res[-1] = 1' @ hX @ s[:n_features] + sum(h) * s[-1]
             def hessp(s):
                 ret = xp.empty_like(s)
-                if sparse.issparse(X):
+                if hX is None:
+                    ret[:n_features] = X.T @ (hess_pointwise * (X @ s[:n_features]))
+                elif sparse.issparse(X):
                     ret[:n_features] = X.T @ (hX @ s[:n_features])
                 else:
                     if is_numpy_ns:

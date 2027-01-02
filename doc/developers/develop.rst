@@ -378,6 +378,7 @@ The parameter `deep` controls whether or not the parameters of the
     my_extra_param -> random
     subestimator__C -> deprecated
     subestimator__alpha -> 1.0
+    subestimator__categorical_features -> None
     subestimator__class_weight -> None
     subestimator__dual -> deprecated
     subestimator__fit_intercept -> True

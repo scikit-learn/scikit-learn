@@ -102,7 +102,8 @@ from sklearn.preprocessing import (
 )
 
 log_scale_transformer = make_pipeline(
-    FunctionTransformer(np.log, validate=False), StandardScaler()
+    FunctionTransformer(np.log, validate=False, feature_names_out="one-to-one"),
+    StandardScaler(),
 )
 
 linear_model_preprocessor = ColumnTransformer(
@@ -244,15 +245,52 @@ score_estimator(ridge_glm, df_test)
 # the relationship between X and y is not exactly linear anymore. Therefore the
 # Poisson regressor is called a Generalized Linear Model (GLM) rather than a
 # vanilla linear model as is the case for Ridge regression.
+#
+# :class:`~sklearn.linear_model.PoissonRegressor` can one-hot encode categorical
+# features internally: we only need to tell it which features are categorical
+# with the parameter `categorical_features`. Therefore, we do not need the
+# :class:`~sklearn.preprocessing.OneHotEncoder` anymore, and the binned features
+# only need to be ordinal encoded. The model is the same as with the
+# preprocessor used for the Ridge regression above, but the one-hot encoded
+# matrix is never built in memory, which makes the solver `"newton-cholesky"`
+# faster.
 
 from sklearn.linear_model import PoissonRegressor
 
-n_samples = df_train.shape[0]
+binned_features = ["VehAge", "DrivAge"]
+categorical_features = ["VehBrand", "VehPower", "VehGas", "Region", "Area"]
+
+poisson_glm_preprocessor = ColumnTransformer(
+    [
+        ("passthrough_numeric", "passthrough", ["BonusMalus"]),
+        (
+            "binned_numeric",
+            KBinsDiscretizer(
+                n_bins=10,
+                encode="ordinal",
+                quantile_method="averaged_inverted_cdf",
+                random_state=0,
+            ),
+            binned_features,
+        ),
+        ("log_scaled_numeric", log_scale_transformer, ["Density"]),
+        ("categorical", "passthrough", categorical_features),
+    ],
+    remainder="drop",
+    verbose_feature_names_out=False,
+).set_output(transform="pandas")
 
 poisson_glm = Pipeline(
     [
-        ("preprocessor", linear_model_preprocessor),
-        ("regressor", PoissonRegressor(alpha=1e-12, solver="newton-cholesky")),
+        ("preprocessor", poisson_glm_preprocessor),
+        (
+            "regressor",
+            PoissonRegressor(
+                alpha=1e-12,
+                solver="newton-cholesky",
+                categorical_features=binned_features + categorical_features,
+            ),
+        ),
     ]
 )
 poisson_glm.fit(
@@ -261,6 +299,17 @@ poisson_glm.fit(
 
 print("PoissonRegressor evaluation:")
 score_estimator(poisson_glm, df_test)
+
+# %%
+# The model has one coefficient for each level of a categorical feature. Their
+# names are available in the attribute `coef_names_`. As an example, we look at
+# the coefficients of the binned age of the driver, where bin 0 contains the
+# youngest drivers. Note that a coefficient is the effect on the log of the
+# expected frequency for fixed values of all other features, in particular for
+# a fixed value of `BonusMalus`.
+
+coefficients = pd.Series(poisson_glm[-1].coef_, index=poisson_glm[-1].coef_names_)
+coefficients.filter(like="DrivAge")
 
 # %%
 # Gradient Boosting Regression Trees for Poisson regression
@@ -440,16 +489,17 @@ for axi, model in zip(ax.ravel(), [ridge_glm, poisson_glm, poisson_gbrt, dummy])
         y_true, y_pred, sample_weight=exposure, n_bins=10
     )
 
-    # Name of the model after the estimator used in the last step of the
-    # pipeline.
-    print(f"Predicted number of claims by {model[-1]}: {np.sum(y_pred * exposure):.1f}")
+    # Name of the model after the class of the estimator used in the last step
+    # of the pipeline.
+    name = model[-1].__class__.__name__
+    print(f"Predicted number of claims by {name}: {np.sum(y_pred * exposure):.1f}")
 
     axi.plot(q, y_pred_seg, marker="x", linestyle="--", label="predictions")
     axi.plot(q, y_true_seg, marker="o", linestyle="--", label="observations")
     axi.set_xlim(0, 1.0)
     axi.set_ylim(0, 0.5)
     axi.set(
-        title=model[-1],
+        title=name,
         xlabel="Fraction of samples sorted by y_pred",
         ylabel="Mean Frequency (y_pred)",
     )
@@ -515,7 +565,7 @@ for model in [dummy, ridge_glm, poisson_glm, poisson_gbrt]:
         df_test["Frequency"], y_pred, df_test["Exposure"]
     )
     gini = 1 - 2 * auc(cum_exposure, cum_claims)
-    label = "{} (Gini: {:.2f})".format(model[-1], gini)
+    label = "{} (Gini: {:.2f})".format(model[-1].__class__.__name__, gini)
     ax.plot(cum_exposure, cum_claims, linestyle="-", label=label)
 
 # Oracle model: y_pred == y_test
