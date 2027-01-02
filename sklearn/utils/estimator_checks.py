@@ -2803,6 +2803,19 @@ def check_clustering(name, clusterer_orig, readonly_memmap=False):
     rng = np.random.RandomState(7)
     X_noise = np.concatenate([X, rng.uniform(low=-3, high=3, size=(5, 2))])
 
+    if get_tags(clusterer).input_tags.pairwise:
+        # Build each matrix separately so the noisy samples also get columns.
+        if name == "AffinityPropagation":
+            # Match the negative squared distances used with affinity="euclidean".
+            X = -pairwise_distances(X, squared=True)
+            X_noise = -pairwise_distances(X_noise, squared=True)
+        elif getattr(clusterer, "affinity", None) == "precomputed":
+            X = rbf_kernel(X)
+            X_noise = rbf_kernel(X_noise)
+        else:
+            X = pairwise_distances(X)
+            X_noise = pairwise_distances(X_noise)
+
     if readonly_memmap:
         X, y, X_noise = create_memmap_backed_data([X, y, X_noise])
 
