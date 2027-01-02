@@ -70,6 +70,22 @@ def _check_zero_division(zero_division):
         return np.nan
 
 
+def _are_integer_vectors(y_true, y_pred):
+    """Check for non-empty 1d boolean or integer NumPy arrays of equal length.
+
+    Such targets are always binary or multiclass. Metrics that never look at the
+    set of labels can then skip the search for unique values in `_check_targets`.
+    """
+    return (
+        type(y_true) is type(y_pred) is np.ndarray
+        and y_true.ndim == 1
+        and y_true.shape == y_pred.shape
+        and y_true.size > 0
+        and y_true.dtype.kind in "biu"
+        and y_pred.dtype.kind in "biu"
+    )
+
+
 def _check_targets(y_true, y_pred, sample_weight=None, xp=None, device=None):
     """Check that y_true and y_pred belong to the same classification task.
 
@@ -1938,6 +1954,33 @@ def _check_set_wise_labels(
     return labels
 
 
+def _count_integer_labels(y_true, y_pred):
+    """Count true positives, predictions and samples of every label that occurs.
+
+    These are the counts that `multilabel_confusion_matrix` reports, without
+    encoding the labels first. Return None unless the targets are vectors of
+    non-negative integers smaller than the number of samples.
+    """
+    if (
+        not _are_integer_vectors(y_true, y_pred)
+        or not np.can_cast(np.result_type(y_true, y_pred), np.intp)
+        or min(y_true.min(), y_pred.min()) < 0
+    ):
+        return None
+    n_bins = int(max(y_true.max(), y_pred.max())) + 1
+    if n_bins > y_true.shape[0]:
+        return None
+
+    tp_sum = np.bincount(y_true[y_true == y_pred], minlength=n_bins)
+    if not tp_sum.any():
+        # `multilabel_confusion_matrix` returns floating point counts here.
+        return None
+    pred_sum = np.bincount(y_pred, minlength=n_bins)
+    true_sum = np.bincount(y_true, minlength=n_bins)
+    present = (pred_sum + true_sum) > 0
+    return tp_sum[present], pred_sum[present], true_sum[present]
+
+
 @validate_params(
     {
         "y_true": ["array-like", "sparse matrix"],
@@ -2153,22 +2196,33 @@ def precision_recall_fscore_support(
 
     _check_zero_division(zero_division)
     xp, _, device = get_namespace_and_device(y_pred)
-    labels = _check_set_wise_labels(
-        y_true, y_pred, average, labels, pos_label, xp=xp, device=device
-    )
+    counts = None
+    if (
+        labels is None
+        and sample_weight is None
+        and average not in ("binary", "samples")
+        and pos_label in (None, 1)
+    ):
+        counts = _count_integer_labels(y_true, y_pred)
 
     # Calculate tp_sum, pred_sum, true_sum ###
-    samplewise = average == "samples"
-    MCM = multilabel_confusion_matrix(
-        y_true,
-        y_pred,
-        sample_weight=sample_weight,
-        labels=labels,
-        samplewise=samplewise,
-    )
-    tp_sum = MCM[:, 1, 1]
-    pred_sum = tp_sum + MCM[:, 0, 1]
-    true_sum = tp_sum + MCM[:, 1, 0]
+    if counts is not None:
+        tp_sum, pred_sum, true_sum = counts
+    else:
+        labels = _check_set_wise_labels(
+            y_true, y_pred, average, labels, pos_label, xp=xp, device=device
+        )
+        samplewise = average == "samples"
+        MCM = multilabel_confusion_matrix(
+            y_true,
+            y_pred,
+            sample_weight=sample_weight,
+            labels=labels,
+            samplewise=samplewise,
+        )
+        tp_sum = MCM[:, 1, 1]
+        pred_sum = tp_sum + MCM[:, 0, 1]
+        true_sum = tp_sum + MCM[:, 1, 0]
 
     if average == "micro":
         tp_sum = xp.reshape(xp.sum(tp_sum), (1,))

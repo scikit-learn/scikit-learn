@@ -1173,6 +1173,40 @@ def test_matthews_corrcoef_overflow(n_points, global_random_seed):
     assert_almost_equal(matthews_corrcoef(y_true, y_pred), mcc_safe(y_true, y_pred))
 
 
+@pytest.mark.parametrize("average", [None, "micro", "macro", "weighted"])
+@pytest.mark.parametrize(
+    "y_true, y_pred",
+    [
+        ([0, 0, 1, 2, 2], [0, 1, 1, 2, 0]),
+        ([0, 0, 3, 3, 3, 1], [0, 3, 3, 3, 0, 0]),  # 2 is absent, 1 not predicted
+        ([0, 1, 0, 1], [1, 0, 1, 0]),  # no true positive
+        ([0, 9, 9], [0, 9, 0]),  # label larger than the number of samples
+        ([-1, 0, 1], [-1, 1, 1]),
+        ([0, 0, 1, 1], [0, 2, 1, 1]),  # 2 is only predicted
+    ],
+)
+@pytest.mark.parametrize("weighted", [False, True])
+def test_precision_recall_fscore_support_integer_labels(
+    average, y_true, y_pred, weighted
+):
+    """Counting integer labels directly agrees with encoding them first."""
+    sample_weight = np.arange(len(y_true)) if weighted else None
+    names = np.array(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"])
+    y_true, y_pred = np.array(y_true), np.array(y_pred)
+    actual = precision_recall_fscore_support(
+        y_true, y_pred, average=average, sample_weight=sample_weight, zero_division=0
+    )
+    expected = precision_recall_fscore_support(
+        names[y_true + 1],
+        names[y_pred + 1],
+        average=average,
+        sample_weight=sample_weight,
+        zero_division=0,
+    )
+    for a, e in zip(actual, expected):
+        assert_array_equal(a, e, strict=True)
+
+
 def test_precision_recall_f1_score_multiclass():
     # Test Precision Recall and F1 Score for multiclass classification task
     y_true, y_pred, _ = make_prediction(binary=False)
