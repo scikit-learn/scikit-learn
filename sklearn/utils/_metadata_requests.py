@@ -629,6 +629,7 @@ class MethodMetadataRequest:
         obj : dict
             A serialized version of the instance in the form of a dictionary.
         """
+        self._actualize_auto_requests()
         return self._requests
 
     def __repr__(self):
