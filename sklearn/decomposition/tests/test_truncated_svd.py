@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from sklearn.decomposition import PCA, TruncatedSVD
+from sklearn.exceptions import NotFittedError
 from sklearn.utils._testing import assert_allclose, assert_array_less
 from sklearn.utils.fixes import _sparse_random_array
 
@@ -78,6 +79,15 @@ def test_inverse_transform(algo, X_sparse):
     Xt = tsvd.fit_transform(X_sparse)
     Xinv = tsvd.inverse_transform(Xt)
     assert_allclose(Xinv, X_sparse.toarray(), rtol=1e-1, atol=2e-1)
+
+
+def test_inverse_transform_unfitted():
+    # Non-regression test -> calling inverse_transform before fit should raise
+    # NotFittedError, not an AttributeError from accessing `components_`.
+    X = np.ones((3, 2))
+    svd = TruncatedSVD()
+    with pytest.raises(NotFittedError):
+        svd.inverse_transform(X)
 
 
 def test_integers(X_sparse):

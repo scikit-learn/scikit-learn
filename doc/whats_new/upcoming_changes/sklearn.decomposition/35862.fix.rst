@@ -1,0 +1,4 @@
+- :class:`decomposition.TruncatedSVD`'s :meth:`~sklearn.decomposition.TruncatedSVD.inverse_transform`
+  now raises :exc:`~sklearn.exceptions.NotFittedError` when the estimator is not
+  fitted, instead of a bare :exc:`AttributeError`.
+  By :user:`Reg21meme`.
