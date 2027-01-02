@@ -1,0 +1,5 @@
+- Calling `transform`, `inverse_transform` or `get_feature_names_out` on an
+  unfitted :class:`feature_extraction.text.CountVectorizer` no longer sets
+  `vocabulary_` or `fixed_vocabulary_`. You can still use a vocabulary supplied
+  to the constructor before fitting.
+  By :user:`MohnishDhangar`.
