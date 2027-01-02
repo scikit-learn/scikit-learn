@@ -1166,6 +1166,34 @@ def test_fetch_openml_inactive(monkeypatch, gzip_response, dataset_params):
 
 
 @pytest.mark.parametrize("gzip_response", [True, False])
+def test_fetch_openml_in_preparation(monkeypatch, gzip_response):
+    """Check that a dataset "in preparation" does not get the inactive warning.
+
+    Non-regression test for:
+    https://github.com/scikit-learn/scikit-learn/issues/14829
+    """
+    data_id = 40675
+    _monkey_patch_webbased_functions(monkeypatch, data_id, gzip_response)
+
+    get_description = sklearn.datasets._openml._get_data_description_by_id
+
+    def get_description_in_preparation(*args, **kwargs):
+        description = get_description(*args, **kwargs)
+        return {**description, "status": "in_preparation"}
+
+    monkeypatch.setattr(
+        sklearn.datasets._openml,
+        "_get_data_description_by_id",
+        get_description_in_preparation,
+    )
+
+    msg = "Version 1 of dataset glass2 is in preparation"
+    with pytest.warns(UserWarning, match=msg) as record:
+        fetch_openml(data_id=data_id, cache=False, as_frame=False, parser="liac-arff")
+    assert not any("inactive" in str(warning.message) for warning in record)
+
+
+@pytest.mark.parametrize("gzip_response", [True, False])
 @pytest.mark.parametrize(
     "data_id, params, err_type, err_msg",
     [
