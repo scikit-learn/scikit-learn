@@ -214,6 +214,14 @@ else:
 
 def _get_threadpool_controller():
     """Return the global threadpool controller instance."""
+    # In new versions of threadpoolctl, 3.8 or later, this API has the benefit
+    # of being much faster than creating a new ThreadpoolController each time.
+    # However, unlike caching a global single ThreadpoolController, it also has
+    # the benefit of noticing new libraries that get loaded when imports
+    # happen.
+    if hasattr(threadpoolctl, "get_cached_controller"):
+        return threadpoolctl.get_cached_controller()
+
     global _threadpool_controller
 
     if _threadpool_controller is None:
