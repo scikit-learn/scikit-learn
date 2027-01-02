@@ -18,7 +18,6 @@ from sklearn.utils import shuffle
 from sklearn.utils._testing import (
     assert_allclose,
     assert_array_equal,
-    skip_if_use_threading_backend_with_high_parallelism,
 )
 from sklearn.utils.fixes import CSR_CONTAINERS
 
@@ -819,11 +818,12 @@ def test_extract_dbscan(global_dtype, global_random_seed):
     )
 
 
-@skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("csr_container", [None] + CSR_CONTAINERS)
 def test_precomputed_dists(global_dtype, csr_container):
     redX = X[::2].astype(global_dtype, copy=False)
-    dists = pairwise_distances(redX, metric="euclidean")
+    # For certain n_jobs values, e.g. n_jobs=24, the test fails, presumably due
+    # to slight differences in results.
+    dists = pairwise_distances(redX, metric="euclidean", n_jobs=1)
     dists = csr_container(dists) if csr_container is not None else dists
     clust1 = OPTICS(min_samples=10, algorithm="brute", metric="precomputed").fit(dists)
     clust2 = OPTICS(min_samples=10, algorithm="brute", metric="euclidean").fit(redX)
