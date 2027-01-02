@@ -722,10 +722,14 @@ void Solver::Solve(int l, const QMatrix& Q, const double *p_, const schar *y_,
 	int iter = 0;
 	int counter = min(l,1000)+1;
 
+	// max_iter == -1: use the safeguard of upstream LIBSVM (>= 3.11) so that
+	// problems that never meet the stopping criterion still terminate.
+	if (max_iter == -1)
+		max_iter = max(10000000, l>INT_MAX/100 ? INT_MAX : 100*l);
+
 	while(1)
 	{
-                // set max_iter to -1 to disable the mechanism
-                if ((max_iter != -1) && (iter >= max_iter)) {
+                if (iter >= max_iter) {
                     info("WARN: libsvm Solver reached max_iter");
                     si->solve_timed_out = true;
                     break;

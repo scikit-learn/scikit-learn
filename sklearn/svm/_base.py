@@ -334,10 +334,16 @@ class BaseLibSVM(BaseEstimator, metaclass=ABCMeta):
     def _warn_from_fit_status(self):
         assert self.fit_status_ in (0, 1)
         if self.fit_status_ == 1:
+            if self.max_iter == -1:
+                msg = (
+                    "Solver terminated early after reaching the default iteration"
+                    " limit used when max_iter=-1 (max(10_000_000, 100 * n_samples))."
+                )
+            else:
+                msg = "Solver terminated early (max_iter=%i)." % self.max_iter
             warnings.warn(
-                "Solver terminated early (max_iter=%i)."
-                "  Consider pre-processing your data with"
-                " StandardScaler or MinMaxScaler." % self.max_iter,
+                msg + "  Consider pre-processing your data with"
+                " StandardScaler or MinMaxScaler.",
                 ConvergenceWarning,
             )
 
