@@ -102,9 +102,12 @@ to an unsmooth (i.e. high-variance) density distribution.
 The parameter `bandwidth` controls this smoothing. Setting `bandwidth` to a
 float uses an isotropic bandwidth directly in the units of the chosen distance
 metric. Alternatively, `"scott"` and `"silverman"` estimate a multivariate
-bandwidth matrix :math:`H = c^2 \Sigma` from the data covariance :math:`\Sigma`
-and the corresponding rule-of-thumb scaling factor :math:`c` (available for
-Euclidean distance only).
+bandwidth matrix :math:`H = c^2 \Sigma` from the (weighted, ``ddof=0``) data
+covariance :math:`\Sigma` and the rule-of-thumb scaling factor
+:math:`c = N^{-1 / (d + 4)}` (Scott) or
+:math:`c = (N (d + 2) / 4)^{-1 / (d + 4)}` (Silverman), evaluating the
+multivariate density :math:`\rho_K(y) \propto |H|^{-1/2} \sum_i w_i
+K(H^{-1/2}(y - x_i))` (available for Euclidean distance only).
 
 :class:`~sklearn.neighbors.KernelDensity` implements several common kernel
 forms, which are shown in the following figure:

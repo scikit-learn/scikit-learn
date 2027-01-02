@@ -2,10 +2,11 @@
   `bandwidth="silverman"` now estimates a multivariate bandwidth matrix
   `bandwidth_matrix_ = bandwidth_ ** 2 * cov(X)` from the (weighted, `ddof=0`)
   sample covariance matrix instead of ignoring the data scale and anisotropy
-  (consistent with :class:`scipy.stats.gaussian_kde`, up to `ddof=0` vs
-  `ddof=1`). Automatic bandwidth estimation now requires Euclidean distance
-  and raises a `scipy.linalg.LinAlgError` if the covariance matrix is singular;
-  numeric `bandwidth` values remain unchanged across all metrics. In addition,
-  `sample_weight` now accepts zero weights and follows frequency-weight
-  semantics (using `sum(sample_weight)` as the effective sample size for
-  `"scott"` and `"silverman"`). By :user:`Yao Xiao <Charlie-XIAO>`.
+  (consistent with :class:`scipy.stats.gaussian_kde` for unweighted data, up
+  to `ddof=0` vs `ddof=1`). Automatic bandwidth estimation now requires
+  Euclidean distance and raises a :exc:`scipy.linalg.LinAlgError` if the
+  covariance matrix is singular; numeric `bandwidth` values remain unchanged
+  across all metrics. In addition, `sample_weight` now handles zero weights
+  cleanly and follows frequency-weight semantics (using `sum(sample_weight)`
+  as the effective sample size for `"scott"` and `"silverman"`).
+  By :user:`Yao Xiao <Charlie-XIAO>`.

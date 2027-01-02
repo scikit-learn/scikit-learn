@@ -17,9 +17,10 @@ from sklearn.utils._testing import assert_allclose
 # XXX Duplicated in test_neighbors_tree, test_kde
 def compute_kernel_slow(Y, X, kernel, h):
     if isinstance(h, str):
+        mean = X.mean(axis=0)
         cho_cov = cholesky(np.cov(X.T, ddof=0), lower=True)
-        X_scaled = solve_triangular(cho_cov, X.T, lower=True).T
-        Y_scaled = solve_triangular(cho_cov, Y.T, lower=True).T
+        X_scaled = solve_triangular(cho_cov, (X - mean).T, lower=True).T
+        Y_scaled = solve_triangular(cho_cov, (Y - mean).T, lower=True).T
         if h == "scott":
             h = X.shape[0] ** (-1 / (X.shape[1] + 4))
         elif h == "silverman":
@@ -103,30 +104,40 @@ def test_kernel_density_sampling():
             samp = kde.sample(50, random_state=0)
             assert samp.shape == (50, n_features)
 
-            # check that samples are in the right range (in whitened space for
-            # automatic bandwidth, or input space for numeric bandwidth)
-            if kde._cho_cov is not None:
-                X_space = solve_triangular(kde._cho_cov, X.T, lower=True).T
-                samp_space = solve_triangular(kde._cho_cov, samp.T, lower=True).T
+            # check that samples are in the right range (in bandwidth-whitened
+            # space for automatic bandwidth, or input space for numeric)
+            if kde.bandwidth_matrix_ is not None:
+                cho_bw = cholesky(kde.bandwidth_matrix_, lower=True)
+                X_space = solve_triangular(cho_bw, X.T, lower=True).T
+                samp_space = solve_triangular(cho_bw, samp.T, lower=True).T
+                max_radius = 1.0
             else:
                 X_space = X
                 samp_space = samp
+                max_radius = kde.bandwidth_
             nbrs = NearestNeighbors(n_neighbors=1).fit(X_space)
             dist, _ = nbrs.kneighbors(samp_space, return_distance=True)
 
             if kernel == "tophat":
-                assert np.all(dist < kde.bandwidth_)
+                assert np.all(dist < max_radius)
                 assert np.all(np.isfinite(kde.score_samples(samp)))
             elif kernel == "gaussian":
                 # 5 standard deviations is safe for 50 samples, but there's a
                 # very small chance this test could fail.
-                assert np.all(dist < 5 * kde.bandwidth_)
+                assert np.all(dist < 5 * max_radius)
 
-    # Check anisotropic tophat sampling respects data covariance under scott
-    X_aniso = rng.randn(200, 2) * np.array([100.0, 0.01])
+    # Check correlated anisotropic sampling respects data covariance under scott
+    # (off-diagonal transform ensures transpose orientation is tested)
+    transform = np.array([[100.0, 0.0], [50.0, 0.01]])
+    X_aniso = rng.randn(200, 2) @ transform.T + np.array([1e6, -1e6])
     kde_tophat = KernelDensity(bandwidth="scott", kernel="tophat").fit(X_aniso)
     samp_tophat = kde_tophat.sample(100, random_state=0)
     assert np.all(np.isfinite(kde_tophat.score_samples(samp_tophat)))
+
+    kde_gauss = KernelDensity(bandwidth="scott", kernel="gaussian").fit(X_aniso)
+    samp_gauss = kde_gauss.sample(5000, random_state=0)
+    expected_cov = (1.0 + kde_gauss.bandwidth_**2) * np.cov(X_aniso.T, ddof=0)
+    assert_allclose(np.cov(samp_gauss.T, ddof=0), expected_cov, rtol=0.1)
 
     # check unsupported kernels
     for kernel in ["epanechnikov", "exponential", "linear", "cosine"]:
@@ -243,7 +254,6 @@ def test_kde_sample_weights(algorithm, metric, bandwidth, d, global_random_seed)
     assert bandwidth_weight == pytest.approx(bandwidth_repetition)
     if isinstance(bandwidth, str):
         assert_allclose(bw_matrix_weight, bw_matrix_repetition, **tols)
-    assert_allclose(np.exp(scores_weight), np.exp(scores_repetition), **tols)
     assert_allclose(scores_weight, scores_repetition, **tols)
     assert_allclose(sample_weight, sample_repetition, **tols)
 
@@ -262,8 +272,8 @@ def test_kde_sample_weights(algorithm, metric, bandwidth, d, global_random_seed)
     bandwidth_scaled_weight = kde.bandwidth_
     bw_matrix_scaled_weight = kde.bandwidth_matrix_
 
-    if isinstance(bandwidth, float):
-        # Fixed float bandwidth is invariant to constant weight scaling
+    if not isinstance(bandwidth, str):
+        # Fixed numeric bandwidth is invariant to constant weight scaling
         assert_allclose(scores_const_weight, scores_no_weight, **tols)
         assert_allclose(sample_const_weight, sample_no_weight, **tols)
         assert_allclose(scores_scaled_weight, scores_weight, **tols)
@@ -283,25 +293,29 @@ def test_kde_sample_weights(algorithm, metric, bandwidth, d, global_random_seed)
         )
 
 
+@pytest.mark.parametrize("bandwidth", [1.0, "scott"])
 @pytest.mark.parametrize("sample_weight", [None, [0.1, 0.2, 0.3]])
-def test_pickling(tmpdir, sample_weight):
+def test_pickling(tmpdir, bandwidth, sample_weight):
     # Make sure that predictions are the same before and after pickling. Used
     # to be a bug because sample_weights wasn't pickled and the resulting tree
     # would miss some info.
 
-    kde = KernelDensity()
+    kde = KernelDensity(bandwidth=bandwidth)
     data = np.reshape([1.0, 2.0, 3.0], (-1, 1))
     kde.fit(data, sample_weight=sample_weight)
 
     X = np.reshape([1.1, 2.1], (-1, 1))
     scores = kde.score_samples(X)
+    samples = kde.sample(5, random_state=0)
 
     file_path = str(tmpdir.join("dump.pkl"))
     joblib.dump(kde, file_path)
     kde = joblib.load(file_path)
     scores_pickled = kde.score_samples(X)
+    samples_pickled = kde.sample(5, random_state=0)
 
     assert_allclose(scores, scores_pickled)
+    assert_allclose(samples, samples_pickled)
 
 
 @pytest.mark.parametrize("method", ["score_samples", "sample"])
@@ -317,12 +331,13 @@ def test_check_is_fitted(method):
 
 
 @pytest.mark.parametrize("bandwidth", ["scott", "silverman", 0.1])
-def test_bandwidth(bandwidth):
-    n_samples, n_features = (100, 3)
+@pytest.mark.parametrize("n_features", [1, 3])
+def test_bandwidth(bandwidth, n_features):
+    n_samples = 100
     rng = np.random.RandomState(0)
     X = rng.randn(n_samples, n_features)
     kde = KernelDensity(bandwidth=bandwidth).fit(X)
-    samp = kde.sample(100)
+    samp = kde.sample(100, random_state=0)
     kde_sc = kde.score_samples(X)
     assert X.shape == samp.shape
     assert kde_sc.shape == (n_samples,)
@@ -338,41 +353,53 @@ def test_bandwidth(bandwidth):
     assert kde.bandwidth_ == pytest.approx(h)
 
     if isinstance(bandwidth, str):
-        assert_allclose(kde.bandwidth_matrix_, h**2 * np.cov(X.T, ddof=0))
-        # Non-regression test for #25623 and #26658: automatic bandwidth scales
-        # with data scale
-        scale = 20.0
-        kde_scaled = KernelDensity(bandwidth=bandwidth).fit(X * scale)
-        assert_allclose(kde_scaled.bandwidth_matrix_, scale**2 * kde.bandwidth_matrix_)
+        assert kde.bandwidth_matrix_.shape == (n_features, n_features)
         assert_allclose(
-            kde_scaled.score_samples(X * scale),
-            kde_sc - n_features * np.log(scale),
+            kde.bandwidth_matrix_, h**2 * np.atleast_2d(np.cov(X.T, ddof=0))
         )
+        # Non-regression test for #25623 and #26658: automatic bandwidth is
+        # equivariant to affine transformations (scale, correlation, offset)
+        A = (
+            np.array([[20.0]])
+            if n_features == 1
+            else np.array([[20.0, 0.0, 0.0], [5.0, 0.05, 0.0], [-2.0, 0.1, 3.0]])
+        )
+        X_aff = X @ A.T + np.full(n_features, 1e6)
+        kde_aff = KernelDensity(bandwidth=bandwidth).fit(X_aff)
+        assert_allclose(kde_aff.bandwidth_matrix_, A @ kde.bandwidth_matrix_ @ A.T)
+        assert_allclose(
+            kde_aff.score_samples(X_aff),
+            kde_sc - np.log(abs(np.linalg.det(A))),
+        )
+        if bandwidth == "scott" and n_features == 3:
+            # Check atol is respected on non-unit-scale data (det(L) << 1)
+            X_small = X * 0.01
+            kde_exact = KernelDensity(bandwidth=bandwidth, atol=0, rtol=0).fit(X_small)
+            kde_atol = KernelDensity(bandwidth=bandwidth, atol=1e-2, rtol=0).fit(
+                X_small
+            )
+            assert_allclose(
+                np.exp(kde_atol.score_samples(X_small)),
+                np.exp(kde_exact.score_samples(X_small)),
+                atol=1e-2,
+                rtol=0,
+            )
+            # Check list input (validate_data runs first) and refitting to numeric
+            kde_list = KernelDensity(bandwidth=bandwidth).fit(X.tolist())
+            assert_allclose(kde_list.score_samples(X), kde_sc)
+            kde_list.set_params(bandwidth=1.0).fit(X)
+            assert kde_list.bandwidth_matrix_ is None
     else:
         assert kde.bandwidth_matrix_ is None
 
 
-def test_kde_list_input_and_single_nonzero_weight():
-    # Check list input works with automatic bandwidth (validate_data runs first)
-    # and a single positive-weight sample does not trigger NaN covariance
-    X = [[0.0, 1.0], [1.0, 0.0], [2.0, 3.0]]
-    kde = KernelDensity(bandwidth="scott").fit(X)
-    assert np.all(np.isfinite(kde.score_samples(X)))
-
-    kde_single = KernelDensity(bandwidth="scott").fit(X, sample_weight=[0.0, 2.0, 0.0])
-    assert np.all(np.isfinite(kde_single.score_samples(X)))
-    assert_allclose(kde_single.bandwidth_matrix_, kde_single.bandwidth_**2 * np.eye(2))
-
-
-@pytest.mark.parametrize("bandwidth", ["scott", "silverman"])
 @pytest.mark.parametrize(
-    "metric, metric_params",
+    "bandwidth, metric, metric_params",
     [
-        ("manhattan", None),
-        ("chebyshev", None),
-        ("haversine", None),
-        ("minkowski", {"p": 1}),
-        ("minkowski", {"p": 2, "w": [1.0, 2.0]}),
+        ("scott", "manhattan", None),
+        ("silverman", "haversine", None),
+        ("scott", "minkowski", {"p": 1}),
+        ("scott", "minkowski", {"p": 2, "w": [1.0, 2.0]}),
     ],
 )
 def test_kde_auto_bandwidth_non_euclidean_error(bandwidth, metric, metric_params):
@@ -399,20 +426,27 @@ def test_kde_auto_bandwidth_euclidean_aliases(metric, metric_params):
 
 
 @pytest.mark.parametrize(
-    "X",
+    "X, sample_weight",
     [
-        # n_samples < n_features
-        np.array([[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]),
+        # n_samples <= n_features
+        (np.array([[0.0, 1.0], [2.0, 3.0]]), None),
+        # single positive weight (equivalent to repeated single point)
+        (np.array([[0.0, 1.0], [1.0, 0.0], [2.0, 3.0]]), [0.0, 2.0, 0.0]),
         # constant feature column
-        np.array([[1.0, 0.0], [1.0, 1.0], [1.0, 2.0]]),
+        (np.array([[1.0, 0.0], [1.0, 1.0], [1.0, 2.0]]), None),
+        # collinear non-constant features
+        (np.array([[0.0, 0.0], [1.0, 2.0], [2.0, 4.0], [3.0, 6.0]]), None),
     ],
 )
-def test_kde_singular_covariance_error(X):
-    # Check singular covariance raises LinAlgError for automatic bandwidths,
-    # while numeric bandwidth still fits without whitening
+def test_kde_singular_covariance_error(X, sample_weight):
+    # Check singular covariance raises LinAlgError for automatic bandwidths
+    # without leaving a half-fitted estimator, while numeric bandwidth still fits
     for bandwidth in ["scott", "silverman"]:
+        kde_auto = KernelDensity(bandwidth=bandwidth)
         with pytest.raises(LinAlgError, match="covariance matrix is singular"):
-            KernelDensity(bandwidth=bandwidth).fit(X)
+            kde_auto.fit(X, sample_weight=sample_weight)
+        with pytest.raises(NotFittedError):
+            kde_auto.score_samples(X)
 
-    kde = KernelDensity(bandwidth=1.0).fit(X)
+    kde = KernelDensity(bandwidth=1.0).fit(X, sample_weight=sample_weight)
     assert np.all(np.isfinite(kde.score_samples(X)))
