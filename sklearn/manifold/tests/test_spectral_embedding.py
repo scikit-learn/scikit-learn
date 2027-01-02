@@ -224,17 +224,15 @@ def test_precomputed_nearest_neighbors_filtering():
     for additional_neighbors in [0, 10]:
         nn = NearestNeighbors(n_neighbors=n_neighbors + additional_neighbors).fit(S)
         graph = nn.kneighbors_graph(S, mode="distance")
-        embedding = (
-            SpectralEmbedding(
-                random_state=0,
-                n_components=2,
-                affinity="precomputed_nearest_neighbors",
-                n_neighbors=n_neighbors,
-            )
-            .fit(graph)
-            .embedding_
+        se = SpectralEmbedding(
+            random_state=0,
+            n_components=2,
+            affinity="precomputed_nearest_neighbors",
+            n_neighbors=n_neighbors,
         )
-        results.append(embedding)
+        with pytest.warns(UserWarning, match="Graph is not fully connected"):
+            se.fit(graph)
+        results.append(se.embedding_)
 
     assert_array_equal(results[0], results[1])
 
@@ -368,6 +366,8 @@ def test_spectral_embedding_amg_solver_failure(dtype, seed=36):
         _assert_equal_with_sign_flipping(embedding, new_embedding, tol=0.05)
 
 
+# The nearest neighbors graph of the 3 blobs is not connected.
+@pytest.mark.filterwarnings("ignore:Graph is not fully connected:UserWarning")
 def test_pipeline_spectral_clustering(seed=36):
     # Test using pipeline to do spectral clustering
     # Note that SpectralEmbedding drops the first eigenvector,
@@ -554,7 +554,7 @@ def test_spectral_embedding_sparse_interface_sparray():
     `check_array(accept_large_sparse=False)` call, because sparse arrays (unlike
     sparse matrices) never downcast indices to 32-bit based on content.
     """
-    X, _ = make_blobs(n_samples=30, n_features=4, random_state=0)
+    X, _ = make_blobs(n_samples=30, n_features=4, centers=1, random_state=0)
 
     with sklearn.config_context(sparse_interface="spmatrix"):
         embedding_spmatrix = SpectralEmbedding(
