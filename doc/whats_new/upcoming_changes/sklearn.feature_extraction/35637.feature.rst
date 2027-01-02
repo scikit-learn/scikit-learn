@@ -1,0 +1,4 @@
+- :class:`feature_extraction.DictVectorizer` now accepts a ``vocabulary``
+  parameter to initialize a fixed feature-to-index mapping, paralleling
+  :class:`feature_extraction.text.CountVectorizer`.
+  By :user:`Sarath Kasturi <SarathKasturi16>`.
