@@ -1,0 +1,5 @@
+- :class:`neighbors.RadiusNeighborsRegressor` now predicts `nan` for samples without
+  neighbors within the radius also when the target `y` has an integer dtype, and no
+  longer raises a `RuntimeWarning` about an invalid value encountered in cast in
+  `predict` for such targets.
+  By :user:`Christian Lorentzen <lorentzenchr>`.

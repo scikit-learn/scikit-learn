@@ -478,7 +478,9 @@ class RadiusNeighborsRegressor(RadiusNeighborsMixin, RegressorMixin, NeighborsBa
         if _y.ndim == 1:
             _y = _y.reshape((-1, 1))
 
-        empty_obs = np.full_like(_y[0], np.nan)
+        # nan cannot be represented by integer dtypes.
+        dtype = _y.dtype if _y.dtype.kind == "f" else np.float64
+        empty_obs = np.full_like(_y[0], np.nan, dtype=dtype)
 
         if weights is None:
             y_pred = np.array(
