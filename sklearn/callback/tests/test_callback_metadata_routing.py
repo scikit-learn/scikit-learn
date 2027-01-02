@@ -30,19 +30,17 @@ def test_metadata_routing_callback_consumer():
         foo="val_1", requested_arg_end="val_2", bar="bar", sample_weight="sample_weight"
     )
 
-    for record, val_begin, val_end in [
-        (cb.record, "val_1", "val_2"),
-        (cb2.record, "bar", "sample_weight"),
+    for callback, val_begin, val_end in [
+        (cb, "val_1", "val_2"),
+        (cb2, "bar", "sample_weight"),
     ]:
         task_begin_metadatas = [
             rec["kwargs"]["requested_arg_begin"]
-            for rec in record
-            if rec["name"] == "on_fit_task_begin"
+            for rec in callback.get_records("on_fit_task_begin")
         ]
         task_end_metadatas = [
             rec["kwargs"]["requested_arg_end"]
-            for rec in record
-            if rec["name"] == "on_fit_task_end"
+            for rec in callback.get_records("on_fit_task_end")
         ]
         assert task_begin_metadatas
         assert task_end_metadatas
@@ -67,13 +65,10 @@ def test_metadata_routing_callback_consumer_in_metaestimator(n_jobs):
     )
     task_begin_metadatas = [
         rec["kwargs"]["requested_arg_begin"]
-        for rec in cb.record
-        if rec["name"] == "on_fit_task_begin"
+        for rec in cb.get_records("on_fit_task_begin")
     ]
     task_end_metadatas = [
-        rec["kwargs"]["requested_arg_end"]
-        for rec in cb.record
-        if rec["name"] == "on_fit_task_end"
+        rec["kwargs"]["requested_arg_end"] for rec in cb.get_records("on_fit_task_end")
     ]
     assert task_begin_metadatas
     assert task_end_metadatas
@@ -103,9 +98,7 @@ def _assert_recorded_routed_arg(callback, expected):
         ("on_fit_task_begin", "requested_arg_begin"),
         ("on_fit_task_end", "requested_arg_end"),
     ):
-        values = [
-            rec["kwargs"][key] for rec in callback.record if rec["name"] == hook_name
-        ]
+        values = [rec["kwargs"][key] for rec in callback.get_records(hook_name)]
         assert values
         assert all(value == expected for value in values)
 
