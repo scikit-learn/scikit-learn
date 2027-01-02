@@ -1911,6 +1911,43 @@ def test_lrap_sample_weighting_zero_labels():
     )
 
 
+@pytest.mark.parametrize("sparse_container", [None] + CSR_CONTAINERS)
+def test_lrap_ties_and_weights_match_alternative_implementation(sparse_container):
+    # Many tied scores, rows with no or all relevant labels and sample weights.
+    rng = np.random.RandomState(0)
+    y_true = rng.randint(0, 2, size=(50, 6))
+    y_true[:3] = 0
+    y_true[3:6] = 1
+    y_score = rng.randint(0, 3, size=(50, 6)).astype(np.float64)
+    sample_weight = rng.uniform(size=50)
+
+    samplewise_lraps = np.array(
+        [_my_lrap(y_true[[i]], y_score[[i]]) for i in range(y_true.shape[0])]
+    )
+    expected = np.sum(sample_weight * samplewise_lraps) / np.sum(sample_weight)
+
+    if sparse_container is not None:
+        y_true = sparse_container(y_true)
+    assert_allclose(
+        label_ranking_average_precision_score(
+            y_true, y_score, sample_weight=sample_weight
+        ),
+        expected,
+    )
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.int64, np.float32])
+def test_lrap_score_dtypes(dtype):
+    # Scores of any numeric dtype, including unsigned integers with zeros,
+    # are ranked by their value.
+    y_true = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 1]])
+    y_score = np.array([[0, 1, 2], [0, 1, 2], [2, 0, 0]], dtype=dtype)
+    assert_allclose(
+        label_ranking_average_precision_score(y_true, y_score),
+        _my_lrap(y_true, y_score.astype(np.float64)),
+    )
+
+
 def test_coverage_error():
     # Toy case
     assert_almost_equal(coverage_error([[0, 1]], [[0.25, 0.75]]), 1)

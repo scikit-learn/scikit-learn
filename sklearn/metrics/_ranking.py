@@ -17,7 +17,6 @@ from numbers import Integral, Real
 import numpy as np
 from scipy.integrate import trapezoid
 from scipy.sparse import csr_array, issparse
-from scipy.stats import rankdata
 
 import sklearn.externals.array_api_extra as xpx
 from sklearn.exceptions import UndefinedMetricWarning
@@ -1479,34 +1478,46 @@ def label_ranking_average_precision_score(y_true, y_score, *, sample_weight=None
     if not issparse(y_true):
         y_true = csr_array(y_true)
 
-    y_score = -y_score
-
     n_samples, n_labels = y_true.shape
 
-    out = 0.0
-    for i, (start, stop) in enumerate(zip(y_true.indptr, y_true.indptr[1:])):
-        relevant = y_true.indices[start:stop]
+    relevant = np.zeros((n_samples, n_labels), dtype=bool)
+    relevant[
+        np.repeat(np.arange(n_samples), np.diff(y_true.indptr)), y_true.indices
+    ] = True
+    n_relevant = relevant.sum(axis=1)
 
-        if relevant.size == 0 or relevant.size == n_labels:
-            # If all labels are relevant or unrelevant, the score is also
-            # equal to 1. The label ranking has no meaning.
-            aux = 1.0
-        else:
-            scores_i = y_score[i]
-            rank = rankdata(scores_i, "max")[relevant]
-            L = rankdata(scores_i[relevant], "max")
-            aux = (L / rank).mean()
+    # Sort the labels of each sample by increasing score and find, at each
+    # position, the start of the group of labels tied with it.
+    order = np.argsort(y_score, axis=1, kind="stable")
+    sorted_score = np.take_along_axis(y_score, order, axis=1)
+    sorted_relevant = np.take_along_axis(relevant, order, axis=1)
+    is_tie_start = np.ones((n_samples, n_labels), dtype=bool)
+    is_tie_start[:, 1:] = sorted_score[:, 1:] != sorted_score[:, :-1]
+    tie_start = np.maximum.accumulate(
+        np.where(is_tie_start, np.arange(n_labels), 0), axis=1
+    )
 
-        if sample_weight is not None:
-            aux = aux * sample_weight[i]
-        out += aux
+    # Number of labels, and of relevant labels, scored at least as high as
+    # each label.
+    rank = n_labels - tie_start
+    n_relevant_before = np.take_along_axis(
+        np.cumsum(sorted_relevant, axis=1) - sorted_relevant, tie_start, axis=1
+    )
+    L = n_relevant[:, np.newaxis] - n_relevant_before
+
+    degenerate = (n_relevant == 0) | (n_relevant == n_labels)
+    # If all labels are relevant or unrelevant, the score is also
+    # equal to 1. The label ranking has no meaning.
+    aux = np.ones(n_samples)
+    aux[~degenerate] = (
+        np.sum(np.where(sorted_relevant, L / rank, 0.0), axis=1)[~degenerate]
+        / n_relevant[~degenerate]
+    )
 
     if sample_weight is None:
-        out /= n_samples
-    else:
-        out /= np.sum(sample_weight)
-
-    return float(out)
+        return float(np.mean(aux))
+    sample_weight = np.asarray(sample_weight)
+    return float(np.sum(aux * sample_weight) / np.sum(sample_weight))
 
 
 @validate_params(
