@@ -101,7 +101,10 @@ def _weighted_percentile(
         unit `sample_weight`, such that the total of `sample_weight` below or equal to
         `_weighted_percentile(percentile_rank)` is the same as the total of
         `sample_weight` above or equal to `_weighted_percentile(100-percentile_rank)`.
-        This symmetry is not guaranteed with non-unit weights.
+        This symmetry is not guaranteed with non-unit weights. Note that with
+        floating-point `sample_weight`, exact CDF ties (`g = 0`) are sensitive to
+        rounding error, so `average=True` and `average=False` often produce the
+        same result (see Notes).
 
     xp : array_namespace, default=None
         The standard-compatible namespace for `array`. Default: infer.
@@ -117,6 +120,20 @@ def _weighted_percentile(
             of shape `(percentile_rank.shape[0],)`
         If `array` is 2D and `percentile_rank` is 1D, returns a 2D array
             of shape `(array.shape[1], percentile_rank.shape[0])`
+
+    Notes
+    -----
+    Because the weighted CDF is computed via cumulative summation of
+    `sample_weight` in floating-point arithmetic, rounding errors accumulate
+    with the number of samples. As a consequence, exact ties on the weighted CDF
+    (`g = 0` in Hyndman and Fan (1996), where `average=True` averages adjacent
+    values while `average=False` selects the lower value) are unlikely to occur
+    for non-integer `sample_weight` and large sample sizes, so `average=True`
+    and `average=False` often return the same result in those cases. For the
+    same reason, results are not strictly scale-invariant when multiplying
+    floating-point weights by a constant (for either value of `average`). Exact
+    ties are preserved for integer weights that are exactly representable in the
+    working floating dtype (determined from `array`).
     """
     xp, _, device = get_namespace_and_device(array)
     # `sample_weight` should follow `array` for dtypes
