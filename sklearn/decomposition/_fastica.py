@@ -86,6 +86,11 @@ def _ica_def(X, tol, g, fun_args, max_iter, w_init):
     # j is the index of the extracted component
     for j in range(n_components):
         w = w_init[j, :].copy()
+        # Start from a vector orthogonal to the already extracted components.
+        # Otherwise the first update can be almost collinear with them and the
+        # decorrelation below can cancel it out to exactly zero, especially in
+        # float32, leading to a division by zero.
+        _gs_decorrelation(w, W, j)
         w /= np.sqrt((w**2).sum())
 
         for i in range(max_iter):

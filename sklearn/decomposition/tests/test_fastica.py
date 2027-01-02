@@ -3,7 +3,6 @@ Test the fastica algorithm.
 """
 
 import itertools
-import os
 import warnings
 
 import numpy as np
@@ -71,18 +70,6 @@ def test_fastica_return_dtypes(global_dtype):
 
 @pytest.mark.parametrize("add_noise", [True, False])
 def test_fastica_simple(add_noise, global_random_seed, global_dtype):
-    if (
-        global_random_seed == 20
-        and global_dtype == np.float32
-        and not add_noise
-        and os.getenv("DISTRIB") == "ubuntu"
-    ):
-        pytest.xfail(
-            "FastICA instability with Ubuntu Atlas build with float32 "
-            "global_dtype. For more details, see "
-            "https://github.com/scikit-learn/scikit-learn/issues/24131#issuecomment-1208091119"
-        )
-
     # Test the FastICA algorithm on very simple data.
     rng = np.random.RandomState(global_random_seed)
     n_samples = 1000
@@ -175,6 +162,39 @@ def test_fastica_simple(add_noise, global_random_seed, global_dtype):
     ica = FastICA(fun=np.tanh, algorithm=algo)
     with pytest.raises(ValueError):
         ica.fit(m.T)
+
+
+@pytest.mark.parametrize(
+    "data_seed, fun, random_state",
+    [(20, "logcosh", 13441), (58, "logcosh", 308), (8, "exp", 413), (92, "cube", 418)],
+)
+def test_fastica_deflation_float32_no_nan(data_seed, fun, random_state):
+    # Non-regression test for #25038: with float32 input, the deflation
+    # algorithm could produce NaNs for some random initializations because the
+    # first update of the second component was cancelled out to exactly zero
+    # by the decorrelation step.
+    n_samples = 1000
+    s1 = (2 * np.sin(np.linspace(0, 100, n_samples)) > 0) - 1
+    s2 = stats.t.rvs(1, size=n_samples, random_state=data_seed)
+    s = np.c_[s1, s2].T
+    center_and_norm(s)
+    s = s.astype(np.float32)
+
+    phi = 0.6
+    mixing = np.array([[np.cos(phi), np.sin(phi)], [np.sin(phi), -np.cos(phi)]])
+    m = np.dot(mixing.astype(np.float32), s)
+    center_and_norm(m)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        _, _, s_ = fastica(
+            m.T, fun=fun, algorithm="deflation", random_state=random_state
+        )
+
+    assert s_.dtype == np.float32
+    # Check that both sources have been recovered, up to sign and permutation.
+    corr = np.abs(np.corrcoef(s, s_.T)[:2, 2:])
+    assert_allclose(np.sort(corr.max(axis=1)), [1, 1], atol=1e-2)
 
 
 def test_fastica_nowhiten():
