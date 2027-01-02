@@ -36,6 +36,7 @@ foreach name: name_list
 endforeach
 
 neighbors_extension_metadata = {
+  '_slot_query': {'sources': [cython_gen.process('_slot_query.pyx')], 'dependencies': [np_dep]},
   '_partition_nodes':
       {'sources': [cython_gen_cpp.process('_partition_nodes.pyx')],
        'dependencies': [np_dep]},
