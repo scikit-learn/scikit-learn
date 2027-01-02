@@ -19,8 +19,15 @@ The traditional way to compute the principal eigenvector is to use the
 Here the computation is achieved thanks to Martinsson's Randomized SVD
 algorithm implemented in scikit-learn.
 
-The graph data is fetched from the DBpedia dumps. DBpedia is an extraction
-of the latent structured data of the Wikipedia content.
+The graph data comes from the Wikispeedia dataset [1]_, which contains the
+hyperlinks between about 4600 articles of a 2007 selection of Wikipedia
+articles for schools.
+
+.. rubric:: References
+
+.. [1] R. West and J. Leskovec, `Human Wayfinding in Information Networks
+   <https://cs.stanford.edu/people/jure/pubs/wikispeedia-www12.pdf>`_,
+   21st International World Wide Web Conference (WWW), 2012.
 
 """
 
@@ -28,10 +35,10 @@ of the latent structured data of the Wikipedia content.
 # SPDX-License-Identifier: BSD-3-Clause
 
 # %%
-from bz2 import BZ2File
-from datetime import datetime
+import tarfile
 from pprint import pprint
 from time import time
+from urllib.parse import unquote
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -43,119 +50,57 @@ from sklearn.decomposition import randomized_svd
 # %%
 # Download data
 # -------------
-redirects_url = "https://downloads.dbpedia.org/3.5.1/en/redirects_en.nt.bz2"
-redirects_filename = fetch_file(redirects_url)
-
-page_links_url = "https://downloads.dbpedia.org/3.5.1/en/page_links_en.nt.bz2"
-page_links_filename = fetch_file(page_links_url)
-
-resources = [
-    (redirects_url, redirects_filename),
-    (page_links_url, page_links_filename),
-]
-
-
-# %%
-# Loading the redirect files
-# --------------------------
-def index(redirects, index_map, k):
-    """Find the index of an article name after redirect resolution"""
-    k = redirects.get(k, k)
-    return index_map.setdefault(k, len(index_map))
-
-
-DBPEDIA_RESOURCE_PREFIX_LEN = len("http://dbpedia.org/resource/")
-SHORTNAME_SLICE = slice(DBPEDIA_RESOURCE_PREFIX_LEN + 1, -1)
-
-
-def short_name(nt_uri):
-    """Remove the < and > URI markers and the common URI prefix"""
-    return nt_uri[SHORTNAME_SLICE]
-
-
-def get_redirects(redirects_filename):
-    """Parse the redirections and build a transitively closed map out of it"""
-    redirects = {}
-    print("Parsing the NT redirect file")
-    for l, line in enumerate(BZ2File(redirects_filename)):
-        split = line.split()
-        if len(split) != 4:
-            print("ignoring malformed line: " + line)
-            continue
-        redirects[short_name(split[0])] = short_name(split[2])
-        if l % 1000000 == 0:
-            print("[%s] line: %08d" % (datetime.now().isoformat(), l))
-
-    # compute the transitive closure
-    print("Computing the transitive closure of the redirect relation")
-    for l, source in enumerate(redirects.keys()):
-        transitive_target = None
-        target = redirects[source]
-        seen = {source}
-        while True:
-            transitive_target = target
-            target = redirects.get(target)
-            if target is None or target in seen:
-                break
-            seen.add(target)
-        redirects[source] = transitive_target
-        if l % 1000000 == 0:
-            print("[%s] line: %08d" % (datetime.now().isoformat(), l))
-
-    return redirects
+data_url = (
+    "https://snap.stanford.edu/data/wikispeedia/wikispeedia_paths-and-graph.tar.gz"
+)
+data_filename = fetch_file(
+    data_url,
+    sha256="97697096f5d2dcb77aa69e3992305c6c561de89edb9fb10b5ad9feaf8ba534d5",
+)
 
 
 # %%
 # Computing the Adjacency matrix
 # ------------------------------
-def get_adjacency_matrix(redirects_filename, page_links_filename, limit=None):
+def read_tsv_lines(tar, member):
+    """Yield the non-empty, non-comment lines of a TSV file in the archive."""
+    with tar.extractfile(member) as f:
+        for line in f.read().decode("utf-8").splitlines():
+            if line and not line.startswith("#"):
+                yield line
+
+
+def get_adjacency_matrix(data_filename):
     """Extract the adjacency graph as a scipy sparse matrix
 
-    Redirects are resolved first.
-
-    Returns X, the scipy sparse adjacency matrix, redirects as python
-    dict from article names to article names and index_map a python dict
-    from article names to python int (article indexes).
+    Returns X, the scipy sparse adjacency matrix (where `X[i, j] = 1` if
+    article `i` links to article `j`) and names, the list of article names
+    such that `names[i]` is the name of article `i`.
     """
+    prefix = "wikispeedia_paths-and-graph/"
+    with tarfile.open(data_filename) as tar:
+        names = [unquote(line) for line in read_tsv_lines(tar, prefix + "articles.tsv")]
+        index_map = {name: i for i, name in enumerate(names)}
+        links = [
+            (index_map[unquote(source)], index_map[unquote(target)])
+            for source, target in (
+                line.split("\t") for line in read_tsv_lines(tar, prefix + "links.tsv")
+            )
+        ]
 
-    print("Computing the redirect map")
-    redirects = get_redirects(redirects_filename)
-
-    print("Computing the integer index map")
-    index_map = dict()
-    links = list()
-    for l, line in enumerate(BZ2File(page_links_filename)):
-        split = line.split()
-        if len(split) != 4:
-            print("ignoring malformed line: " + line)
-            continue
-        i = index(redirects, index_map, short_name(split[0]))
-        j = index(redirects, index_map, short_name(split[2]))
-        links.append((i, j))
-        if l % 1000000 == 0:
-            print("[%s] line: %08d" % (datetime.now().isoformat(), l))
-
-        if limit is not None and l >= limit - 1:
-            break
-
-    print("Computing the adjacency matrix")
-    n = len(index_map)
     rows, cols = np.array(links, dtype=np.int32).T
-    del links
     data = np.ones(len(rows), dtype=np.float32)
+    n = len(names)
     X = sparse.csr_array((data, (rows, cols)), shape=(n, n))
     # Multiple links between the same pair of pages must still count as a
     # single edge, so we set the data to 1 after the CSR matrix constructor
     # which sums duplicate (row, col) entries.
     X.data[:] = 1.0
-    return X, redirects, index_map
+    return X, names
 
 
-# stop after 3M links so parsing stays fast and the graph stays small enough in memory.
-X, redirects, index_map = get_adjacency_matrix(
-    redirects_filename, page_links_filename, limit=3000000
-)
-names = {i: name for name, i in index_map.items()}
+X, names = get_adjacency_matrix(data_filename)
+print(f"{X.shape[0]} articles, {X.nnz} links")
 
 
 # %%
