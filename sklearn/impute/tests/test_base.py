@@ -60,6 +60,90 @@ def test_base_imputer_not_fit(data):
         imputer.fit_transform(data)
 
 
+def test_get_mask_preserves_unrelated_type_error():
+    class TypeErrorOnCompare:
+        def __ne__(self, other):
+            raise TypeError("comparison failed")
+
+    X = np.array([[TypeErrorOnCompare()]], dtype=object)
+
+    with pytest.raises(TypeError, match="comparison failed"):
+        _get_mask(X, np.nan)
+
+
+def test_get_mask_preserves_unrelated_type_error_before_pandas_na():
+    pd = pytest.importorskip("pandas")
+
+    class TypeErrorOnCompare:
+        def __ne__(self, other):
+            raise TypeError("comparison failed")
+
+    X = np.array([[TypeErrorOnCompare(), pd.NA]], dtype=object)
+
+    with pytest.raises(TypeError, match="comparison failed"):
+        _get_mask(X, np.nan)
+
+
+def test_get_mask_preserves_type_error_from_pandas_na_comparison():
+    pd = pytest.importorskip("pandas")
+
+    class ReturnsPandasNA:
+        def __ne__(self, other):
+            return pd.NA
+
+    X = np.array([[ReturnsPandasNA()]], dtype=object)
+
+    with pytest.raises(TypeError, match="boolean value of NA is ambiguous"):
+        _get_mask(X, np.nan)
+
+
+def test_get_mask_pandas_na_error_before_unrelated_type_error():
+    pd = pytest.importorskip("pandas")
+
+    class TypeErrorOnCompare:
+        def __ne__(self, other):
+            raise TypeError("comparison failed")
+
+    X = np.array([[pd.NA, TypeErrorOnCompare()]], dtype=object)
+
+    with pytest.raises(ValueError, match="input contains pandas.NA"):
+        _get_mask(X, np.nan)
+
+
+@pytest.mark.parametrize(
+    "pandas_na_first, expected_exception, match",
+    [
+        (False, TypeError, "comparison failed"),
+        (True, ValueError, "input contains pandas.NA"),
+    ],
+)
+def test_get_mask_pandas_na_fortran_order(pandas_na_first, expected_exception, match):
+    pd = pytest.importorskip("pandas")
+
+    class TypeErrorOnCompare:
+        def __init__(self):
+            self.calls = 0
+
+        def __ne__(self, other):
+            self.calls += 1
+            raise TypeError("comparison failed")
+
+    bad = TypeErrorOnCompare()
+    X = np.array(
+        [
+            [np.nan, bad if pandas_na_first else pd.NA],
+            [pd.NA if pandas_na_first else bad, np.nan],
+        ],
+        dtype=object,
+        order="F",
+    )
+
+    with pytest.raises(expected_exception, match=match):
+        _get_mask(X, np.nan)
+
+    assert bad.calls == (0 if pandas_na_first else 1)
+
+
 def test_base_imputer_not_transform(data):
     imputer = NoTransformIndicatorImputer(add_indicator=True)
     err_msg = (
