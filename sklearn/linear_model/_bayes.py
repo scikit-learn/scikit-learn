@@ -103,7 +103,8 @@ class BayesianRidge(RegressorMixin, LinearModel):
        Estimated precision of the weights.
 
     sigma_ : array-like of shape (n_features, n_features)
-        Estimated variance-covariance matrix of the weights
+        Estimated posterior covariance matrix of the coefficients. Its diagonal
+        entries are the posterior variances of the individual coefficients.
 
     scores_ : array-like of shape (n_iter_+1,)
         If computed_score is True, value of the log marginal likelihood (to be
@@ -155,12 +156,25 @@ class BayesianRidge(RegressorMixin, LinearModel):
 
     Examples
     --------
+    >>> import numpy as np
     >>> from sklearn import linear_model
     >>> clf = linear_model.BayesianRidge()
     >>> clf.fit([[0,0], [1, 1], [2, 2]], [0, 1, 2])
     BayesianRidge()
     >>> clf.predict([[1, 1]])
     array([1.])
+
+    The posterior standard deviation of each coefficient is the square root of
+    the corresponding diagonal entry of ``sigma_``.
+
+    >>> coef_std = np.sqrt(clf.sigma_.diagonal())
+    >>> coef_std.round(3)
+    array([0.5, 0.5])
+
+    When the two feature values are equal, the prediction depends on the sum
+    of their coefficients. The negative off-diagonal entries of ``sigma_``
+    reflect that one coefficient can increase as the other decreases by the
+    same amount without changing the prediction.
     """
 
     _parameter_constraints: dict = {
