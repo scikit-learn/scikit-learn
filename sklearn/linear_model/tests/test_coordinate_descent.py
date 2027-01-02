@@ -2094,6 +2094,29 @@ def test_path_function_deprecated_n_alphas(path_func):
         path_func(X, y, alphas=5)
 
 
+# TODO(1.13): remove test
+@pytest.mark.parametrize(
+    "Estimator",
+    [
+        ElasticNet,
+        ElasticNetCV,
+        Lasso,
+        LassoCV,
+        MultiTaskElasticNet,
+        MultiTaskElasticNetCV,
+        MultiTaskLasso,
+        MultiTaskLassoCV,
+    ],
+)
+def test_path_deprecated(Estimator):
+    """Check that calling .path raises a deprecation warning."""
+    estimator = Estimator()
+    n_tasks = 1 if estimator.__sklearn_tags__().target_tags.single_output else 3
+    X, y = make_regression(n_targets=n_tasks, random_state=42)
+    with pytest.warns(FutureWarning, match="The static method 'path' was deprecated"):
+        estimator.path(X, y)
+
+
 def test_warm_start_single_target_coef_as_row():
     """A single target can be warm-started from a ``coef_`` with one row.
 
