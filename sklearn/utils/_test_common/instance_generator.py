@@ -166,7 +166,6 @@ from sklearn.preprocessing import (
     FunctionTransformer,
     KBinsDiscretizer,
     KernelCenterer,
-    LabelEncoder,
     MaxAbsScaler,
     MinMaxScaler,
     Normalizer,
@@ -630,15 +629,19 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
     },
     LinearDiscriminantAnalysis: {"check_dict_unchanged": dict(n_components=1)},
     LinearSVC: {
-        "check_sample_weight_equivalence": [
+        "check_sample_weight_equivalence_on_dense_data": [
             # TODO: dual=True is a stochastic solver: we cannot rely on
             # check_sample_weight_equivalence to check the correct handling of
             # sample_weight and we would need a statistical test instead, see
-            # meta-issue #162298.
+            # meta-issue #16298.
             # dict(max_iter=20, dual=True, tol=1e-12),
             dict(dual=False, tol=1e-12),
             dict(dual=False, tol=1e-12, class_weight="balanced"),
-        ]
+        ],
+        "check_sample_weight_equivalence_on_sparse_data": [
+            dict(dual=False, tol=1e-12),
+            dict(dual=False, tol=1e-12, class_weight="balanced"),
+        ],
     },
     LinearRegression: {
         "check_estimator_sparse_tag": [dict(positive=False), dict(positive=True)],
@@ -671,7 +674,7 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
         ],
     },
     LogisticRegressionCV: {
-        "check_sample_weight_equivalence": [
+        "check_sample_weight_equivalence_on_dense_data": [
             dict(solver="lbfgs"),
             dict(solver="newton-cholesky"),
             dict(solver="newton-cholesky", class_weight="balanced"),
@@ -1095,14 +1098,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
     },
     FixedThresholdClassifier: {
         "check_classifiers_train": "Threshold at probability 0.5 does not hold",
-        "check_sample_weight_equivalence_on_dense_data": (
-            "Due to the cross-validation and sample ordering, removing a sample"
-            " is not strictly equal to putting is weight to zero. Specific unit"
-            " tests are added for TunedThresholdClassifierCV specifically."
-        ),
-        "check_sample_weight_equivalence_on_sparse_data": (
-            "sample_weight is not equivalent to removing/repeating samples."
-        ),
     },
     FunctionTransformer: {
         "check_array_api_same_namespace": (
@@ -1137,7 +1132,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
     },
     GridSearchCV: {
         "check_supervised_y_2d": "DataConversionWarning not caught",
-        "check_requires_y_none": "Doesn't fail gracefully",
     },
     HalvingGridSearchCV: {
         "check_fit2d_1sample": (
@@ -1147,7 +1141,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_classifiers_one_label_sample_weights": "FIXME",
         "check_fit2d_1feature": "FIXME",
         "check_supervised_y_2d": "DataConversionWarning not caught",
-        "check_requires_y_none": "Doesn't fail gracefully",
     },
     HalvingRandomSearchCV: {
         "check_fit2d_1sample": (
@@ -1157,23 +1150,16 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_classifiers_one_label_sample_weights": "FIXME",
         "check_fit2d_1feature": "FIXME",
         "check_supervised_y_2d": "DataConversionWarning not caught",
-        "check_requires_y_none": "Doesn't fail gracefully",
     },
     HistGradientBoostingClassifier: {
         # TODO: replace by a statistical test, see meta-issue #16298
         "check_sample_weight_equivalence_on_dense_data": (
             "sample_weight is not equivalent to removing/repeating samples."
         ),
-        "check_sample_weight_equivalence_on_sparse_data": (
-            "sample_weight is not equivalent to removing/repeating samples."
-        ),
     },
     HistGradientBoostingRegressor: {
         # TODO: replace by a statistical test, see meta-issue #16298
         "check_sample_weight_equivalence_on_dense_data": (
-            "sample_weight is not equivalent to removing/repeating samples."
-        ),
-        "check_sample_weight_equivalence_on_sparse_data": (
             "sample_weight is not equivalent to removing/repeating samples."
         ),
     },
@@ -1206,17 +1192,7 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
     KNeighborsTransformer: {
         "check_methods_sample_order_invariance": "check is not applicable."
     },
-    LabelEncoder: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
-    },
     LinearSVC: {
-        # TODO: replace by a statistical test when _dual=True, see meta-issue #16298
-        "check_sample_weight_equivalence_on_dense_data": (
-            "sample_weight is not equivalent to removing/repeating samples."
-        ),
-        "check_sample_weight_equivalence_on_sparse_data": (
-            "sample_weight is not equivalent to removing/repeating samples."
-        ),
         "check_non_transformer_estimators_n_iter": (
             "n_iter_ cannot be easily accessed."
         ),
@@ -1347,7 +1323,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
     },
     RandomizedSearchCV: {
         "check_supervised_y_2d": "DataConversionWarning not caught",
-        "check_requires_y_none": "Doesn't fail gracefully",
     },
     RandomTreesEmbedding: {
         # TODO: replace by a statistical test, see meta-issue #16298
@@ -1366,9 +1341,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
         "check_sample_weight_equivalence_on_sparse_data": (
             "sample_weight is not equivalent to removing/repeating samples."
         ),
-    },
-    RBFSampler: {
-        "check_array_api_same_namespace": "check_same_namespace not yet added",
     },
     Ridge: {
         "check_non_transformer_estimators_n_iter": (
@@ -1458,11 +1430,6 @@ PER_ESTIMATOR_XFAIL_CHECKS: dict[type, dict[str, str]] = {
     },
     TunedThresholdClassifierCV: {
         "check_classifiers_train": "Threshold at probability 0.5 does not hold",
-        "check_sample_weight_equivalence_on_dense_data": (
-            "Due to the cross-validation and sample ordering, removing a sample"
-            " is not strictly equal to putting is weight to zero. Specific unit"
-            " tests are added for TunedThresholdClassifierCV specifically."
-        ),
     },
 }
 
