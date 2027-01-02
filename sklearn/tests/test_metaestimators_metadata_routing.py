@@ -165,7 +165,7 @@ METAESTIMATORS: list = [
         "metaestimator": RandomizedSearchCV,
         "estimator_name": "estimator",
         "estimator": "classifier",
-        "init_args": {"param_distributions": {"alpha": [0.1, 0.2]}},
+        "init_args": {"param_distributions": {"alpha": [0.1, 0.2]}, "n_iter": 2},
         "X": X,
         "y": y,
         "estimator_routing_methods": ["fit"],
@@ -193,7 +193,10 @@ METAESTIMATORS: list = [
         "metaestimator": HalvingRandomSearchCV,
         "estimator_name": "estimator",
         "estimator": "classifier",
-        "init_args": {"param_distributions": {"alpha": [0.1, 0.2]}},
+        "init_args": {
+            "param_distributions": {"alpha": [0.1, 0.2]},
+            "n_candidates": 2,
+        },
         "X": X,
         "y": y,
         "estimator_routing_methods": ["fit"],
@@ -761,6 +764,7 @@ def test_default_request(metaestimator):
     assert isinstance(instance.get_metadata_routing(), MetadataRouter)
 
 
+@pytest.mark.filterwarnings("ignore:y contains no unlabeled samples")
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
 @config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
 def test_error_on_missing_requests_for_sub_estimator(metaestimator):
@@ -822,6 +826,7 @@ def test_error_on_missing_requests_for_sub_estimator(metaestimator):
                     method(X, **method_kwargs)
 
 
+@pytest.mark.filterwarnings("ignore:y contains no unlabeled samples")
 @skip_if_use_threading_backend_with_high_parallelism
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
 @config_context(enable_metadata_routing=True, enable_metadata_auto_requests=False)
@@ -927,6 +932,7 @@ def test_metaestimator_adds_auto_request_to_self_request(
             assert method_request.requests.get("sample_weight") is expected
 
 
+@pytest.mark.filterwarnings("ignore:y contains no unlabeled samples")
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
 @config_context(enable_metadata_routing=True)
 def test_non_consuming_estimator_works(metaestimator):
@@ -1106,6 +1112,8 @@ def test_metadata_routed_to_sub_estimator_in_pipeline(metaestimator):
         )
 
 
+# Not all metaestimators have a predict method as needed by the scorer.
+@pytest.mark.filterwarnings("ignore:Scoring failed")
 @pytest.mark.parametrize("metaestimator", METAESTIMATORS, ids=METAESTIMATOR_IDS)
 @config_context(enable_metadata_routing=True)
 def test_metadata_routed_to_group_splitter(metaestimator):

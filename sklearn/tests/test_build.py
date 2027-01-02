@@ -11,6 +11,9 @@ from sklearn import __version__
 from sklearn.utils._openmp_helpers import _openmp_parallelism_enabled
 
 
+@pytest.mark.filterwarnings(
+    "ignore:.*it is not needed to import enable_iterative_imputer anymore:UserWarning"
+)
 # TODO(1.12): remove filter
 @pytest.mark.filterwarnings(
     "ignore:The sklearn.experimental.enable_hist_gradient_boosting module is "

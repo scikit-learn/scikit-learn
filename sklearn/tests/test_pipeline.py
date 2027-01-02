@@ -1486,6 +1486,7 @@ def test_set_params_nested_pipeline():
     estimator.set_params(a__steps=[("b", LogisticRegression())], a__b__alpha=0.2)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 def test_pipeline_memory():
     X = iris.data
     y = iris.target
@@ -1573,6 +1574,7 @@ class FeatureNameSaver(BaseEstimator):
         return input_features
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 def test_features_names_passthrough():
     """Check pipeline.get_feature_names_out with passthrough"""
     pipe = Pipeline(
@@ -1795,6 +1797,7 @@ def test_feature_union_fit_params_without_fit_transform():
     t.fit_transform(X, y, metadata=1)
 
 
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 def test_pipeline_missing_values_leniency():
     # check that pipeline let the missing values validation to
     # the underlying transformers and predictors.
