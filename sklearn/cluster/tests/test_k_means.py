@@ -9,8 +9,14 @@ import numpy as np
 import pytest
 from threadpoolctl import threadpool_info
 
+from sklearn._config import config_context
 from sklearn.base import clone
 from sklearn.cluster import KMeans, MiniBatchKMeans, _kmeans, k_means, kmeans_plusplus
+from sklearn.cluster._k_means_array_api import (
+    _assign_gemm_tiled,
+    _native_accumulate,
+    _update_centroids_tiled,
+)
 from sklearn.cluster._k_means_common import (
     CHUNK_SIZE,
     _euclidean_dense_dense_wrapper,
@@ -28,10 +34,18 @@ from sklearn.exceptions import ConvergenceWarning
 from sklearn.metrics import pairwise_distances, pairwise_distances_argmin
 from sklearn.metrics.cluster import v_measure_score
 from sklearn.metrics.pairwise import euclidean_distances
+from sklearn.utils._array_api import (
+    array_device,
+    get_namespace,
+    move_to,
+    yield_namespace_device_dtype_combinations,
+)
 from sklearn.utils._testing import (
+    _array_api_for_tests,
     assert_allclose,
     assert_array_equal,
     create_memmap_backed_data,
+    skip_if_array_api_compat_not_configured,
 )
 from sklearn.utils.extmath import row_norms
 from sklearn.utils.fixes import CSR_CONTAINERS, _sparse_random_array
@@ -1564,3 +1578,280 @@ def test_relocating_with_duplicates(algorithm, array_constr):
         km.fit(array_constr(X))
 
     assert km.n_iter_ == 1
+
+
+@skip_if_array_api_compat_not_configured
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("init", ["k-means++", "random", "array", "callable"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_kmeans_array_api_compliance(
+    array_namespace, device_name, dtype_name, init, weighted
+):
+    """Test KMeans array API support across init strategies and sample weights."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    X_np, _ = make_blobs(
+        n_samples=60,
+        n_features=4,
+        centers=[[-4.0, 0.0, 0.0, 0.0], [0.0, 4.0, 0.0, 0.0], [4.0, 0.0, 0.0, 0.0]],
+        cluster_std=0.2,
+        random_state=0,
+    )
+    X_np = X_np.astype(dtype_name)
+    X_xp = xp.asarray(X_np, device=device)
+
+    rng = np.random.RandomState(0)
+    sw_np = (
+        rng.uniform(0.5, 2.0, size=X_np.shape[0]).astype(dtype_name)
+        if weighted
+        else None
+    )
+    sw_xp = xp.asarray(sw_np, device=device) if weighted else None
+
+    if init == "array":
+        init_np = X_np[:3].copy()
+        init_xp = xp.asarray(init_np, device=device)
+    elif init == "callable":
+        init_np = lambda X, k, random_state: X[:k, :] * 1.0
+        init_xp = init_np
+    else:
+        init_np = init
+        init_xp = init
+
+    with config_context(array_api_dispatch=False):
+        km_np = KMeans(n_clusters=3, init=init_np, n_init=1, random_state=0)
+        km_np.fit(X_np, sample_weight=sw_np)
+
+    with config_context(array_api_dispatch=True):
+        km_xp = KMeans(n_clusters=3, init=init_xp, n_init=1, random_state=0)
+        km_xp.fit(X_xp, sample_weight=sw_xp)
+
+        assert get_namespace(km_xp.cluster_centers_)[0] == xp
+        assert array_device(km_xp.cluster_centers_) == array_device(X_xp)
+        assert km_xp.cluster_centers_.dtype == X_xp.dtype
+
+        assert get_namespace(km_xp.labels_)[0] == xp
+        assert array_device(km_xp.labels_) == array_device(X_xp)
+        assert km_xp.labels_.dtype == xp.int32
+
+        pred_xp = km_xp.predict(X_xp)
+        assert get_namespace(pred_xp)[0] == xp
+        assert array_device(pred_xp) == array_device(X_xp)
+        assert pred_xp.dtype == xp.int32
+
+        dist_xp = km_xp.transform(X_xp)
+        assert get_namespace(dist_xp)[0] == xp
+        assert array_device(dist_xp) == array_device(X_xp)
+
+        score_xp = km_xp.score(X_xp, sample_weight=sw_xp)
+        assert isinstance(score_xp, float)
+        assert isinstance(km_xp.inertia_, float)
+
+    labels_xp_np = move_to(km_xp.labels_, xp=np, device="cpu")
+    pred_xp_np = move_to(pred_xp, xp=np, device="cpu")
+    assert_array_equal(labels_xp_np, pred_xp_np)
+    assert v_measure_score(km_np.labels_, labels_xp_np) == pytest.approx(1.0)
+
+    rtol = 1e-4 if dtype_name == "float32" else 1e-6
+    assert km_xp.inertia_ == pytest.approx(km_np.inertia_, rel=rtol)
+    assert score_xp == pytest.approx(-km_xp.inertia_, rel=rtol)
+
+    if not weighted:
+        dist_np = move_to(dist_xp, xp=np, device="cpu")
+        assert np.sum(
+            dist_np[np.arange(X_np.shape[0]), labels_xp_np] ** 2
+        ) == pytest.approx(km_xp.inertia_, rel=rtol)
+
+
+@skip_if_array_api_compat_not_configured
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_kmeans_plusplus_array_api(array_namespace, device_name, dtype_name):
+    """Test kmeans_plusplus with array API inputs, including zero sample weights."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    X_np, _ = make_blobs(n_samples=60, n_features=4, centers=4, random_state=0)
+    X_np = X_np.astype(dtype_name)
+    X_xp = xp.asarray(X_np, device=device)
+
+    rng = np.random.RandomState(0)
+    sw_np = rng.uniform(0.5, 2.0, size=X_np.shape[0]).astype(dtype_name)
+    sw_np[::2] = 0
+    sw_xp = xp.asarray(sw_np, device=device)
+
+    with config_context(array_api_dispatch=True):
+        centers_xp, indices_xp = kmeans_plusplus(
+            X_xp, n_clusters=4, sample_weight=sw_xp, random_state=0
+        )
+
+        assert get_namespace(centers_xp)[0] == xp
+        assert get_namespace(indices_xp)[0] == xp
+        assert array_device(centers_xp) == array_device(X_xp)
+        assert array_device(indices_xp) == array_device(X_xp)
+        assert centers_xp.dtype == X_xp.dtype
+
+    indices_np = move_to(indices_xp, xp=np, device="cpu")
+    centers_np = move_to(centers_xp, xp=np, device="cpu")
+    assert_allclose(centers_np, X_np[indices_np])
+    # Samples with zero weight must never be selected.
+    assert np.all(indices_np % 2 == 1)
+
+
+@skip_if_array_api_compat_not_configured
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+@pytest.mark.parametrize("weighted", [False, True])
+def test_kmeans_array_api_empty_cluster_relocation(
+    array_namespace, device_name, dtype_name, weighted
+):
+    """Test empty cluster relocation and duplicate-point warning in array API path."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    X_np = np.array(
+        [-10.0, -9.5, -9.0, -8.5, -8.0, -1.0, 1.0, 9.0, 9.5, 10.0], dtype=dtype_name
+    ).reshape(-1, 1)
+    init_np = np.array([[-10.0], [-10.0], [-10.0]], dtype=dtype_name)
+    sw_np = (
+        np.array([1.0, 2.0, 1.0, 1.5, 1.0, 2.0, 1.0, 1.5, 2.0, 1.0], dtype=dtype_name)
+        if weighted
+        else None
+    )
+
+    with config_context(array_api_dispatch=False):
+        km_np = KMeans(n_clusters=3, init=init_np, n_init=1, max_iter=10)
+        km_np.fit(X_np, sample_weight=sw_np)
+
+    X_xp = xp.asarray(X_np, device=device)
+    init_xp = xp.asarray(init_np, device=device)
+    sw_xp = xp.asarray(sw_np, device=device) if weighted else None
+
+    with config_context(array_api_dispatch=True):
+        km_xp = KMeans(n_clusters=3, init=init_xp, n_init=1, max_iter=10)
+        km_xp.fit(X_xp, sample_weight=sw_xp)
+
+    rtol = 1e-4 if dtype_name == "float32" else 1e-6
+    assert_allclose(
+        np.sort(move_to(km_xp.cluster_centers_, xp=np, device="cpu"), axis=0),
+        np.sort(km_np.cluster_centers_, axis=0),
+        rtol=rtol,
+    )
+
+    # Duplicate points should trigger ConvergenceWarning and stop cleanly.
+    X_dup_np = np.array([[0, 0], [1, 1], [1, 1], [1, 0], [0, 1]], dtype=dtype_name)
+    X_dup_xp = xp.asarray(X_dup_np, device=device)
+    with config_context(array_api_dispatch=True):
+        km_dup = KMeans(n_clusters=5, init=X_dup_xp, n_init=1)
+        msg = r"Number of distinct clusters \(4\) found smaller than n_clusters \(5\)"
+        with pytest.warns(ConvergenceWarning, match=msg):
+            km_dup.fit(X_dup_xp)
+        assert km_dup.n_iter_ == 1
+
+
+@skip_if_array_api_compat_not_configured
+def test_kmeans_array_api_tags_and_elkan_not_implemented():
+    """Check KMeans array_api_support tag and error for algorithm='elkan'."""
+    assert KMeans(algorithm="lloyd").__sklearn_tags__().array_api_support is True
+    assert KMeans(algorithm="elkan").__sklearn_tags__().array_api_support is False
+
+    xp, device = _array_api_for_tests("array_api_strict", "CPU_DEVICE", "float64")
+    X_xp = xp.asarray(np.arange(20, dtype=np.float64).reshape(10, 2), device=device)
+    with config_context(array_api_dispatch=True):
+        with pytest.raises(NotImplementedError, match="algorithm='elkan'"):
+            KMeans(n_clusters=2, algorithm="elkan").fit(X_xp)
+
+
+@skip_if_array_api_compat_not_configured
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(include_numpy_namespaces=False),
+)
+@pytest.mark.parametrize("weighted", [False, True])
+def test_kmeans_array_api_tiled_and_native_accumulate_consistency(
+    array_namespace, device_name, dtype_name, weighted
+):
+    """Verify multi-tile assignment and native vs portable centroid updates agree."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    rng = np.random.RandomState(0)
+    X_np = rng.randn(65, 5).astype(dtype_name)
+    centers_np = rng.randn(7, 5).astype(dtype_name)
+    # Leave cluster 3 empty to test relocation in both native and portable paths.
+    labels_np = rng.choice([0, 1, 2, 4, 5, 6], size=65).astype(np.int64)
+    sw_np = rng.uniform(0.5, 2.0, size=65).astype(dtype_name) if weighted else None
+
+    X_xp = xp.asarray(X_np, device=device)
+    centers_xp = xp.asarray(centers_np, device=device)
+    labels_xp = xp.asarray(labels_np, device=device)
+    sw_xp = xp.asarray(sw_np, device=device) if weighted else None
+
+    with config_context(array_api_dispatch=True):
+        # Single-tile vs multi-tile assignment must be identical.
+        labels_single = _assign_gemm_tiled(X_xp, centers_xp, tile_n=65, tile_k=7)
+        labels_tiled = _assign_gemm_tiled(X_xp, centers_xp, tile_n=17, tile_k=3)
+        assert_array_equal(
+            move_to(labels_single, xp=np, device="cpu"),
+            move_to(labels_tiled, xp=np, device="cpu"),
+        )
+
+        # Portable tiled update vs native scatter-add (when available) must match.
+        portable = _update_centroids_tiled(
+            X_xp,
+            labels_xp,
+            centers_xp,
+            sample_weight=sw_xp,
+            tile_k=3,
+            tile_n=20,
+            accumulate=None,
+        )
+        acc = _native_accumulate(X_xp, 7)
+        if acc is not None:
+            native = _update_centroids_tiled(
+                X_xp,
+                labels_xp,
+                centers_xp,
+                sample_weight=sw_xp,
+                tile_k=3,
+                tile_n=20,
+                accumulate=acc,
+            )
+            rtol = 1e-4 if dtype_name == "float32" else 1e-12
+            assert_allclose(
+                move_to(native, xp=np, device="cpu"),
+                move_to(portable, xp=np, device="cpu"),
+                rtol=rtol,
+                atol=rtol,
+            )
+
+
+@skip_if_array_api_compat_not_configured
+@pytest.mark.parametrize(
+    "array_namespace, device_name, dtype_name",
+    yield_namespace_device_dtype_combinations(),
+)
+def test_kmeans_array_api_far_from_origin(array_namespace, device_name, dtype_name):
+    """Check cancellation-safe fallback recovers exact centers far from origin."""
+    xp, device = _array_api_for_tests(array_namespace, device_name, dtype_name)
+    rng = np.random.RandomState(0)
+    unique_points = rng.randn(10, 4).astype(dtype_name) + 1e4
+    X_np = np.repeat(unique_points, 20, axis=0)
+    X_xp = xp.asarray(X_np, device=device)
+
+    with config_context(array_api_dispatch=True):
+        from sklearn.cluster._k_means_array_api import _probe_direct_distances
+
+        assert _probe_direct_distances(xp, X_xp)
+        assert not _probe_direct_distances(
+            xp, xp.asarray(rng.randn(200, 4).astype(dtype_name), device=device)
+        )
+        centers_xp, _ = kmeans_plusplus(X_xp, n_clusters=10, random_state=0)
+        km_xp = KMeans(n_clusters=10, init=centers_xp, n_init=1, max_iter=5).fit(X_xp)
+
+    centers_np = move_to(centers_xp, xp=np, device="cpu")
+    assert np.unique(centers_np, axis=0).shape[0] == 10
+    assert km_xp.inertia_ == pytest.approx(0.0, abs=1e-2)
+    assert v_measure_score(
+        np.repeat(np.arange(10), 20), move_to(km_xp.labels_, xp=np, device="cpu")
+    ) == pytest.approx(1.0)

@@ -17,6 +17,15 @@ from sklearn.base import (
     TransformerMixin,
     _fit_context,
 )
+from sklearn.cluster._k_means_array_api import (
+    _assign_gemm_tiled,
+    _inertia_array_api,
+    _kmeans_plusplus_array_api,
+    _kmeans_single_lloyd_array_api,
+    _mean_feature_variance,
+    _probe_direct_distances,
+    _row_squared_norm,
+)
 from sklearn.cluster._k_means_common import (
     CHUNK_SIZE,
     _inertia_dense,
@@ -43,6 +52,14 @@ from sklearn.cluster._k_means_minibatch import (
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.metrics.pairwise import euclidean_distances
 from sklearn.utils import check_array, check_random_state
+from sklearn.utils._array_api import (
+    _convert_to_numpy,
+    _is_numpy_namespace,
+    check_same_namespace,
+    get_namespace_and_device,
+    move_to,
+    supported_float_dtypes,
+)
 from sklearn.utils._openmp_helpers import _openmp_effective_n_threads
 from sklearn.utils._param_validation import Interval, StrOptions, validate_params
 from sklearn.utils.extmath import row_norms
@@ -148,19 +165,46 @@ def kmeans_plusplus(
     array([3, 2])
     """
     # Check data
+    xp, _, device_ = get_namespace_and_device(X)
     X = check_array(
         X,
         accept_sparse="csr",
-        dtype=[np.float64, np.float32],
+        dtype=supported_float_dtypes(xp, device_),
         order="C",
         accept_large_sparse=False,
     )
-    sample_weight = _check_sample_weight(sample_weight, X, dtype=X.dtype)
+    xp, _, device_ = get_namespace_and_device(X)
 
     if X.shape[0] < n_clusters:
         raise ValueError(
             f"n_samples={X.shape[0]} should be >= n_clusters={n_clusters}."
         )
+
+    random_state = check_random_state(random_state)
+
+    if not _is_numpy_namespace(xp):
+        if sample_weight is not None:
+            sample_weight = _check_sample_weight(sample_weight, X, dtype=X.dtype)
+        if x_squared_norms is not None:
+            x_squared_norms = move_to(x_squared_norms, xp=xp, device=device_)
+            x_squared_norms = check_array(
+                x_squared_norms, dtype=X.dtype, ensure_2d=False, order="C"
+            )
+            if x_squared_norms.shape[0] != X.shape[0]:
+                raise ValueError(
+                    f"The length of x_squared_norms {x_squared_norms.shape[0]} should "
+                    f"be equal to the length of n_samples {X.shape[0]}."
+                )
+        return _kmeans_plusplus_array_api(
+            X,
+            n_clusters,
+            x_squared_norms=x_squared_norms,
+            sample_weight=sample_weight,
+            random_state=random_state,
+            n_local_trials=n_local_trials,
+        )
+
+    sample_weight = _check_sample_weight(sample_weight, X, dtype=X.dtype)
 
     # Check parameters
     if x_squared_norms is None:
@@ -175,8 +219,6 @@ def kmeans_plusplus(
             f"The length of x_squared_norms {x_squared_norms.shape[0]} should "
             f"be equal to the length of n_samples {X.shape[0]}."
         )
-
-    random_state = check_random_state(random_state)
 
     # Call private k-means++
     centers, indices = _kmeans_plusplus(
@@ -1101,12 +1143,13 @@ class _BaseKMeans(
             )
 
     def _check_test_data(self, X):
+        xp, _, device_ = get_namespace_and_device(X)
         X = validate_data(
             self,
             X,
             accept_sparse="csr",
             reset=False,
-            dtype=[np.float64, np.float32],
+            dtype=supported_float_dtypes(xp, device_),
             order="C",
             accept_large_sparse=False,
         )
@@ -1122,6 +1165,7 @@ class _BaseKMeans(
         init_size=None,
         n_centroids=None,
         n_threads=1,
+        use_direct_distances=False,
     ):
         """Compute the initial centroids.
 
@@ -1166,6 +1210,54 @@ class _BaseKMeans(
         """
         n_samples = X.shape[0]
         n_clusters = self.n_clusters if n_centroids is None else n_centroids
+        xp, _, device_ = get_namespace_and_device(X)
+
+        if not _is_numpy_namespace(xp):
+            if init_size is not None and init_size < n_samples:
+                init_indices = xp.asarray(
+                    random_state.randint(0, n_samples, init_size),
+                    dtype=xp.int64,
+                    device=device_,
+                )
+                X = xp.take(X, init_indices, axis=0)
+                if x_squared_norms is not None:
+                    x_squared_norms = xp.take(x_squared_norms, init_indices, axis=0)
+                n_samples = X.shape[0]
+                if sample_weight is not None:
+                    sample_weight = xp.take(sample_weight, init_indices, axis=0)
+
+            if isinstance(init, str) and init == "k-means++":
+                centers, _ = _kmeans_plusplus_array_api(
+                    X,
+                    n_clusters,
+                    x_squared_norms=x_squared_norms,
+                    sample_weight=sample_weight,
+                    random_state=random_state,
+                    use_direct_distances=use_direct_distances,
+                )
+            elif isinstance(init, str) and init == "random":
+                if sample_weight is None:
+                    p = None
+                else:
+                    sw_np = _convert_to_numpy(sample_weight, xp)
+                    p = sw_np / sw_np.sum()
+                seeds = random_state.choice(
+                    n_samples,
+                    size=n_clusters,
+                    replace=False,
+                    p=p,
+                )
+                centers = xp.take(
+                    X, xp.asarray(seeds, dtype=xp.int64, device=device_), axis=0
+                )
+            elif _is_arraylike_not_scalar(self.init):
+                centers = init
+            elif callable(init):
+                centers = init(X, n_clusters, random_state=random_state)
+                centers = move_to(centers, xp=xp, device=device_)
+                centers = check_array(centers, dtype=X.dtype, copy=False, order="C")
+                self._validate_center_shape(X, centers, n_centroids=n_clusters)
+            return centers
 
         if init_size is not None and init_size < n_samples:
             init_indices = random_state.randint(0, n_samples, init_size)
@@ -1246,8 +1338,13 @@ class _BaseKMeans(
             Index of the cluster each sample belongs to.
         """
         check_is_fitted(self)
+        check_same_namespace(X, self, attribute="cluster_centers_", method="predict")
 
         X = self._check_test_data(X)
+
+        xp, _, _ = get_namespace_and_device(X, self.cluster_centers_)
+        if not _is_numpy_namespace(xp):
+            return xp.astype(_assign_gemm_tiled(X, self.cluster_centers_), xp.int32)
 
         # sample weights are not used by predict but cython helpers expect an array
         sample_weight = np.ones(X.shape[0], dtype=X.dtype)
@@ -1304,6 +1401,7 @@ class _BaseKMeans(
             X transformed in the new space.
         """
         check_is_fitted(self)
+        check_same_namespace(X, self, attribute="cluster_centers_", method="transform")
 
         X = self._check_test_data(X)
         return self._transform(X)
@@ -1333,8 +1431,18 @@ class _BaseKMeans(
             Opposite of the value of X on the K-means objective.
         """
         check_is_fitted(self)
+        check_same_namespace(X, self, attribute="cluster_centers_", method="score")
 
         X = self._check_test_data(X)
+        xp, _, _ = get_namespace_and_device(X, self.cluster_centers_)
+        if not _is_numpy_namespace(xp):
+            if sample_weight is not None:
+                sample_weight = _check_sample_weight(sample_weight, X, dtype=X.dtype)
+            labels = _assign_gemm_tiled(X, self.cluster_centers_)
+            return -_inertia_array_api(
+                X, labels, self.cluster_centers_, sample_weight=sample_weight
+            )
+
         sample_weight = _check_sample_weight(sample_weight, X, dtype=X.dtype)
 
         _, scores = _labels_inertia_threadpool_limit(
@@ -1609,17 +1717,26 @@ class KMeans(_BaseKMeans):
         self : object
             Fitted estimator.
         """
+        xp, _, device_ = get_namespace_and_device(X)
+        is_numpy_ns = _is_numpy_namespace(xp)
+
         X = validate_data(
             self,
             X,
             accept_sparse="csr",
-            dtype=[np.float64, np.float32],
+            dtype=supported_float_dtypes(xp, device_),
             order="C",
-            copy=self.copy_x,
+            copy=self.copy_x if is_numpy_ns else False,
             accept_large_sparse=False,
         )
 
         self._check_params_vs_input(X)
+
+        xp, _, device_ = get_namespace_and_device(X)
+        if not _is_numpy_namespace(xp):
+            return self._fit_array_api(
+                X, sample_weight=sample_weight, xp=xp, device_=device_
+            )
 
         random_state = check_random_state(self.random_state)
         sample_weight = _check_sample_weight(sample_weight, X, dtype=X.dtype)
@@ -1719,6 +1836,89 @@ class KMeans(_BaseKMeans):
         self.inertia_ = best_inertia
         self.n_iter_ = best_n_iter
         return self
+
+    def _fit_array_api(self, X, *, sample_weight, xp, device_):
+        """Fit KMeans using the array API code path."""
+        if self._algorithm != "lloyd":
+            raise NotImplementedError(
+                f"KMeans with algorithm={self.algorithm!r} is not implemented "
+                "for array API inputs. Use algorithm='lloyd'."
+            )
+
+        random_state = check_random_state(self.random_state)
+        if sample_weight is not None:
+            sample_weight = _check_sample_weight(sample_weight, X, dtype=X.dtype)
+
+        init = self.init
+        init_is_array_like = _is_arraylike_not_scalar(init)
+        if init_is_array_like:
+            init = move_to(init, xp=xp, device=device_)
+            init = check_array(init, dtype=X.dtype, copy=True, order="C")
+            self._validate_center_shape(X, init)
+
+        self._tol = (
+            0.0 if self.tol == 0 else self.tol * _mean_feature_variance(xp, X, device_)
+        )
+        x_squared_norms = _row_squared_norm(xp, X)
+        # XXX: when the probe is positive, consider warning the user that the
+        # data is poorly conditioned for the GEMM-based distances and that
+        # centering X (subtracting the mean, as the Cython path does) could make
+        # KMeans faster, since the direct broadcast fallback is much slower.
+        use_direct_distances = _probe_direct_distances(
+            xp, X, x_squared_norms=x_squared_norms
+        )
+
+        best_inertia = None
+        for _ in range(self._n_init):
+            centers_init = self._init_centroids(
+                X,
+                x_squared_norms=x_squared_norms,
+                init=init,
+                random_state=random_state,
+                sample_weight=sample_weight,
+                use_direct_distances=use_direct_distances,
+            )
+            if self.verbose:
+                print("Initialization complete")
+
+            labels, inertia, centers, n_iter_ = _kmeans_single_lloyd_array_api(
+                X,
+                sample_weight,
+                centers_init,
+                x_squared_norms=x_squared_norms,
+                max_iter=self.max_iter,
+                verbose=self.verbose,
+                tol=self._tol,
+                use_direct_distances=use_direct_distances,
+            )
+
+            if best_inertia is None or inertia < best_inertia:
+                best_labels = labels
+                best_centers = centers
+                best_inertia = inertia
+                best_n_iter = n_iter_
+
+        distinct_clusters = int(xp.unique_values(best_labels).shape[0])
+        if distinct_clusters < self.n_clusters:
+            warnings.warn(
+                "Number of distinct clusters ({}) found smaller than "
+                "n_clusters ({}). Possibly due to duplicate points "
+                "in X.".format(distinct_clusters, self.n_clusters),
+                ConvergenceWarning,
+                stacklevel=2,
+            )
+
+        self.cluster_centers_ = best_centers
+        self._n_features_out = self.cluster_centers_.shape[0]
+        self.labels_ = best_labels
+        self.inertia_ = best_inertia
+        self.n_iter_ = best_n_iter
+        return self
+
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.array_api_support = self.algorithm == "lloyd"
+        return tags
 
 
 def _mini_batch_step(
