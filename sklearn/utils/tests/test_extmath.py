@@ -499,6 +499,7 @@ def test_randomized_svd_power_iteration_normalizer():
             assert 15 > np.abs(error_2 - error)
 
 
+@pytest.mark.filterwarnings("ignore:Can.t check dok sparse matrix for nan or inf")
 @pytest.mark.parametrize("sparse_container", DOK_CONTAINERS + LIL_CONTAINERS)
 def test_randomized_svd_sparse_warnings(sparse_container):
     # randomized_svd throws a warning for lil and dok matrix
