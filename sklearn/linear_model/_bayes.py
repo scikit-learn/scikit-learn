@@ -705,9 +705,17 @@ class ARDRegression(RegressorMixin, LinearModel):
         for iter_ in range(self.max_iter):
             sigma_ = update_sigma(X, alpha_, lambda_, keep_lambda)
             coef_ = update_coeff(X, y, coef_, alpha_, keep_lambda, sigma_)
+            sse_ = np.sum((y - np.dot(X, coef_)) ** 2)
+
+            # Compute the objective function for the current parameter state
+            if self.compute_score:
+                self.scores_.append(
+                    self._log_marginal_likelihood(
+                        n_samples, alpha_, lambda_, sigma_, coef_, sse_
+                    )
+                )
 
             # Update alpha and lambda
-            sse_ = np.sum((y - np.dot(X, coef_)) ** 2)
             gamma_ = 1.0 - lambda_[keep_lambda] * np.diag(sigma_)
             lambda_[keep_lambda] = (gamma_ + 2.0 * lambda_1) / (
                 (coef_[keep_lambda]) ** 2 + 2.0 * lambda_2
@@ -717,18 +725,6 @@ class ARDRegression(RegressorMixin, LinearModel):
             # Prune the weights with a precision over a threshold
             keep_lambda = lambda_ < self.threshold_lambda
             coef_[~keep_lambda] = 0
-
-            # Compute the objective function
-            if self.compute_score:
-                s = (lambda_1 * np.log(lambda_) - lambda_2 * lambda_).sum()
-                s += alpha_1 * log(alpha_) - alpha_2 * alpha_
-                s += 0.5 * (
-                    fast_logdet(sigma_)
-                    + n_samples * log(alpha_)
-                    + np.sum(np.log(lambda_))
-                )
-                s -= 0.5 * (alpha_ * sse_ + (lambda_ * coef_**2).sum())
-                self.scores_.append(s)
 
             # Check for convergence
             if iter_ > 0 and np.sum(np.abs(coef_old_ - coef_)) < self.tol:
@@ -746,6 +742,13 @@ class ARDRegression(RegressorMixin, LinearModel):
             # update sigma and mu using updated params from the last iteration
             sigma_ = update_sigma(X, alpha_, lambda_, keep_lambda)
             coef_ = update_coeff(X, y, coef_, alpha_, keep_lambda, sigma_)
+            if self.compute_score:
+                sse_ = np.sum((y - np.dot(X, coef_)) ** 2)
+                self.scores_.append(
+                    self._log_marginal_likelihood(
+                        n_samples, alpha_, lambda_, sigma_, coef_, sse_
+                    )
+                )
         else:
             sigma_ = np.array([]).reshape(0, 0)
 
@@ -755,6 +758,16 @@ class ARDRegression(RegressorMixin, LinearModel):
         self.lambda_ = lambda_
         self._set_intercept(X_offset_, y_offset_, X_scale_)
         return self
+
+    def _log_marginal_likelihood(self, n_samples, alpha_, lambda_, sigma_, coef_, sse_):
+        """Log marginal likelihood."""
+        s = (self.lambda_1 * np.log(lambda_) - self.lambda_2 * lambda_).sum()
+        s += self.alpha_1 * log(alpha_) - self.alpha_2 * alpha_
+        s += 0.5 * (
+            fast_logdet(sigma_) + n_samples * log(alpha_) + np.sum(np.log(lambda_))
+        )
+        s -= 0.5 * (alpha_ * sse_ + (lambda_ * coef_**2).sum())
+        return s
 
     def _update_sigma_woodbury(self, X, alpha_, lambda_, keep_lambda):
         # See slides as referenced in the docstring note

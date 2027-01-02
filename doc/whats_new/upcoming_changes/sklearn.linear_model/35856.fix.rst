@@ -1,0 +1,4 @@
+- Fixed :class:`linear_model.ARDRegression` to compute ``scores_`` from a
+  consistent parameter state at the start of each iteration and after the final
+  parameter update.
+  By :user:`Yash Mehla <yashmehla>`.
