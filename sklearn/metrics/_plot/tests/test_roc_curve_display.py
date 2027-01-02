@@ -17,6 +17,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils import safe_indexing
 from sklearn.utils._response import _get_response_values_binary
+from sklearn.utils.tests.test_plotting import _simulate_mouse_event
 
 
 @pytest.fixture(scope="module")
@@ -567,3 +568,21 @@ def test_plot_roc_curve_despine(pyplot, data_binary, despine, constructor_name):
     if despine:
         for s in ["bottom", "left"]:
             assert display.ax_.spines[s].get_bounds() == (0, 1)
+
+
+def test_roc_curve_display_line_tooltip(pyplot, data_binary):
+    """Test the line tooltip on a Roc curve."""
+    X, y = data_binary
+
+    lr = LogisticRegression().fit(X, y)
+    display = RocCurveDisplay.from_estimator(lr, X, y)
+
+    assert hasattr(display, "line_tooltip_")
+
+    # simulate a mouse event on the line
+    x, y = display.fpr[10], display.tpr[10]
+    _simulate_mouse_event(display, x, y)
+
+    assert display.line_tooltip_.get_visible()
+    text = display.line_tooltip_.get_text()
+    assert all(name in text for name in ("FPR", "TPR", "threshold"))

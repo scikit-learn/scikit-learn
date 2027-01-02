@@ -1,0 +1,7 @@
+- :class:`metrics.RocCurveDisplay` and :class:`metrics.PrecisionRecallDisplay`
+  now show a tooltip with the curve values and the corresponding threshold when
+  hovering over a curve, with an interactive Matplotlib backend (e.g.
+  ``%matplotlib widget`` in Jupyter). They also have a new `thresholds` parameter
+  and attribute.
+  By :user:`Jérémie du Boisberranger <jeremiedbb>` and
+  :user:`Lucy Liu <lucyleeow>`.

@@ -448,6 +448,7 @@ def test_classifier_display_curve_named_constructor_return_type(
             {
                 "precision": np.array([1, 0.5, 0]),
                 "recall": [np.array([0, 0.5, 1])],
+                "thresholds": np.array([0.8, 0.4]),
                 "average_precision": None,
                 "name": "test_curve",
                 "prevalence_pos_label": 0.5,
@@ -458,6 +459,7 @@ def test_classifier_display_curve_named_constructor_return_type(
             {
                 "fpr": np.array([0, 0.5, 1]),
                 "tpr": [np.array([0, 0.5, 1])],
+                "thresholds": np.array([np.inf, 0.8, 0.4]),
                 "roc_auc": None,
                 "name": "test_curve",
             },

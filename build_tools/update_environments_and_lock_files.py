@@ -414,6 +414,7 @@ build_metadata_list = [
             "towncrier",
             "jupyterlite-sphinx",
             "jupyterlite-pyodide-kernel",
+            "ipympl",
         ],
         "package_constraints": {
             "python": "3.14",
