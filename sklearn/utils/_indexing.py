@@ -477,7 +477,9 @@ def resample(
     stratify : {array-like, sparse matrix} of shape (n_samples,) or \
             (n_samples, n_outputs), default=None
         If not None, data is split in a stratified fashion, using this as
-        the class labels.
+        the class labels. When `n_samples` is greater than or equal to the
+        number of classes, the resampled data contains at least one sample of
+        each class.
 
     sample_weight : array-like of shape (n_samples,), default=None
         Contains weight values to be associated with each sample. Values are
@@ -603,6 +605,24 @@ def resample(
         )
 
         n_i = _approximate_mode(class_counts, max_n_samples, random_state)
+        if max_n_samples >= n_classes:
+            # The proportional allocation can leave a rare class out entirely
+            # even when there is room for one sample of each class. Give one
+            # sample to each empty class, taking it from the class with the
+            # largest surplus over its proportional share, so that the
+            # allocation stays as close to the proportions as the
+            # one-sample-per-class requirement allows.
+            expected = class_counts / class_counts.sum() * max_n_samples
+            for receiver in np.argsort(-expected):
+                if n_i[receiver] > 0:
+                    continue
+                donors = np.flatnonzero(n_i > 1)
+                surplus = n_i[donors] - expected[donors]
+                # break ties randomly, as _approximate_mode does, to not always
+                # take the sample from the same class
+                donor = random_state.choice(donors[surplus == surplus.max()])
+                n_i[donor] -= 1
+                n_i[receiver] += 1
 
         indices = []
 
