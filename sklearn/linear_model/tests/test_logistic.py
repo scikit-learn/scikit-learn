@@ -12,7 +12,6 @@ from numpy.testing import (
 )
 from scipy import sparse
 from scipy.linalg import LinAlgWarning, svd
-from scipy.optimize import minimize
 
 from sklearn import config_context
 from sklearn._loss import HalfMultinomialLoss
@@ -234,32 +233,55 @@ def test_logistic_glmnet_L1(solver, global_random_seed):
     assert_allclose(glm.coef_, [[0.3862193646, 0]], rtol=rtol)
 
     # 3 classes
-    # Unfortunately, glmnet seems to have a bug here. By comparing the objective
-    # function, our solver seems to find better solutions. We resort to scipy optimize.
+    # library("glmnet")
+    # options(digits=10)
+    # df <- data.frame(a=-4:4, b=c(0,0,1,0,1,1,1,0,0), y=c(0,0,0,1,1,1,2,2,2))
+    # x <- data.matrix(df[,c("a", "b")])
+    # y <- df$y
+    # fit <- glmnet(x=x, y=y, alpha=1, lambda=0.5, intercept=T, family="multinomial",
+    #               standardize=F, control=list(thresh=1e-14))
+    # coef(fit, s=0.5)
+    # $`0`
+    # 3 x 1 sparse Matrix of class "dgCMatrix"
+    #                      s=0.5
+    # (Intercept) -0.07023664665
+    # a           -0.27074807792
+    # b            .
+    #
+    # $`1`
+    # 3 x 1 sparse Matrix of class "dgCMatrix"
+    #                    s=0.5
+    # (Intercept) 0.1404732896
+    # a           .
+    # b           .
+    #
+    # $`2`
+    # 3 x 1 sparse Matrix of class "dgCMatrix"
+    #                     s=0.5
+    # (Intercept) -0.0702366430
+    # a            0.2707480653
+    # b            .
+    #
+    # # objective: mean(log loss) + lambda * L1
+    # cf <- sapply(coef(fit, s=0.5), as.numeric)  # rows: intercept, a, b
+    # eta <- cbind(1, x) %*% cf
+    # log_loss <- log(rowSums(exp(eta))) - eta[cbind(seq_along(y), y + 1)]
+    # mean(log_loss) + 0.5 * sum(abs(cf[-1, ]))
+    # [1] 0.9756966875
     y = np.array([0, 0, 0, 1, 1, 1, 2, 2, 2], dtype=np.float64)
     X = X.astype(np.float64)  # for LinearModelLoss
     glm.fit(X, y)
 
     lml = LinearModelLoss(base_loss=HalfMultinomialLoss(), fit_intercept=True)
-
-    def obj(coef):
-        return float(lml.loss(coef.reshape(3, -1), X=X, y=y, l1_reg_strength=l1_reg))
-
-    r = minimize(
-        obj, np.zeros(3 * 3), method="Powell", tol=1e-10, options={"maxfev": 2000}
+    coef = np.column_stack([glm.coef_, glm.intercept_])
+    objective = lml.loss(coef, X=X, y=y, l1_reg_strength=l1_reg)
+    assert objective == pytest.approx(0.9756966875)
+    assert_allclose(
+        glm.intercept_, [-0.07023664665, 0.1404732896, -0.0702366430], rtol=rtol
     )
-    assert r.success
-
-    # For better comparison, we symmetrize the unpenalized intercept. This does not
-    # change the value of the objective function nor the predictions.
-    coef = r.x.reshape(3, -1).copy()
-    coef[:, -1] -= coef[:, -1].mean()
-    # glm.intercept_ = [-0.07023662,  0.14047329, -0.07023667]
-    assert_allclose(glm.intercept_, coef[:, -1], rtol=1e-4)
-    # glm.coef_ = [[-0.27074806,  0.],
-    #              [ 0.        ,  0.],
-    #              [ 0.27074806,  0.]])
-    assert_allclose(glm.coef_, coef[:, :-1], rtol=1e-5, atol=1e-8)
+    assert_allclose(
+        glm.coef_, [[-0.27074807792, 0], [0, 0], [0.2707480653, 0]], rtol=rtol
+    )
 
 
 # TODO(1.14): remove filterwarnings with deprecation period of C and Cs
