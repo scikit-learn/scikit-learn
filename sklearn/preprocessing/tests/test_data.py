@@ -2227,7 +2227,8 @@ def test_binarizer_array_api_int(array_namespace, device_name, dtype_name):
             binarized_np = Binarizer(threshold=2.5).fit_transform(X_np)
         with config_context(array_api_dispatch=True):
             binarized_xp = Binarizer(threshold=2.5).fit_transform(X_xp)
-        assert_array_equal(move_to(binarized_xp, xp=np, device="cpu"), binarized_np)
+            binarized_xp_np = move_to(binarized_xp, xp=np, device="cpu")
+        assert_array_equal(binarized_xp_np, binarized_np)
 
 
 def test_center_kernel():

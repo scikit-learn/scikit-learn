@@ -318,7 +318,8 @@ def test_average(
             # https://github.com/numpy/numpy/issues/26850
             assert array_device(array_in) == array_device(result)
 
-    result = move_to(result, xp=numpy, device="cpu")
+        result = move_to(result, xp=numpy, device="cpu")
+
     assert_allclose(result, expected, atol=_atol_for_type(dtype_name))
 
 
@@ -475,8 +476,8 @@ def test_ravel(namespace, device_name, dtype_name):
     array_xp = xp.asarray(array, device=device)
     with config_context(array_api_dispatch=True):
         result = _ravel(array_xp)
+        result = move_to(result, xp=numpy, device="cpu")
 
-    result = move_to(result, xp=numpy, device="cpu")
     expected = numpy.ravel(array, order="C")
 
     assert_allclose(expected, result)
@@ -786,8 +787,9 @@ def test_count_nonzero(
         result = _count_nonzero(
             array_xp, axis=axis, sample_weight=sample_weight, xp=xp, device=device
         )
+        result_np = move_to(result, xp=numpy, device="cpu")
 
-    assert_allclose(move_to(result, xp=numpy, device="cpu"), expected)
+    assert_allclose(result_np, expected)
 
     if np_version < parse_version("2.0.0") or np_version >= parse_version("2.1.0"):
         # NumPy 2.0 has a problem with the device attribute of scalar arrays:
@@ -872,8 +874,9 @@ def test_fill_diagonal(array, array_namespace, device_name, dtype_name):
     numpy.fill_diagonal(array_np, val=1)
     with config_context(array_api_dispatch=True):
         _fill_diagonal(array_xp, value=1, xp=xp)
+        array_xp_np = move_to(array_xp, xp=numpy, device="cpu")
 
-    assert_array_equal(move_to(array_xp, xp=numpy, device="cpu"), array_np)
+    assert_array_equal(array_xp_np, array_np)
 
 
 @pytest.mark.parametrize("array", ["standard", "transposed", "non-contiguous"])
@@ -905,8 +908,9 @@ def test_add_to_diagonal(array, array_namespace, device_name, dtype_name):
             _add_to_diagonal(array_np, value=add_val, xp=np_xp)
         with config_context(array_api_dispatch=True):
             _add_to_diagonal(array_xp, value=add_val, xp=xp)
+            array_xp_np = move_to(array_xp, xp=numpy, device="cpu")
 
-        assert_array_equal(move_to(array_xp, xp=numpy, device="cpu"), array_np)
+        assert_array_equal(array_xp_np, array_np)
 
 
 @pytest.mark.parametrize("csr_container", CSR_CONTAINERS)
@@ -951,7 +955,10 @@ def test_median(namespace, device_name, dtype_name, axis):
             # part of the Array API spec
             assert get_namespace(result_xp)[0] == xp
             assert result_xp.device == X_xp.device
-    assert_allclose(result_np, move_to(result_xp, xp=numpy, device="cpu"))
+
+        result_xp_np = move_to(result_xp, xp=numpy, device="cpu")
+
+    assert_allclose(result_np, result_xp_np)
 
 
 @pytest.mark.parametrize(
@@ -1049,10 +1056,11 @@ def test_logsumexp_integer_array_api_on_float32_only_device(axis):
 
     with config_context(array_api_dispatch=True):
         res_xp = _logsumexp(array_xp, axis=axis)
+        res_xp_np = move_to(res_xp, xp=numpy, device="cpu")
 
     assert res_xp.dtype == xp.float32
     assert_allclose(
-        move_to(res_xp, xp=numpy, device="cpu"),
+        res_xp_np,
         scipy.special.logsumexp(array_np, axis=axis),
         rtol=1e-6,
     )
@@ -1254,7 +1262,8 @@ def test_swapaxes(namespace, device_name, dtype_name):
     result_np = numpy.swapaxes(X_np, 0, 1)
     with config_context(array_api_dispatch=True):
         result_xp = _swapaxes(X_xp, 0, 1)
-    assert_array_equal(move_to(result_xp, xp=numpy, device="cpu"), result_np)
+        result_xp_np = move_to(result_xp, xp=numpy, device="cpu")
+    assert_array_equal(result_xp_np, result_np)
 
 
 @pytest.mark.parametrize(

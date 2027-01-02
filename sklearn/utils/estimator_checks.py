@@ -1230,7 +1230,8 @@ def check_array_api_input(
         expected = y_xp if attribute_name == "classes_" else X_xp
         assert_same_namespace_and_device(est_xp_attr, expected, name=attribute_name)
 
-        est_xp_attr_np = move_to(est_xp_attr, xp=np, device="cpu")
+        with config_context(array_api_dispatch=True):
+            est_xp_attr_np = move_to(est_xp_attr, xp=np, device="cpu")
         if check_values:
             assert_allclose(
                 attribute_value,
@@ -1332,7 +1333,8 @@ def check_array_api_input(
         if expect_only_array_outputs:
             assert_same_namespace_and_device(result_xp, expected, name=method_name)
 
-            result_xp_np = move_to(result_xp, xp=np, device="cpu")
+            with config_context(array_api_dispatch=True):
+                result_xp_np = move_to(result_xp, xp=np, device="cpu")
             if check_values:
                 assert_allclose(
                     result,
@@ -1364,7 +1366,10 @@ def check_array_api_input(
                     inverse_result_xp, X_xp, name="inverse_transform"
                 )
 
-                inverse_result_xp_np = move_to(inverse_result_xp, xp=np, device="cpu")
+                with config_context(array_api_dispatch=True):
+                    inverse_result_xp_np = move_to(
+                        inverse_result_xp, xp=np, device="cpu"
+                    )
                 if check_values:
                     assert_allclose(
                         inverse_result,

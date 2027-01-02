@@ -1708,18 +1708,23 @@ def test_ridge_cholesky_array_api(
         X_xp, y_xp = xp.asarray(X_np, device=device), xp.asarray(y_np, device=device)
         sw_xp = None if sw_np is None else xp.asarray(sw_np, device=device)
         ridge_xp = clone(ridge).fit(X_xp, y_xp, sample_weight=sw_xp)
+        coef_xp_np = move_to(ridge_xp.coef_, xp=np, device="cpu")
+        # `intercept_` is a Python float when `fit_intercept=False`
+        intercept_xp_np = ridge_xp.intercept_
+        if fit_intercept:
+            intercept_xp_np = move_to(intercept_xp_np, xp=np, device="cpu")
 
     assert ridge_xp.solver_ == "cholesky"
     assert ridge_xp.coef_.dtype == X_xp.dtype
     rtol = 1e-3 if dtype_name == "float32" else 1e-7
     assert_allclose(
-        move_to(ridge_xp.coef_, xp=np, device="cpu"),
+        coef_xp_np,
         ridge_np.coef_,
         rtol=rtol,
         atol=_atol_for_type(dtype_name),
     )
     assert_allclose(
-        move_to(ridge_xp.intercept_, xp=np, device="cpu"),
+        intercept_xp_np,
         ridge_np.intercept_,
         rtol=rtol,
         atol=_atol_for_type(dtype_name),

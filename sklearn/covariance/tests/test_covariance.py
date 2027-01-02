@@ -402,8 +402,8 @@ def test_empirical_covariance_array_api(
 
     with config_context(array_api_dispatch=True):
         result_xp = empirical_covariance(X_xp, assume_centered=assume_centered)
+        result_xp_np = move_to(result_xp, xp=np, device="cpu")
 
-    result_xp_np = move_to(result_xp, xp=np, device="cpu")
     assert_allclose(result_np, result_xp_np, atol=_atol_for_type(dtype_name))
 
 
@@ -528,8 +528,8 @@ def test_mahalanobis_array_api(array_namespace, device_name, dtype_name):
     with config_context(array_api_dispatch=True):
         lw_xp = LedoitWolf().fit(X_xp)
         dist_xp = lw_xp.mahalanobis(X_xp)
+        dist_xp_np = move_to(dist_xp, xp=np, device="cpu")
 
-    dist_xp_np = move_to(dist_xp, xp=np, device="cpu")
     assert_allclose(dist_np, dist_xp_np, atol=_atol_for_type(dtype_name))
 
 
@@ -566,7 +566,8 @@ def test_oas_array_api(
         assert get_namespace(covariance_xp)[0].__name__ == xp.__name__
         assert array_device(covariance_xp) == array_device(X_xp)
         assert covariance_xp.dtype == X_xp.dtype
-    covariance_xp_np = move_to(covariance_xp, xp=np, device="cpu")
+        covariance_xp_np = move_to(covariance_xp, xp=np, device="cpu")
+
     assert_allclose(covariance_np, covariance_xp_np, atol=_atol_for_type(dtype_name))
     assert isinstance(shrinkage_xp, float)
     assert_allclose(shrinkage_np, shrinkage_xp, atol=_atol_for_type(dtype_name))
